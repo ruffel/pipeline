@@ -39,9 +39,13 @@ const defaultFilePoll = time.Second
 // file clears only a file that is already there: one that arrives after it
 // still approves that gate.
 //
-// If the file can't be removed, or read, the approver withdraws and leaves
-// the file where it was. The run logs that as a warning, and the gate goes
-// on waiting for its other approvers.
+// Whoever can create a file at path can approve, so keep path in a
+// directory only approvers can write to. Only a regular file approves: a
+// symlink, even to a regular file, does not.
+//
+// If the file isn't a regular file, or can't be removed or read, the
+// approver withdraws and leaves the file where it was. The run logs that as
+// a warning, and the gate goes on waiting for its other approvers.
 func FileApprover(path string, poll time.Duration) Approver {
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
@@ -88,7 +92,8 @@ func (a *fileApprover) Wait(ctx context.Context, _ GateInfo) (string, error) {
 // file is taken by renaming it away: of approvers racing for one file, only
 // one rename succeeds, and only that one approves.
 func (a *fileApprover) take() (string, bool, error) {
-	info, err := os.Stat(a.path)
+	// Lstat, so a symlink is not followed to a file it names.
+	info, err := os.Lstat(a.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, nil
 	}
@@ -98,7 +103,7 @@ func (a *fileApprover) take() (string, bool, error) {
 	}
 
 	if !info.Mode().IsRegular() {
-		return "", false, fmt.Errorf("pipeline: file approver: %s is not a regular file", a.path)
+		return "", false, a.notRegular()
 	}
 
 	taken := filepath.Join(filepath.Dir(a.path), "."+filepath.Base(a.path)+".taken-"+rand.Text())
@@ -116,6 +121,10 @@ func (a *fileApprover) take() (string, bool, error) {
 		// Put it back: a file that wasn't read hasn't approved anything.
 		_ = os.Rename(taken, a.path)
 
+		if errors.Is(err, errNotRegular) {
+			return "", false, a.notRegular()
+		}
+
 		return "", false, fmt.Errorf("pipeline: file approver: read %s: %w", a.path, err)
 	}
 
@@ -126,13 +135,43 @@ func (a *fileApprover) take() (string, bool, error) {
 	return strings.TrimSpace(first), true, nil
 }
 
+func (a *fileApprover) notRegular() error {
+	return fmt.Errorf("pipeline: file approver: %s is not a regular file", a.path)
+}
+
+// errNotRegular is what readTaken returns for a file that is not a regular
+// file.
+var errNotRegular = errors.New("not a regular file")
+
+// readTaken reads a taken file, if it is still a regular file. What was at
+// the path may have been replaced between the approver's check and its
+// rename, so the file is checked again, and opened without following a
+// symlink. The file opened must be the one checked.
 func readTaken(path string) ([]byte, error) {
-	f, err := os.Open(path) //nolint:gosec // The approver's own file, renamed.
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+
+	if !info.Mode().IsRegular() {
+		return nil, errNotRegular
+	}
+
+	f, err := openTaken(path)
 	if err != nil {
 		return nil, err
 	}
 
 	defer func() { _ = f.Close() }()
+
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, errNotRegular
+	}
 
 	return io.ReadAll(io.LimitReader(f, maxControlRequest))
 }
