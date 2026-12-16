@@ -1,5 +1,8 @@
 # pipeline
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/ruffel/pipeline.svg)](https://pkg.go.dev/github.com/ruffel/pipeline)
+[![CI](https://github.com/ruffel/pipeline/actions/workflows/ci.yaml/badge.svg)](https://github.com/ruffel/pipeline/actions/workflows/ci.yaml)
+
 Durable, resumable pipelines for Go.
 
 Plan it, run it, kill it, resume it, roll it back, and watch it from another
@@ -22,7 +25,8 @@ It sits between a script and a workflow engine:
 - pipeline is a library: your tool links it, and the record is a file.
 
 [DESIGN.md](./DESIGN.md) says why it works the way it does, and what it
-deliberately leaves out.
+deliberately leaves out. The [API reference](https://pkg.go.dev/github.com/ruffel/pipeline)
+documents every type and function.
 
 This page builds the program in the recording a step at a time, then goes
 further:
@@ -789,7 +793,7 @@ if approved. A gate released in an earlier attempt doesn't wait again.
 - **`Retry(3, 10*time.Second)`** allows up to three tries within an attempt,
   ten seconds apart.
 - **`Timeout(d)`** bounds each try, by cancelling the step's context. A try that
-  returns after it has failed, whatever it returns.
+  returns after its timeout has failed, whatever it returns.
 - **`Irreversible()`** marks a step that can't be undone, such as a schema
   change. Once it has run, `Rollback` refuses: see
   [Rollback rules](#rollback-rules).
