@@ -37,9 +37,11 @@ further:
 3. [Make it undoable](#make-it-undoable): steps that can reverse their work.
 4. [A tool around it](#a-tool-around-it): `run`, `rollback` and `status`
    commands.
-5. [Bigger plans](#bigger-plans): groups, parallel work, failure handlers and
+5. [Writing steps](#writing-steps): the rules every step keeps, and steps
+   that run a program.
+6. [Bigger plans](#bigger-plans): groups, parallel work, failure handlers and
    approval gates.
-6. [Operating a run](#operating-a-run): stopping it, watching it and reading
+7. [Operating a run](#operating-a-run): stopping it, watching it and reading
    its status from another terminal.
 
 The [reference](./docs/reference.md) has the rules in full.
@@ -59,6 +61,35 @@ go get github.com/ruffel/pipeline/observers/terminal
 It needs Go 1.26, and is for Linux, macOS and the BSDs. It builds on Windows,
 but `OpenJournal` returns an error there, so a run can only use a
 `MemoryJournal`.
+
+## Limits
+
+Worth knowing before a tool depends on it:
+
+- **One machine.** A journal is a file on one host's disk, and its lock keeps
+  out other writers on that host. Whether the lock holds between machines
+  that share the file depends on the filesystem, and is not to be relied on.
+  To resume a run on another host, copy the journal there while nothing has it
+  open.
+- **One user.** The journal, and the directory beside it that `Approve` and
+  `RequestStop` write to, can be read and written only by the user who started
+  the run. Viewers and approvers run as that user, and the name given with a
+  stop or an approval is whatever the requester says.
+- **One operation per journal.** A journal grows with every attempt and is
+  never rotated or compacted. Once its latest attempt is a run that passed,
+  `Run` refuses it with `ErrAlreadyComplete`: start a new journal for the next
+  operation.
+- **A plan fixed before it runs.** There are no loops, and nothing adds steps
+  during a run. Anything dynamic is worked out first and passed in with
+  `WithInputs`.
+- **Damage is refused, not repaired.** `OpenJournal` removes the half-written
+  last line a crash can leave. It checks every other line, and refuses one
+  that is not a valid event with `ErrJournalCorrupt`, naming the file and the
+  line, and leaves the file as it was. `Inspect` passes over the contents of
+  output and messages without decoding them, for speed, as `Follow` does with
+  old ones under `HistoryLifecycle`, so only `OpenJournal` finds damage there.
+  A journal written by a newer release returns `ErrJournalTooNew`: upgrade the
+  program reading it.
 
 ## A first pipeline
 
@@ -556,6 +587,78 @@ That is the whole model. Its parts have names:
 Everything else follows from the journal being the one record: resume reads
 it, rollback reads it, and so does a viewer in another process.
 
+## Writing steps
+
+### Rules for a step
+
+Every step keeps these, whatever it does:
+
+- **`Run` and `Undo` can be called again on work they already did.** A process
+  can die after a step changed the system and before the journal says so, and
+  the next attempt calls it again. Make each safe to repeat: create only what
+  is missing, and treat something already gone as removed.
+  `pipelinetest.CheckIdempotent` tests a step for it.
+- **Watch the context.** It is the only way a step is stopped: a `Timeout`, a
+  cancel and a second Ctrl-C all cancel it. A step that returns after that has
+  failed, whatever it returns. Pass `ctx` to everything that can block.
+- **`Check` only looks.** It runs before every `Run` and must change nothing.
+  Return `false` only when calling `Run` now is the right thing to do. When it
+  can't tell, return an error, and the step fails with nothing changed.
+- **Record before acting.** What an `Undo` or a later attempt will need, such
+  as where a backup goes, is stored with `Record` before the step makes the
+  change. Messages and output are best-effort: a crash can lose the last of
+  them.
+- **Nothing secret in a recorded value, an item's ID, a label or a path.**
+  Input `Secret`s, and what a `WithRedactor` function catches, are masked in
+  messages, output, errors and event data, and nowhere else.
+- **A wrapper forwards `Check` and `Undo`.** They are found on the value given
+  to the plan, so a step that wraps another, such as one that adds logging,
+  loses them unless it has them too. `Describe` shows what each step has.
+
+### Running a command
+
+Most steps in an installer or an upgrade run a program. Give it the step's
+context and output:
+
+```go
+// command is a step that runs a program, and records what it prints.
+type command struct {
+	name string
+	args []string
+}
+
+func (c command) Run(ctx context.Context, sc *pipeline.StepContext) error {
+	cmd := exec.CommandContext(ctx, c.name, c.args...)
+	cmd.Stdout, cmd.Stderr = sc.Stdout(), sc.Stderr()
+
+	// Something the program leaves running, such as a process it started in
+	// the background, can hold its output open. Stop waiting for it after this.
+	cmd.WaitDelay = 10 * time.Second
+
+	return cmd.Run()
+}
+```
+
+```go
+pipeline.Effect("restart", command{"systemctl", []string{"restart", "app"}}).
+	Timeout(2 * time.Minute)
+```
+
+- **`exec.CommandContext`** kills the program when the step's context is
+  cancelled: by its `Timeout`, a cancel or a second Ctrl-C.
+- **`sc.Stdout()` and `sc.Stderr()`** record each line in the journal, where
+  observers and `Follow` show it and secrets are masked. A program that fails
+  fails the step with `exit status 1`, and what it printed is in the lines
+  before.
+- **`WaitDelay`** keeps the step from hanging after that. Without it, `Run`
+  waits for whatever still holds the program's output, however long, and so
+  the step never returns, whatever its context says.
+
+The program has to be safe to run again too. `systemctl restart` is; a command
+that isn't needs a `Check` that asks first.
+[examples/02-demo](./examples/02-demo) runs one, `go version`, among its
+checks.
+
 ## Bigger plans
 
 A real plan has structure: checks first, work in batches, an approval before
@@ -1007,7 +1110,8 @@ its own directory, and says at the top of its `main.go` what to try.
    Three steps with `Check` and `Undo`, and `run`, `rollback` and `status`
    commands
 2. **[02-demo](./examples/02-demo)**: what a run shows. Groups, parallelism,
-   progress, output, retries and a timeout, in each observer's format
+   progress, output, a step that runs a program, retries and a timeout, in
+   each observer's format
 3. **[03-runbook](./examples/03-runbook)**: a failover runbook with approval
    gates, descriptions, and resuming from the journal
 4. **[04-detached](./examples/04-detached)**: a run that other terminals watch,

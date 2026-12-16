@@ -1,6 +1,7 @@
 // Command demo runs a simulated deployment: sequential and parallel groups,
 // messages, progress, output, a custom event, a step skipped because its
-// work is done, a retry, and a timeout that fails the run.
+// work is done, a retry, and a timeout that fails the run. One step runs a
+// real program, go version, as a step that runs a command does.
 //
 // Usage:
 //
@@ -14,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"time"
 
 	"github.com/ruffel/pipeline"
@@ -78,6 +80,8 @@ func preflight() pipeline.GroupNode {
 	return pipeline.Group("preflight",
 		pipeline.Observe("check-cluster", pipeline.StepFunc(checkCluster)),
 		pipeline.Observe("validate-config", pipeline.StepFunc(validateConfig)),
+		pipeline.Observe("toolchain", command{"go", []string{"version"}}).
+			Timeout(10*time.Second),
 	).Description("Read-only checks before anything changes")
 }
 
@@ -135,6 +139,23 @@ func validateConfig(_ context.Context, sc *pipeline.StepContext) error {
 	sleep()
 
 	return nil
+}
+
+// command is a step that runs a program, and records what it prints.
+type command struct {
+	name string
+	args []string
+}
+
+func (c command) Run(ctx context.Context, sc *pipeline.StepContext) error {
+	cmd := exec.CommandContext(ctx, c.name, c.args...) //nolint:gosec // The plan names the program.
+	cmd.Stdout, cmd.Stderr = sc.Stdout(), sc.Stderr()
+
+	// Something the program leaves running, such as a process it started in
+	// the background, can hold its output open. Stop waiting for it after this.
+	cmd.WaitDelay = 10 * time.Second
+
+	return cmd.Run()
 }
 
 // compile simulates compiling a service.
