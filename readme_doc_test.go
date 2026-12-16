@@ -2,6 +2,7 @@ package pipeline_test
 
 import (
 	"bufio"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -32,6 +33,7 @@ type readmeBlock struct {
 // examples/internal/readme with what it needs around it.
 func TestReadme_GoBlocksAreCompiled(t *testing.T) {
 	t.Parallel()
+	needExamples(t)
 
 	sources := exampleSources(t)
 	checked := 0
@@ -57,6 +59,7 @@ func TestReadme_GoBlocksAreCompiled(t *testing.T) {
 // examples module's test finds it prints.
 func TestReadme_DescribeTreeIsTheUpgradePlans(t *testing.T) {
 	t.Parallel()
+	needExamples(t)
 
 	want, err := os.ReadFile("examples/internal/readme/upgrade/testdata/describe.txt")
 	require.NoError(t, err)
@@ -111,6 +114,17 @@ func readmeBlocks(t *testing.T) []readmeBlock {
 	}
 
 	return blocks
+}
+
+// needExamples skips the test where the examples module is not beside this
+// one: in the module as downloaded, which leaves out the modules nested in
+// it, so that go test all in another module does not fail on it.
+func needExamples(t *testing.T) {
+	t.Helper()
+
+	if _, err := os.Stat(filepath.Join("examples", "go.mod")); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("examples/ is not here: this is the module without its nested ones")
+	}
 }
 
 // exampleSources returns every .go file of the examples module, but its
