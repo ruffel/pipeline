@@ -225,8 +225,8 @@ func containsCode(sources [][]string, want []string) bool {
 }
 
 // codeAt reports whether want is in src from line i on, all of it indented as
-// src[i] is. Its first line may also end src[i] after a space, so that an
-// expression is found where it is returned or assigned.
+// src[i] is. Its first line may also end src[i] after a return or an
+// assignment, so that an expression is found where it is used.
 func codeAt(src []string, i int, want []string) bool {
 	if len(want) == 0 || i+len(want) > len(src) {
 		return false
@@ -236,7 +236,7 @@ func codeAt(src []string, i int, want []string) bool {
 
 	if rest := src[i][len(indent):]; rest != want[0] {
 		before, found := strings.CutSuffix(rest, want[0])
-		if !found || !strings.HasSuffix(before, " ") {
+		if !found || !exprPrefix(before) {
 			return false
 		}
 	}
@@ -251,4 +251,100 @@ func codeAt(src []string, i int, want []string) bool {
 	}
 
 	return true
+}
+
+// exprPrefix reports whether before can come ahead of an expression that the
+// README shows on its own: a return, or an assignment.
+func exprPrefix(before string) bool {
+	return before == "return " || strings.HasSuffix(before, " := ") || strings.HasSuffix(before, " = ")
+}
+
+func TestReadme_NormaliseCode(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{
+			name: "common indentation goes, relative indentation stays",
+			in:   []string{"\t\tfoo(", "\t\t\tbar,", "\t\t)"},
+			want: []string{"foo(", "\tbar,", ")"},
+		},
+		{
+			name: "a directive at the end of a line goes",
+			in:   []string{"x := f() //nolint:gosec // The plan names it."},
+			want: []string{"x := f()"},
+		},
+		{
+			name: "a line that was only a directive goes",
+			in:   []string{"\t//nolint:errcheck // Why.", "\tfoo()"},
+			want: []string{"foo()"},
+		},
+		{
+			name: "blank lines are trimmed at the ends and collapsed between",
+			in:   []string{"", "a", "", "", "b", ""},
+			want: []string{"a", "", "b"},
+		},
+		{
+			name: "trailing spaces go",
+			in:   []string{"a  \t"},
+			want: []string{"a"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, normaliseCode(tt.in))
+		})
+	}
+}
+
+func TestReadme_CodeAt(t *testing.T) {
+	t.Parallel()
+
+	block := []string{"foo(", "\tbar,", ")"}
+
+	tests := []struct {
+		name string
+		src  []string
+		want []string
+		ok   bool
+	}{
+		{name: "the same lines", src: []string{"\tfoo(", "\t\tbar,", "\t)"}, want: block, ok: true},
+		{name: "after a return", src: []string{"\treturn foo(", "\t\tbar,", "\t)"}, want: block, ok: true},
+		{name: "after a declaration", src: []string{"x := foo()"}, want: []string{"foo()"}, ok: true},
+		{name: "after an assignment", src: []string{"x = foo()"}, want: []string{"foo()"}, ok: true},
+		{name: "with a blank line", src: []string{"a", "", "b"}, want: []string{"a", "", "b"}, ok: true},
+
+		{name: "a continuation line differs", src: []string{"foo(", "\tbaz,", ")"}, want: block},
+		{name: "the source ends first", src: []string{"foo(", "\tbar,"}, want: block},
+		{name: "the relative indentation differs", src: []string{"foo(", "bar,", ")"}, want: block},
+		{name: "a continuation line is indented further", src: []string{"foo(", "\t\tbar,", ")"}, want: block},
+		{name: "after something else", src: []string{"// see foo()"}, want: []string{"foo()"}},
+		{name: "inside a longer name", src: []string{"xfoo()"}, want: []string{"foo()"}},
+		{name: "text where the block is blank", src: []string{"a", "c", "b"}, want: []string{"a", "", "b"}},
+		{name: "an empty block", src: []string{"a"}, want: nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.ok, codeAt(tt.src, 0, tt.want))
+		})
+	}
+}
+
+func TestReadme_ContainsCodeLooksInEverySource(t *testing.T) {
+	t.Parallel()
+
+	sources := [][]string{{"a()"}, {"b(", "\tc,", ")"}}
+
+	assert.True(t, containsCode(sources, []string{"b(", "\tc,", ")"}))
+	assert.False(t, containsCode(sources, []string{"b(", "\td,", ")"}))
+	assert.False(t, containsCode(sources, []string{"a()", "b("}), "a block may not run across two sources")
 }
