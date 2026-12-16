@@ -83,10 +83,13 @@ Worth knowing before a tool depends on it:
   during a run. Anything dynamic is worked out first and passed in with
   `WithInputs`.
 - **Damage is refused, not repaired.** `OpenJournal` removes the half-written
-  last line a crash can leave. Any other line that is not a valid event makes
-  `OpenJournal`, `Inspect` and `Follow` return `ErrJournalCorrupt`, naming the
-  file and the line, and the file is left as it was. A journal written by a
-  newer release returns `ErrJournalTooNew`: upgrade the program reading it.
+  last line a crash can leave. It checks every other line, and refuses one
+  that is not a valid event with `ErrJournalCorrupt`, naming the file and the
+  line, and leaves the file as it was. `Inspect` passes over the contents of
+  output and messages without decoding them, for speed, as `Follow` does with
+  old ones under `HistoryLifecycle`, so only `OpenJournal` finds damage there.
+  A journal written by a newer release returns `ErrJournalTooNew`: upgrade the
+  program reading it.
 
 ## A first pipeline
 
