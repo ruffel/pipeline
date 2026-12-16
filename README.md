@@ -42,7 +42,7 @@ further:
 6. [Operating a run](#operating-a-run): stopping it, watching it and reading
    its status from another terminal.
 
-The [reference](#reference) after that has the rules in full.
+The [reference](./docs/reference.md) has the rules in full.
 
 ## Install
 
@@ -273,7 +273,7 @@ Make a health check an `Observe` step, so that a resumed run makes it again.
 Make a setting that something else can change back between attempts, such as a
 maintenance mode, an `Ensure` step. An `Ensure` step is applied again only
 while its group is unfinished: put one that must hold for the whole run at the
-root of the plan. [Resume rules](#resume-rules) has every case.
+root of the plan. [Resume rules](./docs/reference.md#resume-rules) has every case.
 
 ## Make it undoable
 
@@ -335,7 +335,7 @@ Nobody wrote a reverse plan. `Rollback` reads the journal, and:
   to call again.
 - **After a rollback, `Run` does the work again.**
 
-[Rollback rules](#rollback-rules) has the rest.
+[Rollback rules](./docs/reference.md#rollback-rules) has the rest.
 
 ## A tool around it
 
@@ -731,42 +731,11 @@ large result is kept, not the result.
 
 ### An order decided during the run
 
-A plan is fixed when it is built, and sometimes the order of part of it is not
-known until some of it has run: which node holds a service's master, and so
-goes last, can depend on what earlier steps did. `OrderFrom` runs a group's
-children in an order that a step records:
-
-```go
-pipeline.Effect("order", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
-	// The node that holds the master goes last.
-	return sc.Record("dc1", []string{"node2", "node3", "node1"})
-})),
-pipeline.Group("dc1", node(c, "node1"), node(c, "node2"), node(c, "node3")).
-	OrderFrom("upgrade/order", "dc1"),
-```
-
-- **The children are the plan's.** The step decides only their order: a list
-  of their names, each once. The fingerprint covers them as the plan lists
-  them, so list them the same way on every attempt.
-- **The order is settled when the group first starts,** and recorded with its
-  start. A resume carries on in it, whatever the step has recorded since, and
-  `State.Order` returns it.
-- **A group back at never started reads it again:** after a recovery step
-  resets it, a forced attempt, or a rollback that undoes everything in it.
-- **With no order it can use, the group fails without starting.** None of its
-  children runs, and its own failure handler has nothing to handle.
-- **A rollback goes back the way the group ran,** not the way the plan lists
-  it.
-- **A settled order is the journal's.** A later build that takes the option
-  off the group still carries on in it, until the group is back at never
-  started. Meanwhile the group's children may not change, and it may not
-  become parallel.
-- **The journal is schema version 3** for an attempt whose plan has such a
-  group, which v0.5 and earlier refuse to read. Before a tool starts using
-  `OrderFrom`, upgrade everything else that reads its journal.
-
-`NewPlan` refuses one that is parallel, or whose step may not have run when
-it starts: a step after it, or alongside it in a parallel group.
+When the order of a group's children is only known part-way through the run,
+such as which node holds a service's master and so goes last, `OrderFrom`
+runs them in an order that an earlier step records.
+[An order decided during the run](./docs/reference.md#an-order-decided-during-the-run) has
+the rules and an example.
 
 ### Gates
 
@@ -796,7 +765,7 @@ if approved. A gate released in an earlier attempt doesn't wait again.
   returns after its timeout has failed, whatever it returns.
 - **`Irreversible()`** marks a step that can't be undone, such as a schema
   change. Once it has run, `Rollback` refuses: see
-  [Rollback rules](#rollback-rules).
+  [Rollback rules](./docs/reference.md#rollback-rules).
 - **`Description(text)`** is a line for the views to show beside the name.
 - **`Labels(l)`** are for observers and viewers of your own, to group or filter
   by node, region or tenant. A group's labels pass down to everything in it.
@@ -844,36 +813,9 @@ sequence as one unit:
 pipeline.Group("node1", stop, install, start, verify).DrainOnStop()
 ```
 
-- **A stop that finds the group started lets it finish.** The rest of its
-  steps still start, the stop takes effect when the group ends, and nothing
-  after it starts. A stop that comes before the group starts keeps it from
-  starting, as it does anything else.
-- **Only a stop is put off.** A step that fails, panics or passes its timeout
-  ends the group there, and the run has failed, not stopped. A cancel cancels
-  the running step. A step that fails once a stop is pending is not tried
-  again, however many tries it has left, and one already waiting to be tried
-  again stops waiting: either way the run has failed. So a stop can still
-  leave the group part-way: finishing is what a healthy group does, and no
-  protection against the process dying.
-- **A group that fails is handled, stop or no stop.** The failure handlers of
-  the groups around it still run, so a `RecoverOnFailure` step on a group
-  around this one puts a failed node back instead of leaving it as it fell.
-  The stop waits for them too: each needs a `Timeout`, and is not tried again
-  under a stop. A cancel keeps them from starting. The run has failed, and a
-  later attempt starts the node again from its first step.
-- **Nothing in the group may hold a stop for ever, or end the group early.**
-  It is sequential and stops at its first failure, every step in it has a
-  `Timeout`, and it has no gate, failure handler or `DrainOnStop` group inside
-  it. `NewPlan` reports one that breaks these. A step in it that returns
-  `ErrSkipGroup` or `ErrSkipRun` fails.
-- **`State.Draining()` lists the groups a stop is waiting for,** so a status
-  command can say "stopping after node1" instead of "stopped".
-- **A rollback takes no notice of it:** there a stop takes effect between any
-  two `Undo`s.
-
-An attempt whose plan has such a group is written as schema version 2. A
-program built with a release before the option refuses that journal, where
-it would otherwise resume it with a plan that stops in the middle of a node.
+The group then runs to its end before a stop takes effect.
+[A group that finishes before a stop](./docs/reference.md#a-group-that-finishes-before-a-stop)
+has the rules, and what `NewPlan` checks.
 
 ### Watching and controlling from elsewhere
 
@@ -998,226 +940,16 @@ Fields of type `Secret` are never stored, so they are supplied on every
 attempt, and their values are masked wherever a step writes them.
 `WithRedactor` masks anything else.
 
-#### Keeping an incompatible build out
-
-A plan's fingerprint is its shape. A later build can keep every path and
-still mean something else by what is recorded under one: a step that records
-another value, a `Check` that takes something else for granted. Nothing in
-the plan says so, and the tool is the only one that knows.
-
-So the tool says it in its inputs: an identifier for the operation, and one
-for each step whose record could be read differently, changed only when the
-meaning changes.
-
-```go
-type inputs struct {
-	Target    string    `json:"target"`
-	Contracts contracts `json:"contracts"`
-}
-
-type contracts struct {
-	Operation string            `json:"operation"`
-	Steps     map[string]string `json:"steps,omitempty"` // by path
-	Migration string            `json:"migration,omitempty"`
-}
-```
-
-- **A build with other contracts is refused** before any `Check`, `Run` or
-  `Undo` is called and before anything is written, whether it calls `Run`,
-  `Run` with `Force`, or `Rollback`. The error is `ErrInputsChanged`. If the
-  plan's shape differs as well, the shape is asked about first: the error is
-  `ErrPlanChanged`, and the function below is not called, until
-  `WithPlanChange` accepts the shape.
-- **A transition the tool supports is its own to approve**, in a
-  `WithInputChange` function. It is given the old and new inputs, the fields
-  that differ and the journal's state, and its error comes back from `Run`.
-  The attempt's `run.started` then records the new contracts, the name of the
-  migration and the fields that changed, before any step starts. The old ones
-  stay in the attempt before it.
-- **A journal with no contracts is refused in the same way**, until the tool
-  approves that one: nothing makes a matching identifier up.
-- **It works both ways.** A build from before the tool had contracts brings
-  none, and is refused a journal that has them. `WithNewInputs` is the way
-  round all of this, so a tool that relies on it never gives that option to a
-  resume.
-- **The approval does not outrank the journal.** A rollback past an
-  irreversible step, a step with no `Undo` under `WithStrictUndo` and a
-  changed kind are refused whatever the function says.
-
-The function is asked only when the inputs differ. A check to make on every
-attempt is made by the tool, before it calls `Run`, from the journal it holds
-open: `Journal.State()` is the journal as it stands, and `OpenJournal`'s lock
-keeps every other writer out until the journal is closed. One worth making
-under `WithPlanChange`: a step added to a group that had finished makes a
-resume enter that group again, where its `Ensure` steps run and its `Check`s
-are called. By the time `WithInputChange` is asked, the state it is given
-already has the group as unfinished, so only the tool's own look at
-`Journal.State()` shows that it had finished.
+A later build of a tool can keep every path and still read what an earlier
+one recorded differently.
+[Keeping an incompatible build out](./docs/reference.md#keeping-an-incompatible-build-out)
+shows how a tool refuses such a journal.
 
 ## Reference
 
-### Resume rules
-
-Call `Run` again with the same plan and the same journal. It starts a new
-attempt that does only what is left:
-
-1. **A group that passed in an earlier attempt is skipped whole.** Nothing in
-   it runs, not even its `Ensure` and `Observe` steps. (A group with nothing but
-   `Observe` steps beneath it is the exception: it always runs again.)
-2. **In every other group, each step is decided by its kind and by what the
-   journal says happened to it:**
-
-| What the journal says  | `Effect` with a `Check`           | `Effect` without  | `Ensure`, `Observe` |
-| ---------------------- | --------------------------------- | ----------------- | ------------------- |
-| It passed              | `Check`, then `Run` if not done   | Skipped           | Runs again          |
-| It failed              | `Check`, then `Run` if not done   | `Run`             | Runs again          |
-| It was interrupted     | `Check`, then `Run` if not done   | `Run`             | Runs again          |
-| It never started       | `Check`, then `Run` if not done   | `Run`             | Runs                |
-
-An `Ensure` step with a `Check` is checked before each `Run`, like any other.
-`WithResume(ResumeTrust)` skips passed `Effect` steps without calling `Check`.
-
-Rule 1 comes first, so "runs again" in the table holds only while the step's
-group is unfinished. An `Ensure` step in a group that has passed is not applied
-again, however many attempts follow. A prelude group that turns off background
-maintenance for an upgrade passes on the first attempt, and a resume after
-something turns maintenance back on does not turn it off again. Put a setting
-that must hold for the whole run at the root of the plan, which is unfinished
-until the run passes, or in the group whose work needs it. `Describe` marks
-each `Ensure` step inside a group with the group it holds until:
-
-```text
-upgrade
-├── maintenance-off (ensure)
-└── node1
-    └── drained (ensure, until node1 passes)
-```
-
-The journal belongs to one operation and one plan:
-
-- **A changed plan is refused** with `ErrPlanChanged`, if its paths or kinds
-  differ. Descriptions, labels, limits, timeouts and retries can change, so a
-  rebuilt tool can resume.
-- **`WithPlanChange(MatchByPath)` accepts one**, for a fixed build that adds or
-  removes steps. Elements are matched by path. One in both plans keeps its
-  record, and a changed kind is still refused. A new one has never started, and
-  a group that had settled is entered again for it. A removed one keeps its
-  record and is listed in `State.Removed`; if it ran and had an `Undo`,
-  `Rollback` refuses, because the code to undo it has gone. The journal then
-  belongs to the new plan, so later attempts need no option.
-- **A finished journal is refused** with `ErrAlreadyComplete`, once its latest
-  attempt has passed. Start a new journal for a new operation, or give `Force`
-  to run the whole plan again.
-- **`Force` runs every step again**, and `Check` decides each one. An `Effect`
-  step with no `Check` has nothing to stop it, so its `Run` is called again.
-  To re-apply the settings and repeat the checks of a finished operation
-  without redoing its work, don't force it: build a plan of only those
-  `Ensure` and `Observe` steps and run it on a new journal.
-- **If the journal can't be written, the run stops.**
-
-### Rollback rules
-
-`Rollback` undoes what the journal says was done. It takes every `Effect` and
-`Ensure` step whose `Run` was called, whether that `Run` passed, failed or was
-interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
-
-- A step whose `Run` no attempt called isn't undone: one that `Check` found
-  already done when it was first reached, for example. A step that an earlier
-  attempt ran is undone, even if a later attempt skipped it as done.
-- The steps of an `OrderFrom` group are undone in the reverse of the order
-  they ran in, which is not the order the plan lists them in.
-- A step with no `Undo` is skipped and reported, and the rollback still passes.
-  The step stays done, so a later `Run` doesn't do it again. `Describe` shows
-  which steps have an `Undo`, before anything runs.
-- With `WithStrictUndo()`, `Rollback` refuses instead, before it undoes
-  anything, if a step it would reach has no `Undo`. The error matches
-  `ErrNoUndo` and names every such step.
-- A step marked `Irreversible()` is a point of no return. Once any attempt has
-  called its `Run`, whether it passed, failed or was interrupted, `Rollback`
-  refuses with `ErrIrreversible`, naming the step, and undoes nothing: undoing
-  the steps around it would not put the system back where it started. Until
-  then a rollback goes ahead as usual. `State.PointOfNoReturn()` returns the
-  step's path, so a status command can say that rolling back is no longer
-  possible. `Run` still resumes the journal.
-- The journal keeps what a step was when it ran. A later build that takes the
-  marker off, gives the step an `Undo`, or takes the step out of the plan is
-  refused all the same, and so is one that marks a step that had already run.
-  Nothing clears a point of no return.
-- A group's failure handler is undone like any other step, if it ran. A
-  recovery handler's reset of its group doesn't take back an irreversible step
-  that ran in it.
-- What an undone step recorded is forgotten.
-- `Rollback` needs the same plan and the same inputs as the run.
-- It is an attempt of its own. If an `Undo` fails, `Run` is refused with
-  `ErrRollbackUnfinished` until `Rollback` is called again and passes; it
-  carries on where it stopped, calling again an `Undo` that was interrupted.
-- After a rollback passes, `Run` runs what was undone again.
-
-An `Undo` often needs something its `Run` knew, such as where it put a backup.
-Record it before acting, and `Undo` can read it even if `Run` was killed
-part-way: see [Passing values between steps](#passing-values-between-steps).
-
-### What a step can do
-
-A step is a value with a `Run` method. It can also have
-`Check(ctx, sc) (bool, error)`, which says whether its work is already done and
-must not change the system, and `Undo(ctx, sc) error`, which reverses it.
-
-`Run` and `Undo` must be idempotent: a process can die after one of them
-changed the system and before the journal said so, and the next attempt calls
-it again.
-
-Both are given a context, and that is the only way a step is stopped. A
-timeout, a cancel and a second Ctrl-C all cancel it. A step that ignores its
-context runs on regardless. When it does return, after its timeout or after a
-cancel, it has failed, even if it returns nil.
-
-Returning is all a cancel asks of a step. Work it started somewhere else, such
-as a job on another machine, carries on unless the step stops it, and the
-journal then says only that the step failed. Record how to find such work
-before starting it, so that the next attempt's `Check` can ask after it.
-
-`StepFunc` turns a plain function into a step with neither `Check` nor `Undo`.
-`Check` and `Undo` are found on the value you give the plan, so a wrapper
-around a step must forward them. `Describe` shows what each step has.
-
-The `StepContext` is the step's way into the run:
-
-- `Info`, `Warn`, `Progress`, `Stdout` and `Stderr` report what it is doing.
-  They are best-effort: a crash can lose the last of them, and output past a
-  step's allowance is dropped. Nothing a later attempt or an `Undo` needs
-  goes here. Each `Progress` report says when its task was first reported, so
-  a viewer that joins late can show how long it has run.
-- `Record` stores a small value durably, and `Recorded` reads it from a later
-  step, a later attempt or an `Undo`. `RecordOnce` stores one only if the step
-  has none under that key yet, for a value that must be the first one seen,
-  such as what a setting was before the step changed it.
-- `Item` records a result for one target of a step that fans out, such as one
-  host, and `PreviousItems` reads them back on a later attempt. It is a record
-  and no more: the run doesn't know which targets a step has, a failed item
-  doesn't fail the step, and what to do about each target next time is the
-  step's to decide. `ItemWith` adds small data of the step's own to a result,
-  such as the host it is about, so that a viewer need not parse it out of the
-  ID or the message.
-- `RecordWarning` records, durably, that something is wrong which does not
-  fail the step, and an item can have the status `ItemWarned`. The run takes
-  no notice of either. `State.Warnings()` lists those that stand, which is how
-  a tool tells a run that passed from one that passed with warnings.
-- `Inputs` returns what the run was given with `WithInputs`.
-- `Attempt`, `Path` and `Labels` say which attempt this is, and the step's own
-  path and labels.
-- `Prior(path)` says where a group or step stood when this attempt started,
-  for a step that brings the system in line with how far an earlier attempt
-  got, such as restoring a setting on the nodes already finished.
-- `Custom` sends an event of your own to observers, best-effort like a
-  message.
-
-Only the secrets among the inputs are known to the run. One that a step makes or
-reads while it runs, such as a generated password or a token in a command's
-output, is masked only where the `WithRedactor` function catches it: in
-messages, output, errors, custom events and the data of an item. A value given
-to `Record`, an item's ID, a label and a path are stored as they are, so none of
-them may be secret.
+[docs/reference.md](./docs/reference.md) has the rules in full: what a
+resume does with each step, what a rollback undoes, and what a step can do
+through its `StepContext`.
 
 ### Observers
 
@@ -1295,88 +1027,5 @@ every earlier schema version, and refuses a newer one with `ErrJournalTooNew`.
 An attempt is written as the oldest version that can say everything about it, so
 a journal that uses nothing new stays readable by older releases.
 
-## Upgrading from v0.5
-
-v0.6.0 changes what happens when a `DrainOnStop` group fails under a stop,
-adds a schema version, and changes two things in the API:
-
-- **The failure handlers around the group now run.** In v0.5, when a step of
-  a draining group failed while a stop was pending, the handlers of the
-  groups around it were held back by the stop, and the run ended stopped. Now
-  they run, the nearest first, and the run ends failed, unless a group around
-  it carries on past failures: its next child is still kept from starting,
-  and the run ends stopped. A `RecoverOnFailure` step around the group puts
-  the unit back, and a later attempt starts it again from its first step.
-- **`NewPlan` needs a `Timeout` on such a handler.** The stop waits for it,
-  so a plan with a failure handler that has no `Timeout`, on a group around a
-  `DrainOnStop` group, is refused. Give the handler one.
-- **A stop that ends a wait between tries leaves the run failed.** In v0.5, a
-  stop that came while a step of a `DrainOnStop` group waited to be tried
-  again left the run stopped. It now leaves it failed, as a step that fails
-  once a stop is pending already did. Anywhere else, such a stop still leaves
-  the run stopped.
-- **A journal can be schema version 3.** An attempt whose plan has an
-  `OrderFrom` group is written as version 3, which v0.5 and earlier refuse to
-  read. Before a tool starts using `OrderFrom`, upgrade everything else that
-  reads its journal.
-- **A journal from a newer release is not corrupt.** Every reader used to
-  refuse one with `ErrJournalCorrupt`. It now returns `ErrJournalTooNew`,
-  which does not match `ErrJournalCorrupt`. A tool that handles a corrupt
-  journal should handle this too, by telling the operator to upgrade it.
-- **`Follow` returns the state.** It is `Follow(...) (*State, error)`, and
-  `FollowOptions.Result` is gone. Write `_, err := pipeline.Follow(...)`, or
-  take the state it returns in place of `Result`.
-- **Run labels are deprecated.** `WithRunLabels` and `State.Labels` still
-  work, and will be removed in a later release. `WithRunData` records any
-  JSON with each attempt, and each attempt reads it back as
-  `AttemptState.Data`.
-
-Journals written by v0.5 are read as before.
-
-## Upgrading from v0.4
-
-v0.5.0 changes two things for a tool that already works:
-
-- **A rollback can be refused where v0.4 went ahead.** A point of no return
-  is now kept for good. v0.4 asked the latest plan, so a later build that took
-  the `Irreversible()` marker off a step that had run could roll back past it,
-  and so could one that removed the step and put it back. Both are now refused
-  with `ErrIrreversible`. That goes for journals v0.4 wrote too: what a step
-  was when it ran is read from the plans they already hold. `Run` resumes them
-  as before.
-- **A journal can be schema version 2.** A run whose plan has a `DrainOnStop`
-  group is written as version 2, which v0.4 and earlier refuse to read. Every
-  other journal is still version 1, and v0.4 reads it. So before a tool starts
-  using `DrainOnStop`, upgrade everything else that reads its journal, such as
-  a status command or a viewer.
-
-Nothing was removed from the API, and journals written by v0.4 are read as
-before.
-
-## Upgrading from v0.3
-
-v0.4.0 changes what two kinds of step are recorded as. Both used to pass:
-
-- **A step that returns after its timeout fails**, whatever it returns. A step
-  with a `Timeout` that ignores its context and finishes late now fails with an
-  error matching `context.DeadlineExceeded`, and is tried again if it has tries
-  left. The same goes for an `Undo`.
-- **A step that returns after a cancel fails**, whatever it returns. A step
-  that was running when the run was cancelled, or when its group cancelled it
-  under `CancelOnError`, and then returns nil is recorded as failed, so a
-  resume runs it again unless its `Check` finds the work done.
-
-A step that watches its context and returns the context's error is unaffected.
-
-`Describe` now marks an `Ensure` step inside a group, such as
-`(ensure, until node1 passes)`, and the plain observer's lines for parallel
-groups and rollbacks have changed. Update anything that compares that text.
-
-Nothing was removed from the API, and journals written by v0.3 are read as
-before.
-
-## Upgrading from v0.2
-
-v0.3.0 replaces the v0.2 API: `Pipeline`, `Stage` and `Executor` are now
-`Plan`, `Group` and `Run`, steps are values with `Run` and optional `Check` and
-`Undo`, and the `EmitX` helpers are `StepContext` methods.
+[UPGRADING.md](./UPGRADING.md) says what each release changed for a tool
+built on the one before.
