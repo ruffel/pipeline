@@ -47,7 +47,8 @@ import (
 // used a plan of a different shape ([ErrPlanChanged]) or other inputs
 // ([ErrInputsChanged]), as Run does. Under [WithPlanChange] it undoes what
 // the new plan still has, and refuses if a step that ran and had an Undo is
-// no longer in the plan.
+// no longer in the plan. Like Run, it returns an error for a nil plan or
+// journal, and ignores nil options.
 func Rollback(ctx context.Context, plan *Plan, j *Journal, opts ...Option) (*Result, error) {
 	return attempt(ctx, plan, j, opts, true)
 }

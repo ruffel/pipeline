@@ -35,8 +35,12 @@ const (
 // another process.
 //
 // A stopped run is unfinished, and a later Run resumes it. A Stopper stays
-// stopped: use a new one for each run. It is safe for concurrent use.
+// stopped: use a new one for each run. The zero Stopper is ready to use. It
+// is safe for concurrent use.
 type Stopper struct {
+	// made makes done and cancelled on first use, so the zero Stopper works.
+	made sync.Once
+
 	once sync.Once
 	done chan struct{}
 
@@ -50,13 +54,14 @@ type Stopper struct {
 
 // NewStopper returns a Stopper that has not been stopped.
 func NewStopper() *Stopper {
-	return &Stopper{done: make(chan struct{}), cancelled: make(chan struct{})}
+	return &Stopper{}
 }
 
 // Stop asks the run to stop. who says who or what asked, such as an
 // operator's name or "SIGTERM"; it is recorded in the journal. Only the
 // first call counts.
 func (s *Stopper) Stop(who string) {
+	s.ready()
 	s.once.Do(func() {
 		s.mu.Lock()
 		s.who = who
@@ -68,6 +73,8 @@ func (s *Stopper) Stop(who string) {
 
 // Done returns a channel closed when Stop is first called.
 func (s *Stopper) Done() <-chan struct{} {
+	s.ready()
+
 	return s.done
 }
 
@@ -77,6 +84,7 @@ func (s *Stopper) Done() <-chan struct{} {
 // in the journal. A cancel outranks a graceful stop, whether or not Stop was
 // called first. Only the first call counts.
 func (s *Stopper) Cancel(who string) {
+	s.ready()
 	s.cancelOnce.Do(func() {
 		s.mu.Lock()
 		s.cancelWho = who
@@ -84,6 +92,21 @@ func (s *Stopper) Cancel(who string) {
 
 		close(s.cancelled)
 	})
+}
+
+// ready makes the Stopper's channels, once.
+func (s *Stopper) ready() {
+	s.made.Do(func() {
+		s.done = make(chan struct{})
+		s.cancelled = make(chan struct{})
+	})
+}
+
+// cancelDone returns a channel closed when Cancel is first called.
+func (s *Stopper) cancelDone() <-chan struct{} {
+	s.ready()
+
+	return s.cancelled
 }
 
 func (s *Stopper) requester() string {
@@ -176,7 +199,7 @@ func (r *runner) stopping() bool {
 func (r *runner) cancelled(ctx context.Context) bool {
 	if r.stopper != nil {
 		select {
-		case <-r.stopper.cancelled:
+		case <-r.stopper.cancelDone():
 			r.cancelRequested(r.stopperCancel())
 		default:
 		}
@@ -231,7 +254,7 @@ func stopEvent(path string, req StopRequest) Event {
 func (r *runner) watchStop(done <-chan struct{}) {
 	var stopper, cancelled <-chan struct{}
 	if r.stopper != nil {
-		stopper, cancelled = r.stopper.Done(), r.stopper.cancelled
+		stopper, cancelled = r.stopper.Done(), r.stopper.cancelDone()
 	}
 
 	stopped := r.stop.done

@@ -20,7 +20,14 @@ import (
 // applies it again only until its group has passed, because a group that
 // passed is skipped whole. An Ensure step at the root has no such mark, and
 // is applied on every attempt.
+//
+// Describe of a nil plan, or one not made by [NewPlan] or
+// [NewPlanFromGroup], is empty.
 func Describe(p *Plan) string {
+	if p.usable() != nil {
+		return ""
+	}
+
 	var b strings.Builder
 
 	b.WriteString(describeLine(p.root))
