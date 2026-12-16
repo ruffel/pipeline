@@ -281,3 +281,111 @@ func TestPlainObserver_ACancelRequest(t *testing.T) {
 
 	assert.Equal(t, "■ cancel requested by bob; running steps are cancelled\n", buf.String())
 }
+
+// A joined error has a line per error. Each line the observer writes for an
+// element stays one line, with the duration on it; the journal keeps the
+// message as it is.
+func TestPlainObserver_AJoinedErrorIsOneLine(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	obs := pipeline.NewPlainObserver(&buf)
+
+	for _, e := range []pipeline.Event{
+		{Kind: pipeline.EventRunStarted, Path: "p"},
+		{Kind: pipeline.EventStepRetry, Path: "p/ok", Try: 1, Error: &pipeline.ErrorInfo{Message: "a: down\nb: down"}},
+		{
+			Kind: pipeline.EventStepFinished, Path: "p/ok", Outcome: pipeline.OutcomeFailed,
+			Error: &pipeline.ErrorInfo{Message: "first\n\n  second\r\n"}, DurationMs: 400,
+		},
+		{
+			Kind: pipeline.EventRunFinished, Path: "p", Outcome: pipeline.OutcomeCancelled,
+			Error: &pipeline.ErrorInfo{Message: "p/ok: context deadline exceeded\npipeline: the run was stopped"}, DurationMs: 2001,
+		},
+	} {
+		obs.OnEvent(t.Context(), e)
+	}
+
+	assert.Equal(t, `▶ p
+    │ ok: try 1 failed — a: down; b: down, retrying
+  ✗ ok — first; second (400ms)
+✗ p cancelled — p/ok: context deadline exceeded; pipeline: the run was stopped (2.001s)
+`, buf.String())
+}
+
+func TestPlainObserver_StepsThatFailInAGroupThatContinues(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	out := runPlan(t, t.Context(), mustPlan(t,
+		pipeline.Group("g", pipeline.Effect("a", fail("boom a")), pipeline.Effect("b", fail("boom b"))).ContinueOnError(),
+	), pipeline.WithObservers(pipeline.NewPlainObserver(&buf)),
+		pipeline.WithClock(pipelinetest.NewFakeClock(time.Unix(0, 0))))
+
+	require.Error(t, out.err)
+	assert.Equal(t, "p/g/a: boom a\np/g/b: boom b", out.state.Element("p/g").Error.Message,
+		"the journal keeps the message as it is")
+
+	assert.Equal(t, `▶ p
+  ▶ g
+    ✗ a — boom a
+    ✗ b — boom b
+  ✗ g — p/g/a: boom a; p/g/b: boom b
+✗ p failed — p/g/a: boom a; p/g/b: boom b
+`, buf.String())
+}
+
+// A cancelled run's error is joined with ErrStopped.
+func TestPlainObserver_ACancelledRun(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	out := runPlan(t, ctx, mustPlan(t,
+		pipeline.Effect("a", pipeline.StepFunc(func(ctx context.Context, _ *pipeline.StepContext) error {
+			cancel()
+
+			return ctx.Err()
+		})),
+	), pipeline.WithObservers(pipeline.NewPlainObserver(&buf)),
+		pipeline.WithClock(pipelinetest.NewFakeClock(time.Unix(0, 0))))
+
+	require.ErrorIs(t, out.err, pipeline.ErrStopped)
+
+	assert.Equal(t, `▶ p
+  ✗ a — context canceled
+✗ p cancelled — p/a: context canceled; pipeline: the run was stopped
+`, buf.String())
+}
+
+// A message of several lines keeps its lines, and each names its step.
+func TestPlainObserver_EveryLineOfAMessageNamesItsStep(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	obs := pipeline.NewPlainObserver(&buf)
+
+	for _, e := range []pipeline.Event{
+		{Kind: pipeline.EventRunStarted, Path: "upgrade"},
+		{Kind: pipeline.EventMessage, Path: "upgrade/nodes/node1", Level: pipeline.LevelInfo, Message: "checking\ncomplete"},
+		{Kind: pipeline.EventItem, Path: "upgrade/nodes/node2", Item: "disk0", ItemStatus: pipeline.ItemFailed, Message: "a\nb"},
+		{Kind: pipeline.EventWarning, Message: "observer fell\nbehind"},
+	} {
+		obs.OnEvent(t.Context(), e)
+	}
+
+	assert.Equal(t, `▶ upgrade
+      │ nodes/node1: [INFO] checking
+      │ nodes/node1: complete
+      │ nodes/node2: disk0 failed — a
+      │ nodes/node2: b
+  │ [WARN] observer fell
+  │ behind
+`, buf.String())
+}

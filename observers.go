@@ -70,7 +70,8 @@ func (o *JSONObserver) Err() error {
 // Groups and the run show when they start and finish, steps when they
 // finish. Output, messages, progress, items, custom events and retries are
 // marked │ and named by their step's path below the plan, since steps in a
-// parallel group interleave.
+// parallel group interleave. Each line of a message of several lines is
+// marked and named.
 //
 // For the same reason, anything beneath a child of a parallel group is named
 // by its path below that group, so the lines of two nodes upgraded side by
@@ -81,6 +82,12 @@ func (o *JSONObserver) Err() error {
 //	  ▶ node2
 //	    ✓ node2/drain (2s)
 //	    ✓ node1/drain (2.1s)
+//
+// An error shows on its element's line. An error of several lines, such as
+// a joined error or a stopped run's, has its lines joined with "; ", so the
+// element's line stays one line:
+//
+//	✗ upgrade cancelled — upgrade/apply: context deadline exceeded; pipeline: the run was stopped (2s)
 //
 // Write errors are ignored.
 type PlainObserver struct {
@@ -222,16 +229,17 @@ func detailText(e Event) string {
 	}
 }
 
-// detail writes a line under a step, named by the step's path below the plan.
+// detail writes text under a step, named by the step's path below the plan,
+// one line per line of text: a line of its own would name no step.
 func (o *PlainObserver) detail(indent, path, text string) {
-	step := strings.TrimPrefix(path, o.root+"/")
-	if step == "" || step == o.root {
-		o.printf("%s  │ %s\n", indent, text)
-
-		return
+	prefix := indent + "  │ "
+	if step := strings.TrimPrefix(path, o.root+"/"); step != "" && step != o.root {
+		prefix += step + ": "
 	}
 
-	o.printf("%s  │ %s: %s\n", indent, step, text)
+	for l := range strings.SplitSeq(text, "\n") {
+		o.printf("%s%s\n", prefix, l)
+	}
 }
 
 func (o *PlainObserver) printf(format string, args ...any) {
@@ -351,12 +359,33 @@ func reasonText(r Reason) string {
 	return dash(string(r))
 }
 
+// errorText is what an element's line shows of its error, on that line.
+// Only the display changes: the journal keeps the message as it is.
 func errorText(e *ErrorInfo) string {
 	if e == nil {
 		return ""
 	}
 
-	return dash(e.Message)
+	return dash(oneLine(e.Message))
+}
+
+// oneLine joins the lines of s with "; ", leaving out empty ones. A joined
+// error has a line per error, and a stopped run's error is joined with
+// [ErrStopped].
+func oneLine(s string) string {
+	if !strings.Contains(s, "\n") {
+		return s
+	}
+
+	var parts []string
+
+	for l := range strings.Lines(s) {
+		if l = strings.TrimSpace(l); l != "" {
+			parts = append(parts, l)
+		}
+	}
+
+	return strings.Join(parts, "; ")
 }
 
 func elapsed(ms int64) string {
