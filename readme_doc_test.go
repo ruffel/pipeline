@@ -1,0 +1,240 @@
+package pipeline_test
+
+import (
+	"bufio"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The README's code is compiled and linted in examples/internal/readme, with
+// what each block needs around it. These tests hold the README to that code.
+//
+// They live in this module, not the examples one, because go test reuses a
+// passing result unless a file it read has changed, and it only looks again at
+// files inside the test's own module: README.md is outside the examples one.
+
+// readmeBlock is a fenced block of README.md, and the line its fence opens on.
+type readmeBlock struct {
+	line  int
+	lang  string
+	lines []string
+}
+
+// Every ```go block in the README must appear, as written, in a .go file of
+// the examples module, where it is compiled and linted. There are no
+// exemptions: a block that can't be compiled as it stands goes in a package of
+// examples/internal/readme with what it needs around it.
+func TestReadme_GoBlocksAreCompiled(t *testing.T) {
+	t.Parallel()
+
+	sources := exampleSources(t)
+	checked := 0
+
+	for _, b := range readmeBlocks(t) {
+		if b.lang != "go" {
+			continue
+		}
+
+		checked++
+		want := normaliseCode(b.lines)
+
+		assert.True(t, containsCode(sources, want),
+			"README.md:%d: this ```go block is in no .go file of examples/, so nothing compiles it:\n\n%s\n\n"+
+				"Change the README and the code in examples/internal/readme together.",
+			b.line, strings.Join(want, "\n"))
+	}
+
+	require.NotZero(t, checked, "found no ```go blocks in README.md")
+}
+
+// The tree the README says Describe prints for the upgrade plan is the one the
+// examples module's test finds it prints.
+func TestReadme_DescribeTreeIsTheUpgradePlans(t *testing.T) {
+	t.Parallel()
+
+	want, err := os.ReadFile("examples/internal/readme/upgrade/testdata/describe.txt")
+	require.NoError(t, err)
+
+	for _, b := range readmeBlocks(t) {
+		if b.lang == "text" && len(b.lines) > 0 && b.lines[0] == "upgrade" {
+			assert.Equal(t, string(want), strings.Join(b.lines, "\n")+"\n",
+				"README.md:%d: the Describe tree differs from the upgrade plan's", b.line)
+
+			return
+		}
+	}
+
+	t.Fatal("found no ```text block starting with upgrade in README.md")
+}
+
+// readmeBlocks returns README.md's fenced blocks, in order.
+func readmeBlocks(t *testing.T) []readmeBlock {
+	t.Helper()
+
+	f, err := os.Open("README.md")
+	require.NoError(t, err)
+
+	defer func() { _ = f.Close() }()
+
+	var (
+		blocks []readmeBlock
+		open   *readmeBlock
+		n      int
+	)
+
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		n++
+		line := sc.Text()
+
+		switch {
+		case open == nil && strings.HasPrefix(line, "```"):
+			open = &readmeBlock{line: n, lang: strings.TrimPrefix(line, "```")}
+		case open != nil && line == "```":
+			blocks = append(blocks, *open)
+			open = nil
+		case open != nil:
+			open.lines = append(open.lines, line)
+		}
+	}
+
+	require.NoError(t, sc.Err())
+
+	if open != nil {
+		t.Fatalf("README.md:%d: the block is never closed", open.line)
+	}
+
+	return blocks
+}
+
+// exampleSources returns every .go file of the examples module, but its
+// tests, normalised.
+func exampleSources(t *testing.T) [][]string {
+	t.Helper()
+
+	var sources [][]string
+
+	err := filepath.WalkDir("examples", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+
+		src, err := os.ReadFile(path) //nolint:gosec // A file of this repository.
+		if err != nil {
+			return err
+		}
+
+		sources = append(sources, normaliseCode(strings.Split(string(src), "\n")))
+
+		return nil
+	})
+	require.NoError(t, err)
+
+	return sources
+}
+
+// normaliseCode makes code comparable however it is laid out around it: it
+// drops //nolint directives, trailing spaces, leading, trailing and repeated
+// blank lines, and the indentation common to every line.
+func normaliseCode(lines []string) []string {
+	var out []string
+
+	for _, line := range lines {
+		bare := line
+		if i := strings.Index(bare, "//nolint"); i >= 0 {
+			bare = bare[:i]
+		}
+
+		bare = strings.TrimRight(bare, " \t")
+
+		switch {
+		case bare == "" && strings.TrimSpace(line) != "":
+			continue // A line that was only a directive.
+		case bare == "" && (len(out) == 0 || out[len(out)-1] == ""):
+			continue
+		}
+
+		out = append(out, bare)
+	}
+
+	for len(out) > 0 && out[len(out)-1] == "" {
+		out = out[:len(out)-1]
+	}
+
+	var (
+		indent string
+		seen   bool
+	)
+
+	for _, line := range out {
+		if line == "" {
+			continue
+		}
+
+		lead := indentation(line)
+		if !seen {
+			indent, seen = lead, true
+		}
+
+		for !strings.HasPrefix(lead, indent) {
+			indent = indent[:len(indent)-1]
+		}
+	}
+
+	for i := range out {
+		out[i] = strings.TrimPrefix(out[i], indent)
+	}
+
+	return out
+}
+
+func indentation(line string) string {
+	return line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+}
+
+func containsCode(sources [][]string, want []string) bool {
+	for _, src := range sources {
+		for i := range src {
+			if codeAt(src, i, want) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// codeAt reports whether want is in src from line i on, all of it indented as
+// src[i] is. Its first line may also end src[i] after a space, so that an
+// expression is found where it is returned or assigned.
+func codeAt(src []string, i int, want []string) bool {
+	if len(want) == 0 || i+len(want) > len(src) {
+		return false
+	}
+
+	indent := indentation(src[i])
+
+	if rest := src[i][len(indent):]; rest != want[0] {
+		before, found := strings.CutSuffix(rest, want[0])
+		if !found || !strings.HasSuffix(before, " ") {
+			return false
+		}
+	}
+
+	for k := 1; k < len(want); k++ {
+		switch {
+		case want[k] == "" && src[i+k] != "":
+			return false
+		case want[k] != "" && src[i+k] != indent+want[k]:
+			return false
+		}
+	}
+
+	return true
+}

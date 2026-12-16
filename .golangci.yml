@@ -130,6 +130,11 @@ linters:
         - forbidigo         # It's a CLI example, we want to print to STDOUT.
         - gochecknoglobals  # CLI flags and styles are pragmatic globals here
         - mnd               # Paces, sleeps and file modes read better as numbers in a demo.
+    - path: 'examples/internal/readme/'
+      source: '^\s*(defer )?j\.Close\(\)$'
+      linters:
+        - errcheck          # The README's code closes its journal plainly, to read simply.
+        - gosec             # G104, the same finding.
     - path: '(.+)_test\.go'
       linters:
         - forcetypeassert

@@ -24,3 +24,6 @@ just example 1       # run an example by its number
 - Use conventional commit titles: `type(scope): Imperative subject`
   (e.g. `fix(core): Strip context cancellation during event emission`).
 - Add tests for behaviour changes; event-sequence assertions preferred.
+- The README's Go code is compiled from `examples/internal/readme`, and
+  `readme_doc_test.go` fails when a block is not found there as written, so a
+  change to one needs the other.
