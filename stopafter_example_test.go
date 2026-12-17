@@ -51,6 +51,7 @@ func ExampleWithStopAfter() {
 	// ■ upgrade stopped — pipeline: the run was stopped
 	// stopped cleanly: true
 	// ▶ upgrade
+	//   ↻ resuming after attempt 1, which was stopped
 	//   ⊘ prechecks — settled
 	//     │ install: [INFO] ok
 	//   ✓ install

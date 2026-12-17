@@ -61,6 +61,15 @@ func (o *JSONObserver) Err() error {
 //	  ✗ apply — exit status 1 (0.4s)
 //	✗ upgrade failed (2.3s)
 //
+// An attempt that carries on from one that did not pass says which, and how
+// that one ended: what it was in the middle of, if it was interrupted.
+//
+//	▶ upgrade
+//	  ↻ resuming after attempt 1, interrupted during upgrade/apply
+//	  ⊘ backup — earlier-attempt
+//	  ✓ apply — recovered (0.2s)
+//	✓ upgrade passed (0.3s)
+//
 // A rollback shows what it undid:
 //
 //	▶ upgrade (rollback)
@@ -184,6 +193,38 @@ func (o *PlainObserver) started(e Event) {
 	}
 
 	o.printf("▶ %s%s%s\n", e.Path, rollback, o.description(e.Path))
+
+	if e.Resumes != nil {
+		o.printf("  ↻ %s\n", resumesText(e.Rollback, e.Resumes))
+	}
+}
+
+// resumesText says which attempt a run or rollback carries on from, and how
+// that attempt ended: what it was in the middle of, if it was interrupted.
+func resumesText(rollback bool, r *ResumeInfo) string {
+	what := "resuming"
+
+	switch {
+	case rollback && r.Rollback:
+		what = "resuming the rollback"
+	case rollback:
+		what = "rolling back"
+	}
+
+	var how string
+
+	switch {
+	case r.Interrupted && len(r.InFlight) > 0:
+		how = "interrupted during " + strings.Join(r.InFlight, ", ")
+	case r.Interrupted:
+		how = "interrupted"
+	case r.Outcome == OutcomeFailed:
+		how = "which failed"
+	default:
+		how = "which was " + string(r.Outcome)
+	}
+
+	return fmt.Sprintf("%s after attempt %d, %s", what, r.Attempt, how)
 }
 
 // warned writes the warnings recorded in this attempt, after the run's last

@@ -74,6 +74,7 @@ func ExampleGroupNode_SkipWhen() {
 	// ✗ upgrade failed — upgrade/node7/packages: mirror unreachable
 	// first attempt: upgrade/node7/packages: mirror unreachable
 	// ▶ upgrade
+	//   ↻ resuming after attempt 1, which failed
 	//     │ prechecks: [INFO] node7's upgrade has begun
 	//   ⊘ prechecks — condition
 	//   ▶ node7

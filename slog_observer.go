@@ -59,7 +59,9 @@ type SlogOptions struct {
 // written in snake_case, and are left out when the event has nothing to say
 // in them, as the journal leaves them out:
 //
-//   - run.started: attempt, pid, host, forced, rollback.
+//   - run.started: attempt, pid, host, forced, rollback, and the attempt it
+//     resumes, if any, as resumes_run, resumes_attempt, resumes_rollback,
+//     resumes_outcome, resumes_interrupted and resumes_in_flight.
 //   - plan.changed: added, removed.
 //   - group.started: order.
 //   - run.finished, group.finished, step.finished, undo.finished: outcome,
@@ -221,6 +223,7 @@ func (o *SlogObserver) attrs(e Event) []slog.Attr {
 		a.str("host", e.Host)
 		a.flag("forced", e.Forced)
 		a.flag("rollback", e.Rollback)
+		a.resumes(e.Resumes)
 	case EventPlanChanged:
 		a.list("added", e.Added)
 		a.list("removed", e.Removed)
@@ -294,6 +297,20 @@ func (a *slogAttrs) text(e Event) {
 	*a = append(*a, slog.String("kind", string(e.Kind)))
 	a.str("stream", e.Stream)
 	a.flag("continued", e.Continued)
+}
+
+// resumes adds the attempt that a run.started's attempt carries on from, if
+// any.
+func (a *slogAttrs) resumes(r *ResumeInfo) {
+	if r == nil {
+		return
+	}
+
+	*a = append(*a, slog.String("resumes_run", r.Run), slog.Int("resumes_attempt", r.Attempt))
+	a.flag("resumes_rollback", r.Rollback)
+	a.str("resumes_outcome", string(r.Outcome))
+	a.flag("resumes_interrupted", r.Interrupted)
+	a.list("resumes_in_flight", r.InFlight)
 }
 
 // gate adds what a gate waits for and what released it, and who asked a

@@ -12,6 +12,7 @@
 ! 1 warning
   nodes/node2 — disk 91% full
 ▶ deploy
+  ↻ resuming after attempt 1, which failed
   ⊘ build — earlier-attempt
   ⊘ nodes — settled
     │ migrate: applying 0042_add_index
