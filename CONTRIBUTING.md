@@ -81,8 +81,12 @@ core change first, then point it at a released core with
   - Add `!` after the scope, as in `feat(core)!:`, for a change a working
     tool has to act on.
 - Add tests for behaviour changes; event-sequence assertions preferred.
-- Labels decide the release notes and the next version: `feature` or
-  `enhancement` for a minor release, `fix`, `bug` or `chore` for a patch.
+- The title is the changelog entry. A workflow labels each pull request
+  from its title (`.github/pr-label.sh`), and the labels decide its section
+  in the draft release and whether the next release is a minor or a patch:
+  `feat`, or `!` after the scope, raises the minor. Retitling a pull
+  request relabels it. A title with no Conventional Commit type gets no
+  label, and falls outside every section.
 
 ## Releasing
 
