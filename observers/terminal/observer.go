@@ -62,6 +62,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 	"github.com/ruffel/pipeline"
 )
 
@@ -72,6 +73,11 @@ type Observer struct {
 	w  io.Writer
 	p  Palette
 	r  *lipgloss.Renderer
+
+	// background settles, once, whether the terminal's background is dark,
+	// which adaptive colors depend on. askBackground asks the terminal.
+	background    sync.Once
+	askBackground func(*lipgloss.Renderer) bool
 
 	// The run being rendered, reset by each run.started.
 	layout   layout
@@ -132,21 +138,16 @@ func WithPalette(p Palette) Option {
 // terminal that supports them.
 func New(w io.Writer, opts ...Option) *Observer {
 	o := &Observer{
-		w:     w,
-		p:     DefaultPalette(),
-		r:     lipgloss.NewRenderer(w),
-		steps: map[string]*stepState{},
+		w:             w,
+		p:             DefaultPalette(),
+		r:             lipgloss.NewRenderer(w),
+		askBackground: (*lipgloss.Renderer).HasDarkBackground,
+		steps:         map[string]*stepState{},
 	}
 
 	for _, opt := range opts {
 		opt(o)
 	}
-
-	// Adaptive colors depend on the terminal's background, which lipgloss
-	// asks the terminal for when first needed; the answer arrives on stdin.
-	// Asking now, before a run starts, keeps the answer from reaching a
-	// StdinApprover reading stdin at a gate.
-	o.r.HasDarkBackground()
 
 	return o
 }
@@ -224,7 +225,7 @@ func (o *Observer) runStarted(e pipeline.Event) {
 	o.cancelled = nil
 	o.warnings = warningList{}
 
-	lines := []string{o.r.NewStyle().Bold(true).Render("Pipeline: " + e.Path)}
+	lines := []string{o.style().Bold(true).Render("Pipeline: " + e.Path)}
 
 	if d := o.layout.descriptions[e.Path]; d != "" {
 		lines = append(lines, o.muted(d))
@@ -263,7 +264,7 @@ func (o *Observer) runFinished(e pipeline.Event) {
 		what = "Rollback"
 	}
 
-	title := o.r.NewStyle().Bold(true).Foreground(o.outcomeColor(e.Outcome)).
+	title := o.style().Bold(true).Foreground(o.outcomeColor(e.Outcome)).
 		Render(what + " " + string(e.Outcome))
 	lines := []string{title, ""}
 
@@ -617,15 +618,40 @@ func (o *Observer) guides(n int) string {
 	return o.muted(strings.Repeat("│ ", n))
 }
 
+// style returns a new style, once the terminal's background is settled.
+//
+// Adaptive colors depend on the background, and lipgloss asks the terminal
+// for it: it writes a query and waits for the answer on stdin. That is
+// asked here, as the observer first draws, not when it is made: an observer
+// made and never used, or made well before its run, asks nothing. The first
+// thing drawn is the opening box, before any gate, so the answer still
+// arrives before a StdinApprover reads stdin.
+//
+// Without colors, as when w is not a terminal or NO_COLOR is set, nothing
+// is asked: lipgloss would ask for an adaptive color all the same, though
+// the answer changes nothing.
+func (o *Observer) style() lipgloss.Style {
+	o.background.Do(func() {
+		dark := true // What lipgloss assumes when the terminal doesn't say.
+		if o.r.ColorProfile() != termenv.Ascii {
+			dark = o.askBackground(o.r)
+		}
+
+		o.r.SetHasDarkBackground(dark)
+	})
+
+	return o.r.NewStyle()
+}
+
 const boxWidth = 72
 
 func (o *Observer) box(align lipgloss.Position, lines []string) {
-	inner := o.r.NewStyle().Width(boxWidth - 2).Align(align)
+	inner := o.style().Width(boxWidth - 2).Align(align)
 	for i, l := range lines {
 		lines[i] = inner.Render(l)
 	}
 
-	border := o.r.NewStyle().BorderStyle(lipgloss.RoundedBorder()).BorderForeground(o.p.Primary).
+	border := o.style().BorderStyle(lipgloss.RoundedBorder()).BorderForeground(o.p.Primary).
 		Width(boxWidth).Padding(0, 1)
 
 	o.println(border.Render(lipgloss.JoinVertical(lipgloss.Left, lines...)))
@@ -638,7 +664,7 @@ func (o *Observer) println(s string) {
 // color colors each line of s on its own, so the lines can be written with
 // a prefix each, and lipgloss doesn't pad them to one width.
 func (o *Observer) color(s string, c lipgloss.TerminalColor) string {
-	style := o.r.NewStyle().Foreground(c)
+	style := o.style().Foreground(c)
 
 	ls := strings.Split(s, "\n")
 	for i, l := range ls {
