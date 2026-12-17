@@ -317,7 +317,11 @@ func (o *Observer) runFinished(e pipeline.Event) {
 
 	lines = append(lines, o.outcomeLists()...)
 
-	if len(o.failures)+len(o.cancelled) == 0 && e.Error != nil && !stoppedAfter {
+	// Only the stop's own error is left out: one that holds anything more,
+	// such as a group's failure no step line showed, is still reported.
+	onlyTheStop := stoppedAfter && e.Error != nil && e.Error.Message == pipeline.ErrStopped.Error()
+
+	if len(o.failures)+len(o.cancelled) == 0 && e.Error != nil && !onlyTheStop {
 		lines = append(lines, o.color(e.Error.Message, o.p.Error), "")
 	}
 

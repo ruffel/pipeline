@@ -174,6 +174,22 @@ func TestObserver_CatchupStoppedAfter(t *testing.T) {
 	))
 	assert.NotContains(t, other, "Stopped after")
 	assert.Contains(t, other, "│ "+pipeline.ErrStopped.Error()+"\n")
+
+	// A failure no step line showed, such as a group's, is still reported
+	// when the run also stopped after the element asked for.
+	failed := lines(render(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
+		pipeline.Event{
+			Kind: pipeline.EventStopRequested, Path: "upgrade", Mode: pipeline.StopGraceful,
+			By: "stop-after", Who: "upgrade/prechecks",
+		},
+		pipeline.Event{
+			Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomeStopped,
+			Error: &pipeline.ErrorInfo{Message: pipeline.ErrStopped.Error() + "\nhealth: SkipWhen panicked: boom"},
+		},
+	))
+	assert.Contains(t, failed, "Stopped after prechecks, as asked.")
+	assert.Contains(t, failed, "SkipWhen panicked: boom")
 }
 
 // A viewer that replays a journal sees an attempt that never finished closed
