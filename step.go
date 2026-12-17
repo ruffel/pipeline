@@ -101,13 +101,20 @@ func (f StepFuncs) Step() Step {
 // what the plan finds on the step the same as if inner had been given to it,
 // which a wrapper type of your own does only if it forwards both methods.
 //
-// A nil inner or a nil run is refused by [NewPlan].
+// A nil inner or a nil run is refused by [NewPlan], and so is a wrapper
+// around a step that NewPlan would refuse, such as a [StepFuncs] with no Run.
 func Wrap(inner Step, run func(ctx context.Context, s *StepContext, next StepFunc) error) Step {
 	if isNilValue(inner) {
 		return nil
 	}
 
 	f := StepFuncs{}
+
+	// A wrapper around a step that can't run can't run either: leaving its
+	// Run unset has NewPlan refuse it, through any number of wrappers.
+	if v, ok := inner.(validator); ok && v.invalid() != "" {
+		run = nil
+	}
 
 	if run != nil {
 		f.Run = func(ctx context.Context, s *StepContext) error {

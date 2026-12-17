@@ -144,9 +144,12 @@ func TestStepFuncs_NoRunIsRefused(t *testing.T) {
 	undo := func(context.Context, *pipeline.StepContext) error { return nil }
 
 	for name, step := range map[string]pipeline.Step{
-		"empty":       pipeline.StepFuncs{}.Step(),
-		"undo only":   pipeline.StepFuncs{Undo: undo}.Step(),
-		"wrap no run": pipeline.Wrap(noop(), nil),
+		"empty":                      pipeline.StepFuncs{}.Step(),
+		"undo only":                  pipeline.StepFuncs{Undo: undo}.Step(),
+		"wrap no run":                pipeline.Wrap(noop(), nil),
+		"wrap of a step with no run": pipeline.Wrap(pipeline.StepFuncs{Undo: undo}.Step(), passOn),
+		"wrap of a wrap of a step with no run": pipeline.Wrap(
+			pipeline.Wrap(pipeline.StepFuncs{}.Step(), passOn), passOn),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -155,6 +158,11 @@ func TestStepFuncs_NoRunIsRefused(t *testing.T) {
 			require.ErrorContains(t, err, "p/a: step has no Run function")
 		})
 	}
+}
+
+// passOn is a wrapper that only calls the step it wraps.
+func passOn(ctx context.Context, s *pipeline.StepContext, next pipeline.StepFunc) error {
+	return next(ctx, s)
 }
 
 func TestWrap_NilInnerIsRefused(t *testing.T) {
