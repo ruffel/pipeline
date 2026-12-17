@@ -249,7 +249,8 @@ func encodeDetails(details any) DetailsJSON {
 }
 
 // errorExtras redacts info's code and details, which are dropped if they
-// can't be redacted or would be changed by it.
+// can't be redacted, would be changed by it, or, for details, are over
+// MaxErrorDetailsBytes once masked.
 func (r *redactor) errorExtras(info *ErrorInfo) {
 	if info.Code != "" && r.text(info.Code) != info.Code {
 		info.Code = ""
@@ -259,8 +260,9 @@ func (r *redactor) errorExtras(info *ErrorInfo) {
 		return
 	}
 
+	// Masking can lengthen details, so the limit is checked again after it.
 	details := r.json(info.Details.Raw())
-	if bytes.Equal(details, failedJSON()) || r.holdsJSON(details) {
+	if len(details) > MaxErrorDetailsBytes || bytes.Equal(details, failedJSON()) || r.holdsJSON(details) {
 		info.Details = ""
 
 		return

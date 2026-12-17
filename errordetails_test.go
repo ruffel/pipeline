@@ -596,3 +596,22 @@ func ExampleErrorCoder() {
 	// {"file":"app.toml","fix":"set region in app.toml","key":"region"}
 	// set region in app.toml
 }
+
+// Masking can lengthen details: ones that fit before it and not after are
+// dropped, so recorded details never exceed MaxErrorDetailsBytes.
+func TestErrorInfo_DetailsOverTheLimitOnceMaskedAreDropped(t *testing.T) {
+	t.Parallel()
+
+	const secret = "abcd" // The shortest secret that is masked, four bytes, as "[secret]".
+
+	inputs := pipeline.WithInputs(struct{ Token pipeline.Secret }{pipeline.NewSecret(secret)})
+
+	fits := strings.Repeat(secret+" ", (pipeline.MaxErrorDetailsBytes-16)/len(secret+" "))
+	require.Less(t, len(fits)+2, pipeline.MaxErrorDetailsBytes, "fits before masking")
+
+	info, _ := errDetailRun(t, detailedError{details: fits, err: errors.New("boom")}, inputs)
+	assert.Empty(t, info.Details, "over the limit once masked")
+
+	info, _ = errDetailRun(t, detailedError{details: secret + " once", err: errors.New("boom")}, inputs)
+	assert.JSONEq(t, `"[secret] once"`, string(info.Details))
+}
