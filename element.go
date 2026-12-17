@@ -431,9 +431,9 @@ func (s StepNode) Irreversible() StepNode {
 // reach a step with no Undo unless the step is marked. The reason is shown by
 // [Describe], and in a message when a rollback reaches the step.
 //
-// Give the step no Undo of its own instead of marking it: an Undo that does
-// nothing is recorded as having undone the step, and the journal then says
-// the step's work is gone before the Undo that takes it away has run.
+// Mark the step instead of giving it an Undo that does nothing: such an Undo
+// is recorded as having undone the step, and the journal then says the step's
+// work is gone before the Undo that takes it away has run.
 //
 // [NewPlan] refuses an empty reason, and the marker on an Observe step, which
 // changes nothing, on a step that has an Undo, and on an [StepNode.Irreversible]
