@@ -241,6 +241,10 @@ func (o *SlogObserver) attrs(e Event) []slog.Attr {
 		a.str("key", e.Key)
 		a.str("message", e.Message)
 		a = append(a, slog.Int("current", e.Current), slog.Int("total", e.Total))
+
+		if !e.Started.IsZero() {
+			a = append(a, slog.Time("started", e.Started))
+		}
 	case EventOutput, EventMessage, EventWarning:
 		a.text(e)
 	case EventCustom:

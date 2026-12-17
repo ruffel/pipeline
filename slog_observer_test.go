@@ -640,7 +640,7 @@ func TestSlogObserver_AttributesAreStable(t *testing.T) {
 		"step.running":          {"path", "run"},
 		"starting":              {"kind", "path", "run"},
 		"disk is nearly full":   {"kind", "path", "run"},
-		"progress":              {"current", "key", "message", "path", "run", "total"},
+		"progress":              {"current", "key", "message", "path", "run", "started", "total"},
 		"copied a":              {"kind", "path", "run", "stream"},
 		"value":                 {"key", "path", "run", "value"},
 		"item":                  {"item", "item_status", "message", "path", "run"},

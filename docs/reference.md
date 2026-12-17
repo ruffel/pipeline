@@ -629,7 +629,7 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
   journal leaves them out: `attempt`, `pid`, `host`, `forced` and `rollback`
   on `run.started`; `outcome`, `reason`, `skip` and `ms` on what finished;
   `try` on a retry; `key` on a value; `item`, `item_status` and `message` on
-  an item; `key`, `message`, `current` and `total` on progress; `stream` and
+  an item; `key`, `message`, `current`, `total` and `started` on progress; `stream` and
   `continued` on output; `type` and `data` on a custom event; `prompt` and
   `deadline` on `gate.waiting`; `by`, `who`, `uid` and `policy` on
   `gate.released`; `mode`, `by`, `who` and `uid` on `stop.requested`; `added`
