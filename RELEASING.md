@@ -1,0 +1,91 @@
+# Releasing
+
+This repository holds two modules:
+
+- `github.com/ruffel/pipeline`: the core module, tagged `vX.Y.Z`
+- `github.com/ruffel/pipeline/observers/terminal`: the styled terminal
+  view, tagged `observers/terminal/vX.Y.Z`
+
+They are released together and share a version number. What a release may
+change is in the README, under Stability.
+
+## Cutting a release
+
+Run the **Release** workflow from `main`, from the repository's Actions
+tab or with `gh`. It publishes nothing unless told to, so start with a dry
+run:
+
+```bash
+gh workflow run release.yaml --ref main -f version=v0.7.0
+```
+
+The draft release, which Release Drafter keeps current as pull requests
+merge, names the version to use: `gh release list` shows it. When the dry
+run passes, cut the release:
+
+```bash
+gh workflow run release.yaml --ref main -f version=v0.7.0 -f dry-run=false
+```
+
+The run:
+
+1. checks that the version is well formed, unused, and newer than the last;
+2. runs everything CI runs;
+3. tags both modules locally and builds a consumer of them;
+4. waits for approval, then pushes both tags together, or neither;
+5. builds a consumer again, this time from the public module proxy.
+
+Then publish the draft release, attached to the `v0.7.0` tag. Release
+Drafter rewrites the draft on every push to main, so edit the notes just
+before publishing rather than earlier. A release that changes something a
+tool has to act on also gets its notes in UPGRADING.md, in the pull request
+that makes the change.
+
+`just release-prove v0.7.0` runs step 3 alone on your own machine, against
+the commit checked out, and leaves no tags behind. It needs a clone with
+its full history.
+
+## Where the tags point
+
+`observers/terminal` depends on the core module, and Go resolves that
+dependency by version rather than by directory. During development the two
+find each other through `go.work`, which a consumer does not have. What a
+consumer gets is whatever `observers/terminal/go.mod` names. A submodule
+tagged without changing that compiles in this repository and nowhere else,
+because it still names the previous core release.
+
+So `vX.Y.Z` is the commit on main the workflow ran from, and
+`observers/terminal/vX.Y.Z` is a child of it that changes only
+`observers/terminal/go.mod` and `go.sum`, to require that core version. The
+child is never merged: nothing on main has to change for a release, and
+there is no moment when one module is published and the other is not.
+`.github/release.sh` makes both, and says how it learns the core's checksum
+before the core is public.
+
+Main's own `observers/terminal/go.mod` therefore goes on naming an older
+core release. Raise it with `just terminal-require v0.7.0`, in an ordinary
+pull request, when the submodule needs something that release added.
+
+## Repository settings it relies on
+
+- An environment named `release`, with a required reviewer and limited to
+  the `main` branch. Without one, GitHub creates it unprotected, and step 4
+  does not wait.
+- A tag ruleset that blocks updating and deleting `v*` and
+  `observers/terminal/v*`.
+
+## If something goes wrong
+
+Nothing is public until step 4, so a failure before it needs only a fix
+and another run.
+
+After it, a version is permanent: the proxy keeps serving it whatever
+becomes of the tag. Publish a corrected patch version instead, and add the
+bad version to a `retract` block in `go.mod`, and in
+`observers/terminal/go.mod`, so the go command steers consumers off it. If
+only the last step failed, the proxy may have been slow; check again
+without a new tag:
+
+```bash
+gh workflow run release-verify.yaml -f version=v0.7.0
+```

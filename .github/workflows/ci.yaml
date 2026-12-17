@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # So the suite can be run again against an unchanged tree.
+  workflow_dispatch:
+  # So a release runs these same checks, through release.yaml.
+  workflow_call:
 
 jobs:
   build-and-test:
