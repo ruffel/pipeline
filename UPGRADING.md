@@ -5,7 +5,7 @@ What each release changes for a tool built on the one before, newest first.
 
 ## Upgrading from v0.6.0
 
-v0.6.1 fixes five bugs. Three of them change what a working tool can see:
+v0.6.1 fixes five bugs. Four of them change what a working tool can see:
 
 - **A skip joined with a failure fails the step** (#182). A step whose
   `Run` returned `ErrSkipGroup` or `ErrSkipRun` together with another error,
@@ -33,6 +33,16 @@ v0.6.1 fixes five bugs. Three of them change what a working tool can see:
   report of several lines is written a line at a time, each marked and named
   by its step. The journal and the terminal view are unchanged. Update
   anything that compares the plain observer's text.
+- **A journal must be a regular file of the run's user.** `OpenJournal`
+  used to follow a symlink at the journal's path, and its repair of a
+  half-written last line could cut the end off the file it pointed to. It
+  also waited for good on a named pipe, and left an existing journal's
+  permissions as they were. It now refuses a path that is a symlink, a
+  named pipe or anything but a regular file, and a file another user owns,
+  before it reads or changes anything, and makes an existing journal 0600.
+  `Inspect`, `ReadEvents`, `Follow`, `RequestStop` and `Approve` refuse
+  the same paths rather than follow or wait on them. Point a tool at the
+  journal itself, not a link to it.
 
 Journals written by v0.6.0 are read as before.
 

@@ -63,7 +63,7 @@ type journalReader struct {
 // next calls fn with each complete line after the last one read. A
 // half-written line at the end is left for the next call.
 func (r *journalReader) next(fn func(line []byte) error) error {
-	f, err := os.Open(r.path)
+	f, err := openJournalToRead(r.path)
 	if err != nil {
 		return err
 	}
@@ -110,6 +110,54 @@ func (r *journalReader) next(fn func(line []byte) error) error {
 	}
 }
 
+// openJournalToRead opens the journal file at path to read. A journal is a
+// regular file: a symlink is not followed, a named pipe is not waited on,
+// and anything but a regular file is refused. A file that is not there is
+// returned as the error os.Open would return.
+func openJournalToRead(path string) (*os.File, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := checkJournalFile(path, info); err != nil {
+		return nil, fmt.Errorf("pipeline: journal: %w", err)
+	}
+
+	f, err := openJournalRead(path)
+	if err != nil {
+		return nil, err
+	}
+
+	// What was at the path may have been replaced since it was checked.
+	opened, err := f.Stat()
+	if err == nil && !os.SameFile(info, opened) {
+		err = fmt.Errorf("pipeline: journal: %s was replaced while it was opened", path)
+	}
+
+	if err != nil {
+		_ = f.Close()
+
+		return nil, err
+	}
+
+	return f, nil
+}
+
+// checkJournalFile refuses a journal path that holds something other than a
+// regular file. A symlink could point a writer at any file the user can
+// write, and a named pipe would block whoever opens it.
+func checkJournalFile(path string, info os.FileInfo) error {
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		return fmt.Errorf("%s is a symbolic link, not a regular file", path)
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("%s is not a regular file", path)
+	}
+
+	return nil
+}
+
 // scanBuffer is the reader's buffer. Lines that fit are handed to the
 // callback without being copied, and nearly all do: output is cut to
 // MaxOutputLine.
@@ -146,7 +194,9 @@ func halt(err error) error {
 
 // Inspect replays the journal file named by journal without locking it, so it
 // works while a run is writing the journal, from this or any other process. A
-// journal that does not exist yet is an empty state.
+// journal that does not exist yet is an empty state. A journal is a regular
+// file: Inspect refuses a path that is a symlink, a named pipe or anything
+// else, as OpenJournal does, rather than follow it or wait on it.
 //
 // The state's Live field reports whether a process holds the journal open
 // for writing: replay alone cannot tell a run that is still going from one

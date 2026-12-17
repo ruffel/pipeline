@@ -45,6 +45,12 @@ const (
 // filesystem, and is not to be relied on. A tool that needs any of these
 // takes a lock of its own.
 //
+// A journal is private to the user that runs it, as it records what was
+// done to a system. OpenJournal makes an existing journal readable and
+// writable by its owner alone. It refuses a path that is a symlink, a named
+// pipe or anything but a regular file, and a file another user owns, before
+// it reads or changes anything.
+//
 // A crash can leave half a line at the end of the file. OpenJournal removes
 // it, so the next event starts on a line of its own. A complete line that is
 // not a valid event is [ErrJournalCorrupt], and one written by a newer
@@ -96,10 +102,59 @@ func OpenJournal(journal string) (*Journal, error) {
 	return &Journal{store: &fileStore{path: journal, f: f, sync: f.Sync}, seq: seq, path: journal}, nil
 }
 
-// openJournalFile opens path for appending, creating it if need be.
+// openJournalFile opens path for appending, creating it if need be. It
+// refuses what is not a journal of this user's before anything reads or
+// changes it, and makes an existing journal private.
 func openJournalFile(path string) (*os.File, error) {
-	//nolint:gosec // The journal path is the caller's to choose.
-	return os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, journalFileMode)
+	// Not following a symlink, and not waiting for a named pipe's reader.
+	// O_NONBLOCK changes nothing for a regular file.
+	flags := os.O_WRONLY | os.O_APPEND | os.O_CREATE | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+
+	f, err := os.OpenFile(path, flags, journalFileMode) //nolint:gosec // The journal path is the caller's to choose.
+	if err != nil {
+		// Say why, if what is at the path is not a journal.
+		if info, lerr := os.Lstat(path); lerr == nil {
+			if cerr := checkJournalFile(path, info); cerr != nil {
+				return nil, cerr
+			}
+		}
+
+		return nil, err
+	}
+
+	if err := checkJournal(path, f, os.Geteuid()); err != nil {
+		_ = f.Close()
+
+		return nil, err
+	}
+
+	return f, nil
+}
+
+// checkJournal refuses an open journal file that isn't a regular file, or
+// that belongs to a user other than euid: making it private would not take
+// it from them. A journal of euid's with looser permissions is made private.
+func checkJournal(path string, f *os.File, euid int) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+
+	if err := checkJournalFile(path, info); err != nil {
+		return err
+	}
+
+	if uid := fileUID(info); uid != nil && *uid != euid {
+		return fmt.Errorf("%s belongs to user %d, not %d", path, *uid, euid)
+	}
+
+	if info.Mode().Perm() != journalFileMode {
+		if err := f.Chmod(journalFileMode); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // lockJournal takes the exclusive lock. While another holder has it, it
@@ -214,7 +269,7 @@ func syncDir(dir string) error {
 // a shared lock for an instant: that fails only while a writer has the
 // exclusive one.
 func journalLocked(path string) bool {
-	f, err := os.Open(path) //nolint:gosec // The journal path is the caller's to choose.
+	f, err := openJournalToRead(path)
 	if err != nil {
 		return false
 	}
