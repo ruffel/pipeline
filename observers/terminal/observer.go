@@ -64,6 +64,20 @@
 // middle of, as [pipeline.AttemptState.InFlight] lists them, and a box headed
 // "Pipeline interrupted" lists them again.
 //
+// If the latest attempt never finished, no next one comes to close it:
+// [pipeline.Follow] returns [pipeline.ErrRunnerGone], unless KeepFollowing
+// has it wait for one. [Observer.Interrupted] then closes it as the next
+// would have:
+//
+//	view := terminal.New(os.Stdout)
+//
+//	_, err := pipeline.Follow(ctx, journal, pipeline.FollowOptions{}, view)
+//	if errors.Is(err, pipeline.ErrRunnerGone) {
+//		view.Interrupted()
+//	}
+//
+// A viewer that replays a journal ending on such an attempt does the same.
+//
 // The observer writes as it is called. Wrap it in [pipeline.AsyncObserver] so
 // a slow or lost terminal cannot hold up a run, unless gates are answered at
 // the same terminal with [pipeline.StdinApprover]: called directly, the
@@ -236,6 +250,29 @@ func (o *Observer) OnEvent(_ context.Context, e pipeline.Event) {
 	}
 }
 
+// Interrupted closes the attempt being rendered, which never finished
+// because its runner crashed or was killed, as the start of the next would:
+// ↯ marks each step it was in the middle of, and a box headed "Pipeline
+// interrupted", or "Rollback interrupted", lists them, with what failed and
+// the warnings recorded before it stopped. Call it when no more events will
+// come, such as when [pipeline.Follow] returns [pipeline.ErrRunnerGone], or a
+// replay of a journal ends with its latest attempt unfinished.
+//
+// It does nothing if no attempt is open: none has started, or the one
+// rendered has finished or been closed already. So it is safe to call
+// whatever Follow returned, and more than once.
+//
+// It is safe to call from any goroutine, as [Observer.OnEvent] is. Follow
+// waits before it returns, up to its FlushTimeout, for a
+// [pipeline.AsyncObserver] the observer is wrapped in to deliver what it
+// was given, so the box comes after the last event.
+func (o *Observer) Interrupted() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	o.closeInterrupted()
+}
+
 // listed names what a change of plan added or removed, if anything.
 func listed(what string, paths []string) string {
 	if len(paths) == 0 {
@@ -257,9 +294,7 @@ func (o *Observer) runStarted(e pipeline.Event) {
 	}
 
 	// The attempt before never finished: its runner crashed or was killed.
-	if o.attempting {
-		o.interrupted()
-	}
+	o.closeInterrupted()
 
 	o.layout = newLayout(e.Plan, e.Path)
 	o.rollback = e.Rollback
@@ -337,12 +372,19 @@ func (o *Observer) runFinished(e pipeline.Event) {
 	o.box(lipgloss.Left, lines)
 }
 
-// interrupted closes an attempt that never finished, as the next one starts:
+// closeInterrupted closes an attempt that never finished, if one is open:
 // a line for each step it was in the middle of, and a box that lists them,
 // with what failed and the warnings recorded before it stopped. A viewer
 // that replays the journal, or follows it from one attempt to the next,
-// sees this; the runner itself had no chance to write it.
-func (o *Observer) interrupted() {
+// sees this as the next attempt starts, or when [Observer.Interrupted] is
+// called; the runner itself had no chance to write it.
+func (o *Observer) closeInterrupted() {
+	if !o.attempting {
+		return
+	}
+
+	o.attempting = false
+
 	entries := make([]string, 0, len(o.inFlight))
 
 	for _, path := range o.inFlight {

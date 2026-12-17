@@ -183,14 +183,16 @@ func watch(args []string) error {
 
 	// Follow hands back the journal as it read it, so watch can exit as the
 	// run did without reading the journal again.
+	view := terminal.New(os.Stdout)
 	st, err := pipeline.Follow(ctx, *journal,
-		pipeline.FollowOptions{History: history, KeepFollowing: *keep},
-		terminal.New(os.Stdout))
+		pipeline.FollowOptions{History: history, KeepFollowing: *keep}, view)
 
 	switch {
 	case errors.Is(err, pipeline.ErrNoJournal):
 		return fmt.Errorf("no journal at %s; start the run with: detached run, or wait for it with -keep", *journal)
 	case errors.Is(err, pipeline.ErrRunnerGone):
+		view.Interrupted() // close the tree: what was in flight, and why it stopped
+
 		return errors.New("the run ended without finishing, and nothing is running it; resume it with: detached run")
 	case ctx.Err() != nil:
 		return nil
