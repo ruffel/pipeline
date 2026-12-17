@@ -454,7 +454,9 @@ func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) 
 ```
 
 `status` needs no plan and no lock. `Inspect` reads the journal, even while a
-run is writing it:
+run is writing it, and `DescribeState` renders what it finds: every attempt,
+the plan with where each group and step stands, the warnings, and what to do
+next:
 
 ```go
 func status() error {
@@ -463,54 +465,7 @@ func status() error {
 		return err
 	}
 
-	if len(st.Attempts) == 0 {
-		fmt.Println("nothing started: run publishes the site")
-
-		return nil
-	}
-
-	last := len(st.Attempts) - 1
-
-	for i, a := range st.Attempts {
-		what := "run"
-		if a.Rollback {
-			what = "rollback"
-		}
-
-		// An attempt with no outcome is still running, or its process died.
-		outcome := string(a.Outcome)
-
-		switch {
-		case outcome != "":
-		case st.Live && i == last:
-			outcome = "running"
-		default:
-			outcome = "interrupted"
-		}
-
-		fmt.Printf("attempt %d  %-8s  %s\n", a.Attempt, what, outcome)
-	}
-
-	fmt.Println()
-
-	for _, step := range st.Plan.Children {
-		fmt.Printf("  %-11s  %s\n", st.Element(step.Path).Status, step.Name)
-	}
-
-	fmt.Println()
-
-	switch latest := st.Attempts[last]; {
-	case st.Live:
-		fmt.Println("running now")
-	case latest.Rollback && latest.Outcome == pipeline.OutcomePassed:
-		fmt.Println("rolled back: run publishes it again")
-	case latest.Rollback:
-		fmt.Println("the rollback did not finish: run rollback again")
-	case latest.Outcome == pipeline.OutcomePassed:
-		fmt.Println("published: rollback undoes it")
-	default:
-		fmt.Println("unfinished: run carries on, rollback undoes it")
-	}
+	fmt.Print(pipeline.DescribeState(st))
 
 	return nil
 }
@@ -554,9 +509,11 @@ func main() {
 }
 ```
 
-In `status`, a step reads `skipped` when a run found its work already done,
-which is as good as `passed`:
-[Reading the status](#reading-the-status) says how to tell.
+A step reads `skipped` when a run found its work already done, which is as
+good as `passed`, and says `done` beside it:
+[Reading the status](#reading-the-status) says how to tell. A tool that wants
+its own layout reads the same `State` itself, and `DescribeSpec(*st.Plan)`
+draws the plan without the steps' code.
 
 The whole program so far is
 [examples/internal/readme/tool](./examples/internal/readme/tool/main.go).
@@ -569,21 +526,21 @@ recording at the top shows:
 cd examples/01-quickstart
 go run . run -fail index.html   # fails part-way
 go run . run                    # resumes: only what is left
-go run . rollback               # undoes it, last step first
 go run . status
+go run . rollback               # undoes it, last step first
 ```
 
 ```text
 attempt 1  run       failed
 attempt 2  run       passed
-attempt 3  rollback  passed
 
-  not-reached  style.css
-  not-reached  script.js
-  not-reached  index.html
-  not-reached  verify
+passed       publish
+skipped      ├── style.css  (done)
+skipped      ├── script.js  (done)
+passed       ├── index.html
+passed       └── verify
 
-rolled back: run publishes it again
+next: nothing to do; rollback undoes it
 ```
 
 ## How it fits together
@@ -1190,6 +1147,10 @@ outcome; `State.Warnings()` has those of earlier attempts as well.
 show the messages and output that the state does not keep, calls
 `ReadEvents(path)`: it returns every event with the state they replay to, from
 one reading of the journal, whether or not a run is still writing it.
+
+`DescribeState(st)` puts all of this into text for a status command: the
+attempts, every element's status with its reason or error, the warnings, the
+point of no return, and the next step from the table below.
 
 What an operator can do next depends only on the latest attempt:
 

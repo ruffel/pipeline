@@ -1,0 +1,315 @@
+package pipeline
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// DescribeState renders a journal's state as plain text, for a status
+// command: every attempt and how it ended, the plan as a tree like
+// [Describe]'s with where each element stands, the elements a change of plan
+// removed, the warnings, and what the operator can do next.
+//
+//	attempt 1  run       failed
+//	attempt 2  run       passed
+//
+//	passed       publish
+//	skipped      ├── style.css  (earlier-attempt, done)
+//	passed       └── index.html
+//
+//	next: nothing to do; rollback undoes it
+//
+// An attempt with no outcome is running if a process holds the journal, as
+// [State.Live] says, and was interrupted if not; one made with [Force], or
+// asked to stop, says so. A skipped element says why, and whether its work
+// is done. A failed step gives its error, as does a failed group that no
+// failed child explains, such as an OrderFrom group with no order to run in,
+// and a step whose Undo failed gives that error. A gate waiting for
+// approval, a group that a stop is waiting for and the point of no return
+// say so, and what comes next says when a rollback would be refused: for the
+// point of no return, or for a step that ran and that a change of plan
+// removed with its Undo. A group's failure handler comes
+// after its children, as in Describe, and an OrderFrom group's children come
+// in the order it settled.
+//
+// The text has no times in it, so the same journal always gives the same
+// text. A state with no attempts gives one line that says nothing has run.
+func DescribeState(st *State) string {
+	if st == nil || len(st.Attempts) == 0 {
+		return "nothing has run yet\n"
+	}
+
+	var b strings.Builder
+
+	for i := range st.Attempts {
+		describeAttempt(&b, st, i)
+	}
+
+	if st.Plan != nil {
+		v := stateView{st: st, b: &b, draining: map[string]bool{}, noReturn: st.PointOfNoReturn()}
+
+		for _, path := range st.Draining() {
+			v.draining[path] = true
+		}
+
+		b.WriteByte('\n')
+		v.line(*st.Plan, "", "")
+		v.children(*st.Plan, "")
+	}
+
+	if len(st.Removed) > 0 {
+		b.WriteString("\nremoved by a change of plan:\n")
+
+		for _, n := range st.Removed {
+			fmt.Fprintf(&b, "  %-11s  %s\n", st.Element(n.Path).Status, n.Path)
+		}
+	}
+
+	if warnings := st.Warnings(); len(warnings) > 0 {
+		b.WriteString("\nwarnings:\n")
+
+		for _, w := range warnings {
+			where := w.Path
+			if w.Item != "" {
+				where += " [" + w.Item + "]"
+			}
+
+			fmt.Fprintf(&b, "  %s: %s\n", where, oneLine(w.Message))
+		}
+	}
+
+	b.WriteString("\n" + describeNext(st) + "\n")
+
+	return b.String()
+}
+
+func describeAttempt(b *strings.Builder, st *State, i int) {
+	a := st.Attempts[i]
+
+	what := "run"
+	if a.Rollback {
+		what = "rollback"
+	}
+
+	outcome := string(a.Outcome)
+
+	switch {
+	case outcome != "":
+	case st.Live && i == len(st.Attempts)-1:
+		outcome = "running"
+	default:
+		outcome = "interrupted"
+	}
+
+	var notes []string
+
+	if a.Forced {
+		notes = append(notes, "forced")
+	}
+
+	if len(a.InputsChanged) > 0 {
+		notes = append(notes, "inputs changed: "+strings.Join(a.InputsChanged, ", "))
+	}
+
+	if a.Stop != nil {
+		stop := "asked to stop"
+		if a.Stop.Mode == StopCancel {
+			stop = "asked to cancel"
+		}
+
+		if a.Stop.Who != "" {
+			stop += " by " + a.Stop.Who
+		}
+
+		notes = append(notes, stop)
+	}
+
+	line := fmt.Sprintf("attempt %d  %-8s  %s", a.Attempt, what, outcome)
+	if len(notes) > 0 {
+		line += "  (" + strings.Join(notes, "; ") + ")"
+	}
+
+	b.WriteString(line + "\n")
+}
+
+// stateView draws the plan with where each element stands.
+type stateView struct {
+	st       *State
+	b        *strings.Builder
+	draining map[string]bool
+	noReturn string
+}
+
+func (v stateView) children(n NodeSpec, indent string) {
+	children := v.ordered(n)
+	if n.OnFailure != nil {
+		children = append(children, *n.OnFailure)
+	}
+
+	for i, c := range children {
+		branch, next := "├── ", "│   "
+		if i == len(children)-1 {
+			branch, next = "└── ", "    "
+		}
+
+		role := ""
+
+		switch {
+		case n.OnFailure != nil && c.Path == n.OnFailure.Path && n.Recovers:
+			role = "recovers the group on failure"
+		case n.OnFailure != nil && c.Path == n.OnFailure.Path:
+			role = "cleans up on failure"
+		}
+
+		v.line(c, indent+branch, role)
+		v.children(c, indent+next)
+	}
+}
+
+// ordered returns the children of n in the order they run: an OrderFrom
+// group's settled order, if it has one, and otherwise the plan's.
+func (v stateView) ordered(n NodeSpec) []NodeSpec {
+	children := slices.Clone(n.Children)
+
+	order := v.st.Order(n.Path)
+	if order == nil {
+		return children
+	}
+
+	slices.SortStableFunc(children, func(a, b NodeSpec) int {
+		return indexOr(order, a.Name) - indexOr(order, b.Name)
+	})
+
+	return children
+}
+
+// indexOr returns where name is in order, or after the end if it is not.
+func indexOr(order []string, name string) int {
+	if i := slices.Index(order, name); i >= 0 {
+		return i
+	}
+
+	return len(order)
+}
+
+func (v stateView) line(n NodeSpec, prefix, role string) {
+	el := v.st.Element(n.Path)
+
+	var notes []string
+
+	if role != "" {
+		notes = append(notes, role)
+	}
+
+	if why := outcomeNote(n, el, v.st); why != "" {
+		notes = append(notes, why)
+	}
+
+	if el.UndoError != nil {
+		notes = append(notes, "undo failed: "+oneLine(el.UndoError.Message))
+	}
+
+	if el.Waiting {
+		notes = append(notes, "waiting for approval")
+	}
+
+	switch {
+	case v.draining[n.Path] && v.st.Live:
+		notes = append(notes, "finishing before the stop")
+	case v.draining[n.Path]:
+		// Its runner died part-way through it: nothing is finishing it.
+		notes = append(notes, "was finishing before the stop")
+	}
+
+	if n.Path == v.noReturn {
+		notes = append(notes, "point of no return")
+	}
+
+	line := fmt.Sprintf("%-11s  %s%s", el.Status, prefix, n.Name)
+	if len(notes) > 0 {
+		line += "  (" + strings.Join(notes, "; ") + ")"
+	}
+
+	v.b.WriteString(line + "\n")
+}
+
+// outcomeNote says why an element was skipped, and whether its work is
+// done, or why a step failed.
+func outcomeNote(n NodeSpec, el ElementState, st *State) string {
+	switch {
+	case el.Status == StatusSkipped && el.Reason == ReasonDone:
+		return "done"
+	case el.Status == StatusSkipped && el.Done:
+		return string(el.Reason) + ", done"
+	case el.Status == StatusSkipped:
+		return string(el.Reason)
+	case el.Status == StatusFailed && el.Error != nil && (n.Kind != KindGroup || !childFailed(n, st)):
+		// A group's error is usually its children's, which say it
+		// themselves; one that failed before any child could, such as an
+		// OrderFrom group with no order to run in, says it here.
+		return oneLine(el.Error.Message)
+	}
+
+	return ""
+}
+
+// childFailed reports whether a child of the group, or its failure handler,
+// failed, and so explains the group's failure.
+func childFailed(n NodeSpec, st *State) bool {
+	children := n.Children
+	if n.OnFailure != nil {
+		children = append(slices.Clone(children), *n.OnFailure)
+	}
+
+	return slices.ContainsFunc(children, func(c NodeSpec) bool {
+		return st.Element(c.Path).Status == StatusFailed
+	})
+}
+
+// describeNext says what the operator can do next, which depends only on
+// the latest attempt.
+func describeNext(st *State) string {
+	last := st.Attempts[len(st.Attempts)-1]
+
+	undo := "rollback undoes it"
+
+	switch p, gone := st.PointOfNoReturn(), removedWithUndo(st); {
+	case p != "":
+		undo = "rollback is refused: " + p + " can't be undone"
+	case len(gone) == 1:
+		undo = "rollback is refused: " + gone[0] + " ran and was removed from the plan, with its Undo"
+	case len(gone) > 1:
+		undo = "rollback is refused: " + strings.Join(gone, ", ") + " ran and were removed from the plan, with their Undo"
+	}
+
+	switch {
+	case last.Outcome == "" && st.Live && last.Stop != nil:
+		return "next: wait, it is stopping"
+	case last.Outcome == "" && st.Live:
+		return "next: wait, it is running now"
+	case last.Rollback && last.Outcome == OutcomePassed:
+		return "next: it is undone; run does the work again"
+	case last.Rollback:
+		return "next: rollback again; run is refused until it passes"
+	case last.Outcome == OutcomePassed:
+		return "next: nothing to do; " + undo
+	default:
+		return "next: run resumes it, or " + undo
+	}
+}
+
+// removedWithUndo returns the Effect and Ensure steps that a change of plan
+// removed after their Run was called, and that had an Undo: [Rollback]
+// refuses while there are any, as it has no Undo to call for them.
+func removedWithUndo(st *State) []string {
+	var gone []string
+
+	for _, n := range st.Removed {
+		if (n.Kind == KindEffect || n.Kind == KindEnsure) && n.Undo && st.Element(n.Path).RunCalled {
+			gone = append(gone, n.Path)
+		}
+	}
+
+	return gone
+}

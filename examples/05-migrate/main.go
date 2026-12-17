@@ -243,38 +243,7 @@ func status(args []string) error {
 		return err
 	}
 
-	if len(st.Attempts) == 0 {
-		fmt.Println("no migration started")
-
-		return nil
-	}
-
-	for i, a := range st.Attempts {
-		what := "run"
-		if a.Rollback {
-			what = "rollback"
-		}
-
-		// An attempt with no outcome is still running, or its process died.
-		// Only the latest can be running.
-		outcome := string(a.Outcome)
-
-		switch {
-		case outcome != "":
-		case st.Live && i == len(st.Attempts)-1:
-			outcome = "in progress"
-		default:
-			outcome = "interrupted"
-		}
-
-		fmt.Printf("attempt %d  %-8s  %s\n", a.Attempt, what, outcome)
-	}
-
-	fmt.Printf("\n%s\n\n", next(st))
-
-	if st.Plan != nil {
-		show(st, *st.Plan)
-	}
+	fmt.Print(pipeline.DescribeState(st))
 
 	db := database{file: filepath.Join(o.state, "database.json")}
 
@@ -291,57 +260,4 @@ func status(args []string) error {
 	fmt.Printf("\ndatabase: version %d (%s), maintenance mode %v\n", len(s.Applied), applied, s.Maintenance)
 
 	return nil
-}
-
-// next says what an operator can do next, which depends only on the latest
-// attempt.
-func next(st *pipeline.State) string {
-	last := st.Attempts[len(st.Attempts)-1]
-
-	switch {
-	case st.Live:
-		return "a migrate is working on it now"
-	case last.Rollback && last.Outcome == pipeline.OutcomePassed:
-		return "rolled back; run applies the migrations again"
-	case last.Rollback:
-		return "the rollback did not finish; run rollback again"
-	case last.Outcome == pipeline.OutcomePassed:
-		return "finished; rollback undoes it"
-	default:
-		return "unfinished; run carries on, rollback undoes it"
-	}
-}
-
-// show prints where everything beneath n stands. A step a rollback undid is
-// back to not-reached, and one whose Undo failed says so.
-func show(st *pipeline.State, n pipeline.NodeSpec) {
-	for _, c := range n.Children {
-		showOne(st, c, "")
-		show(st, c)
-	}
-
-	// A group's failure handler is a step too, though not one of its
-	// children: it runs only if the group fails, and a rollback undoes it.
-	if n.OnFailure != nil {
-		showOne(st, *n.OnFailure, " (runs if "+n.Name+" fails)")
-	}
-}
-
-func showOne(st *pipeline.State, n pipeline.NodeSpec, what string) {
-	el := st.Element(n.Path)
-
-	note := ""
-
-	switch {
-	case el.UndoError != nil:
-		note = " (undo failed: " + el.UndoError.Message + ")"
-	case el.Error != nil && n.Kind != pipeline.KindGroup:
-		note = " (" + el.Error.Message + ")"
-	case el.Reason != "":
-		note = " (" + string(el.Reason) + ")"
-	}
-
-	indent := strings.Repeat("  ", strings.Count(n.Path, "/")-1)
-
-	fmt.Printf("  %-12s%s%s%s%s\n", el.Status, indent, n.Name, what, note)
 }
