@@ -30,8 +30,11 @@ type Observer interface {
 // before it returns.
 //
 // Flush waits until the events it was given have been delivered, or ctx is
-// done. The observer must keep taking events afterwards: it may serve
-// another run. Its error, and a panic, are ignored.
+// done. An observer that hands events to another observer which is itself a
+// Flusher must flush that one too before it returns, as [AsyncObserver]
+// does; Run flushes only the observers it was given. The observer must keep
+// taking events afterwards: it may serve another run. Its error, and a
+// panic, are ignored.
 type Flusher interface {
 	Flush(ctx context.Context) error
 }

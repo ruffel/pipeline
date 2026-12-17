@@ -36,7 +36,9 @@ const DefaultChatterLimit = 1024
 //
 // [Run], [Rollback] and [Follow] call [AsyncObserver.Flush] before they
 // return, so the run's last events have been delivered by then, and one
-// AsyncObserver can serve several runs in turn. Delivery runs on a goroutine
+// AsyncObserver can serve several runs in turn. Flush also flushes the
+// wrapped observer when that is a [Flusher], so an AsyncObserver in front of
+// another is waited for all the way through. Delivery runs on a goroutine
 // only while events are waiting, so an AsyncObserver that is never closed
 // holds nothing once it is idle. [AsyncObserver.Close] is for when it should
 // take no more events.
@@ -117,28 +119,35 @@ func (a *AsyncObserver) OnEvent(ctx context.Context, e Event) {
 }
 
 // Flush waits until every event queued has been delivered, or ctx is done.
-// It returns ctx's error if the wrapped observer did not catch up in time;
-// delivery then carries on in the background. The observer keeps taking
-// events after a Flush.
+// If the wrapped observer is itself a [Flusher], such as another
+// AsyncObserver, Flush then flushes it with what is left of ctx and returns
+// its error, so the events have reached the end of the chain. It returns
+// ctx's error if the wrapped observer did not catch up in time; delivery then
+// carries on in the background. The observer keeps taking events after a
+// Flush.
 func (a *AsyncObserver) Flush(ctx context.Context) error {
 	a.mu.Lock()
 	idle := a.idle
 	a.mu.Unlock()
 
-	if idle == nil {
-		return nil
+	if idle != nil {
+		select {
+		case <-idle:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 
-	select {
-	case <-idle:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	if f, ok := a.next.(Flusher); ok {
+		return f.Flush(ctx)
 	}
+
+	return nil
 }
 
 // Close stops accepting events and waits until those queued have been
-// delivered, or ctx is done. It returns ctx's error if the wrapped observer
+// delivered, or ctx is done. Like Flush, it flushes the wrapped observer if
+// that is a [Flusher]; it does not close it. It returns ctx's error if the wrapped observer
 // did not catch up in time; delivery then carries on in the background.
 func (a *AsyncObserver) Close(ctx context.Context) error {
 	a.mu.Lock()

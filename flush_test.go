@@ -218,3 +218,36 @@ func TestAsyncObserver_FlushGivesUpOnAStuckObserver(t *testing.T) {
 	closeOK(t, a)
 	assert.Len(t, g.all(), 2, "unlike Close, Flush leaves the observer taking events")
 }
+
+func TestAsyncObserver_FlushFlushesTheObserverItWraps(t *testing.T) {
+	t.Parallel()
+
+	view := &slow{}
+	a := pipeline.NewAsyncObserver(pipeline.NewAsyncObserver(view, 0), 0)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	for range 20 {
+		a.OnEvent(t.Context(), event(pipeline.EventRunStarted, "p", ""))
+	}
+
+	require.NoError(t, a.Flush(ctx))
+	assert.Len(t, view.all(), 20, "the inner observer has caught up too")
+}
+
+func TestRun_WaitsForNestedAsyncObservers(t *testing.T) {
+	t.Parallel()
+
+	view := &slow{}
+	j := pipeline.MemoryJournal()
+
+	_, err := pipeline.Run(t.Context(), chattyPlan(t), j,
+		pipeline.WithObservers(pipeline.NewAsyncObserver(pipeline.NewAsyncObserver(view, 0), 0)))
+	require.NoError(t, err)
+
+	written, err := j.Events()
+	require.NoError(t, err)
+	assert.Len(t, view.all(), len(written), "everything is delivered before Run returns")
+	assert.Equal(t, pipeline.EventRunFinished, lastKind(t, view.all()))
+}
