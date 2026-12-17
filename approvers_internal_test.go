@@ -401,14 +401,36 @@ func TestStdinApprover_ALongLineAsksAgain(t *testing.T) {
 	t.Parallel()
 
 	for _, size := range []int64{70 << 10, 8 << 20} {
-		input := io.MultiReader(io.LimitReader(repeated('x'), size), strings.NewReader("\nyes\n"))
-		out := make(writes, 16)
-		a := &lineApprover{name: "stdin", in: newLineReader(input), out: out, who: func() string { return "alice" }}
+		a, in, out := newLineTest(t)
+		done := waitIn(t.Context(), a, GateInfo{Path: "p/go"})
 
-		who, err := a.Wait(t.Context(), GateInfo{Path: "p/go"})
-		require.NoError(t, err, size)
-		assert.Equal(t, "alice", who, size)
-		assert.Len(t, out, 2, "asked again after the long line")
+		assert.Equal(t, "Type yes to approve p/go: ", <-out, size)
+
+		// A pipe's write returns once it has been read, so the long line is
+		// written alongside: the approver reads it while the test waits for
+		// the question it asks again. Only then is yes sent, so the answer
+		// cannot arrive before the question it answers.
+		wrote := make(chan error, 1)
+
+		go func() {
+			_, err := io.Copy(in, io.MultiReader(io.LimitReader(repeated('x'), size), strings.NewReader("\n")))
+			wrote <- err
+		}()
+
+		select {
+		case q := <-out:
+			assert.Equal(t, "Type yes to approve p/go: ", q, "asked again after the long line, size %d", size)
+		case got := <-done:
+			t.Fatalf("withdrew after a %d-byte line instead of asking again: %v", size, got.err)
+		}
+
+		require.NoError(t, <-wrote, size)
+
+		writeLine(t, in, "yes")
+
+		got := <-done
+		require.NoError(t, got.err, size)
+		assert.Equal(t, "alice", got.who, size)
 	}
 }
 
