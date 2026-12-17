@@ -21,6 +21,10 @@ type layout struct {
 	width map[string]int
 	// flow is the names of the root's children, in order.
 	flow []string
+	// conditional holds the elements a SkipWhen condition can skip.
+	conditional map[string]bool
+	// noUndo maps each step marked NoUndo to the reason it was given.
+	noUndo map[string]string
 }
 
 func newLayout(spec *pipeline.NodeSpec, root string) layout {
@@ -29,6 +33,8 @@ func newLayout(spec *pipeline.NodeSpec, root string) layout {
 		descriptions: map[string]string{},
 		within:       map[string]string{},
 		width:        map[string]int{},
+		conditional:  map[string]bool{},
+		noUndo:       map[string]string{},
 	}
 
 	if spec == nil {
@@ -49,6 +55,14 @@ func newLayout(spec *pipeline.NodeSpec, root string) layout {
 func (l *layout) walk(n pipeline.NodeSpec, parallel string) {
 	if n.Description != "" {
 		l.descriptions[n.Path] = n.Description
+	}
+
+	if n.SkipWhen {
+		l.conditional[n.Path] = true
+	}
+
+	if n.NoUndo != "" {
+		l.noUndo[n.Path] = n.NoUndo
 	}
 
 	if parallel != "" {
