@@ -226,10 +226,10 @@ func TestAsyncObserver_KeepsASlowObserverFromStallingTheRun(t *testing.T) {
 			}
 
 			return nil
-		}))), pipeline.WithObservers(a))
+		}))), pipeline.WithObservers(a), pipeline.WithFlushTimeout(-1))
 
 	// The run finished while the wrapped observer was still on its first
-	// event.
+	// event: with no flush timeout, Run doesn't wait for it.
 	require.NoError(t, out.err)
 
 	close(g.release)
