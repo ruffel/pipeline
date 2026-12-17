@@ -13,6 +13,7 @@
 //   - command: "Running a command". examples/02-demo runs the same step.
 //   - upgrade: "Bigger plans": its plan, recorded values and gate. Its test
 //     holds the Describe tree in testdata to what the plan prints.
-//   - operate: "Operating a run": a group a stop can't split, and input
-//     consumers.
+//   - inputs: "Inputs": a struct of inputs with a Secret, a step that reads
+//     them, a resume that reads them back, and their consumers.
+//   - operate: "Operating a run": a group a stop can't split.
 package readme

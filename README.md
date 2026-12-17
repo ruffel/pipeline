@@ -41,7 +41,9 @@ further:
    that run a program.
 6. [Bigger plans](#bigger-plans): groups, parallel work, failure handlers and
    approval gates.
-7. [Operating a run](#operating-a-run): stopping it, watching it and reading
+7. [Inputs](#inputs): what the plan is built from, secrets, and reading them
+   back on a resume.
+8. [Operating a run](#operating-a-run): stopping it, watching it and reading
    its status from another terminal.
 
 The [reference](./docs/reference.md) has the rules in full.
@@ -570,8 +572,13 @@ That is the whole model. Its parts have names:
 - A **plan** is a tree of groups and steps, built once and validated by
   `NewPlan`. It is data: `Describe` renders it before anything changes, and it
   doesn't change during a run.
-- Every element has a **path** built from its parents' names, such as
-  `publish/index.html`. The path is its identity.
+- Every element has a **path**: the root's name, then each group's down to
+  its own, so `NewPlan("upgrade", Effect("backup", …))` makes
+  `upgrade/backup`. The path is its identity.
+- A **name** may use only letters, digits, `.`, `_` and `-`, and starts with
+  a letter or digit. A value such as `db1:5432`, an IPv6 address or
+  `eu-west/a` is not a name, and `NewPlan` refuses it: map it to a safe name,
+  and keep the value in `Labels` or `Description`.
 - A **step** is your code: a value with a `Run` method, and optionally `Check`
   and `Undo`.
 - A **journal** is the record of one operation: an append-only file of events.
@@ -905,12 +912,155 @@ laid out like any other code:
 - **One function for each group.** The top of the plan then reads as a table
   of contents, and each group's settings sit beside its few lines.
 - **A loop for repeated structure,** with one function building the group for
-  one node, datacenter or tenant.
+  one node, datacenter or tenant. Name each group with a
+  [safe name](#how-it-fits-together), not the host and port or the region it
+  works on, which may not be one.
 - **A struct for each step,** holding what it works on. The plan names the
   step, and its `Check`, `Run` and `Undo` live together elsewhere.
 
 Every builder method returns a changed copy and leaves the original alone, so
 use what it returns: `g.Parallel(2)` on a line of its own changes nothing.
+
+## Inputs
+
+A plan is built from something: answers to questions, flags, what discovery
+found. `WithInputs` records that with the attempt, so that a resume builds
+the same plan and is held to it. The inputs are a struct with JSON tags:
+
+```go
+// inputs are what the plan is built from. WithInputs records them with the
+// attempt, all but the password: a Secret is never stored.
+type inputs struct {
+	Hosts    []string        `json:"hosts"`
+	Edition  string          `json:"edition"`
+	Password pipeline.Secret `json:"password"`
+}
+
+func newPlan(in inputs) (*pipeline.Plan, error) {
+	steps := make([]pipeline.Element, 0, len(in.Hosts)+1)
+
+	for i, host := range in.Hosts {
+		// A host such as "10.0.0.7:22" is not a valid name, so the step is
+		// named by its place in the list, and the host goes in a label.
+		name := fmt.Sprintf("node%d", i+1)
+		steps = append(steps, pipeline.Effect(name, deploy{host}).Labels(pipeline.L{"host": host}))
+	}
+
+	steps = append(steps, pipeline.Effect("activate", activate{}))
+
+	return pipeline.NewPlan("install", steps...)
+}
+
+// Run reads the inputs the run was given. Its Secret holds its value.
+func (activate) Run(ctx context.Context, sc *pipeline.StepContext) error {
+	in, ok := sc.Inputs().(inputs)
+	if !ok {
+		return errors.New("the run was given no inputs")
+	}
+
+	sc.Info("activating the " + in.Edition + " edition")
+
+	return activateLicense(ctx, in.Edition, in.Password.Reveal())
+}
+```
+
+`Run` is given the same value:
+
+```go
+_, err = pipeline.Run(ctx, plan, j, pipeline.WithInputs(in))
+```
+
+- **`WithInputs`** encodes the inputs as JSON and stores them with the
+  attempt. A step that needs one of them can be given it when the plan is
+  built, as `deploy` is given its host.
+- **`sc.Inputs()`** returns the value given to `Run` itself, not a copy read
+  back from the journal, so its `Secret` holds its value.
+- **A `Secret` is never stored.** It is written as `null`, so it is supplied
+  on every attempt, and its value is masked in messages, output, errors and
+  event data. `WithRedactor` masks anything else.
+- **A host is not a name.** `NewPlan` refuses `10.0.0.7:22` as a step's name,
+  so the step is named `node1` and the host is kept in a label. See
+  [names and paths](#how-it-fits-together).
+
+### Resuming with the same inputs
+
+A resume must be given the same inputs, or `Run` returns `ErrInputsChanged`.
+A tool doesn't have to ask for them again: `Inspect` reads the journal, and
+`State.DecodeInputs` returns what the latest attempt recorded.
+
+```go
+// Install is a tool's run command: a first run with the inputs it was given,
+// or a resume with those the journal recorded and the password given now.
+func Install(ctx context.Context, journal string, hosts []string, password string) error {
+	in, found, err := load(journal, pipeline.NewSecret(password))
+	if err != nil {
+		return err
+	}
+
+	if !found {
+		in.Hosts, in.Edition = hosts, "standard"
+	}
+
+	return run(ctx, journal, in)
+}
+
+// load returns the inputs the journal recorded, if it has any, with the
+// password given now.
+func load(journal string, password pipeline.Secret) (inputs, bool, error) {
+	st, err := pipeline.Inspect(journal)
+	if err != nil {
+		return inputs{}, false, err
+	}
+
+	var in inputs
+
+	found, err := st.DecodeInputs(&in)
+	in.Password = password
+
+	return in, found, err
+}
+```
+
+`run` builds the plan with `newPlan` and runs it, as above. The hosts come
+back from the journal, so the plan has the same steps with the same names.
+The password comes back empty, and is the one given now. A journal that
+doesn't exist yet, or has no attempts, has no inputs to read: `found` is
+false, and `Install` uses what it was given.
+
+### Changing an input
+
+The usual fix after a failed run is to correct one input and run again.
+`WithNewInputs` accepts any change, but work already done under the old
+inputs is not done again for it. A change is safe if nothing has used the
+input yet, and `WithInputConsumers`, given to `Run` beside `WithInputs`, says
+what uses what:
+
+```go
+pipeline.WithInputConsumers(map[string][]string{
+	"/hosts/0": {"install/node1"},
+	"/hosts/1": {"install/node2"},
+	"/edition": {"install/activate"},
+})
+```
+
+A field is named by its JSON pointer into the encoded inputs: `/hosts/1` is
+the second of `Hosts`, by its `json` tag, and the step built from it is
+`install/node2`. A pointer covers everything beneath it, so `/hosts` would
+cover every host. On resume, a changed field is accepted if none of its
+consumers has started, and the attempt records which fields changed. If a
+consumer has started, or the field has no consumer declared, `Run` returns
+an `*InputChangeError`, which matches `ErrInputsChanged` and lists each
+field, its old and new value, and the step that used it. A group counts as
+started once anything in it has. For a rule that isn't a list of paths,
+`WithInputChange` takes a function that is given the change and the
+journal's state.
+
+A `Secret` is not compared, so a resume can be given a new password.
+
+A later build of a tool can keep every path and still read what an earlier
+one recorded differently.
+[Keeping an incompatible build out](./docs/reference.md#keeping-an-incompatible-build-out)
+shows how a tool refuses such a journal.
 
 ## Operating a run
 
@@ -1026,46 +1176,6 @@ What an operator can do next depends only on the latest attempt:
 | A run that didn't          | `Run` resumes it, or `Rollback` undoes it             |
 | A rollback that passed     | It is undone. `Run` does the work again               |
 | A rollback that didn't     | `Rollback` again. `Run` is refused until it passes    |
-
-### Inputs
-
-`WithInputs` records what the plan was built from: answers, flags, discovery
-results. A resume must be given the same inputs, or `Run` returns
-`ErrInputsChanged`. A tool can read them back with `Inspect` and
-`State.DecodeInputs`, and build the same plan without asking again.
-`WithNewInputs` accepts a change, but work already done under the old inputs
-is not done again for it.
-
-The usual fix after a failed run is to correct one input and run again. That
-is safe if nothing has used the input yet, and `WithInputConsumers` says what
-uses what:
-
-```go
-pipeline.WithInputConsumers(map[string][]string{
-	"/hosts/0": {"install/node1"},
-	"/hosts/1": {"install/node2"},
-	"/license": {"install/activate"},
-})
-```
-
-A field is named by its JSON pointer into the encoded inputs, and a pointer
-covers everything beneath it. On resume, a changed field is accepted if none
-of its consumers has started, and the attempt records which fields changed.
-If a consumer has started, or the field has no consumer declared, `Run`
-returns an `*InputChangeError`, which matches `ErrInputsChanged` and lists
-each field, its old and new value, and the step that used it. A group counts
-as started once anything in it has. For a rule that isn't a list of paths,
-`WithInputChange` takes a function that is given the change and the journal's
-state.
-
-Fields of type `Secret` are never stored, so they are supplied on every
-attempt, and their values are masked wherever a step writes them.
-`WithRedactor` masks anything else.
-
-A later build of a tool can keep every path and still read what an earlier
-one recorded differently.
-[Keeping an incompatible build out](./docs/reference.md#keeping-an-incompatible-build-out)
-shows how a tool refuses such a journal.
 
 ## Reference
 
