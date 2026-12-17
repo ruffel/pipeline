@@ -28,7 +28,8 @@ type readmeBlock struct {
 }
 
 // Every ```go block in the README must appear, as written, in a .go file of
-// the examples module, where it is compiled and linted. There are no
+// the examples module, where it is compiled and linted, or in a test of
+// examples/internal/readme, where it is also run. There are no
 // exemptions: a block that can't be compiled as it stands goes in a package of
 // examples/internal/readme with what it needs around it.
 func TestReadme_GoBlocksAreCompiled(t *testing.T) {
@@ -127,15 +128,15 @@ func needExamples(t *testing.T) {
 	}
 }
 
-// exampleSources returns every .go file of the examples module, but its
-// tests, normalised.
+// exampleSources returns the .go files that the README's code may be in,
+// normalised.
 func exampleSources(t *testing.T) [][]string {
 	t.Helper()
 
 	var sources [][]string
 
 	err := filepath.WalkDir("examples", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+		if err != nil || d.IsDir() || !isExampleSource(path) {
 			return err
 		}
 
@@ -151,6 +152,19 @@ func exampleSources(t *testing.T) [][]string {
 	require.NoError(t, err)
 
 	return sources
+}
+
+// isExampleSource reports whether path is a .go file that the README's code
+// may be in: any of the examples module's but its tests, and the tests of
+// examples/internal/readme, which hold the README's own tests.
+func isExampleSource(path string) bool {
+	path = filepath.ToSlash(path)
+
+	if !strings.HasSuffix(path, ".go") {
+		return false
+	}
+
+	return !strings.HasSuffix(path, "_test.go") || strings.HasPrefix(path, "examples/internal/readme/")
 }
 
 // normaliseCode makes code comparable however it is laid out around it: it
@@ -347,4 +361,28 @@ func TestReadme_ContainsCodeLooksInEverySource(t *testing.T) {
 	assert.True(t, containsCode(sources, []string{"b(", "\tc,", ")"}))
 	assert.False(t, containsCode(sources, []string{"b(", "\td,", ")"}))
 	assert.False(t, containsCode(sources, []string{"a()", "b("}), "a block may not run across two sources")
+}
+
+func TestReadme_IsExampleSource(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		path string
+		want bool
+	}{
+		{path: "examples/01-quickstart/main.go", want: true},
+		{path: "examples/internal/readme/tool/main.go", want: true},
+		{path: "examples/internal/readme/tool/main_test.go", want: true},
+		{path: "examples/05-migrate/steps_test.go", want: false},
+		{path: "examples/internal/readme/upgrade/testdata/describe.txt", want: false},
+		{path: "examples/go.mod", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, isExampleSource(filepath.FromSlash(tt.path)))
+		})
+	}
 }
