@@ -877,6 +877,50 @@ child and fails at the end.
 On a resume, a group that passed is skipped whole, with one exception: a group
 that holds nothing but `Observe` steps, like `prechecks`, always runs again.
 
+### Prechecks on a resume
+
+Running a group of `Observe` steps again is right for most checks, but not for
+one that is only true before the work starts. A check that every node of a
+cluster is healthy fails once an attempt has taken a node down for its upgrade
+and then failed: every resume fails the check, and none reaches the work that
+would bring the node back. `SkipWhen` gives such a step or group a condition
+that skips it:
+
+```go
+// prechecks read the whole cluster, which is right before the upgrade
+// starts. Once it has, a node may be down until it is finished, and the
+// checks would fail every resume before it reached the node.
+func prechecks(c *cluster) pipeline.GroupNode {
+	return pipeline.Group("prechecks",
+		pipeline.Observe("disk-space", diskSpace{c}),
+		pipeline.Observe("ring-healthy", ringHealthy{c}),
+	).Parallel(2).SkipWhen(upgradeBegun)
+}
+
+// upgradeBegun skips the prechecks once an earlier attempt has reached the
+// canary.
+func upgradeBegun(sc *pipeline.SkipContext) (string, bool) {
+	if sc.Prior("upgrade/canary").Status == pipeline.StatusNotReached {
+		return "", false
+	}
+
+	return "the upgrade has begun: a node may be down until it is finished", true
+}
+```
+
+The condition is asked each time an attempt reaches the group, before it
+starts. It reads what `StepContext` reads of the run, `Prior`, `Recorded`,
+`Inputs` and `Attempt`, and can change nothing. A group it skips is recorded
+as `skipped` with reason `condition`, after a message with the reason it gave,
+and nothing in it runs. The skip is not the group passing, and the next attempt
+asks again.
+
+Only an `Observe` step, or a group of nothing but those with no failure
+handler, can have a condition: a step that changes the system would be left
+undone with nothing to say so. `NewPlan` refuses one anywhere else, and in a
+`DrainOnStop` group. A condition is code, not part of the plan's shape, so a
+fixed build can add one and resume a journal that is stuck on its checks.
+
 ### When a group fails
 
 A group can name one step to run when it fails. Which one depends on what a

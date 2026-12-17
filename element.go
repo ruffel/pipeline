@@ -77,6 +77,9 @@ type GroupNode struct {
 	// The failure handler, if any: cleanup or recovery.
 	cleanup  *StepNode
 	recovery *StepNode
+
+	// skipWhen is the group's SkipWhen condition, if it has one.
+	skipWhen *skipCondition
 }
 
 // Group returns a sequential group of the given elements.
@@ -323,6 +326,8 @@ type StepNode struct {
 	// noUndoReason says why.
 	noUndo       bool
 	noUndoReason string
+	// skipWhen is the step's SkipWhen condition, if it has one.
+	skipWhen *skipCondition
 }
 
 // Effect returns a step that changes the system once. Once it has passed,

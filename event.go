@@ -153,6 +153,9 @@ const (
 	// ReasonNoUndo means a rollback left a step as it was because the step
 	// has no Undo.
 	ReasonNoUndo Reason = "no-undo"
+	// ReasonCondition means the element's SkipWhen condition skipped it
+	// before it started. See [StepNode.SkipWhen].
+	ReasonCondition Reason = "condition"
 )
 
 // Skip is the flow control a step's Run returned: [ErrSkipGroup] or
