@@ -1,5 +1,5 @@
 // Package funcs is the README's "Steps from functions": a step built from
-// closures with StepFuncs, and a wrapper built with Wrap.
+// closures with StepFuncs, and wrappers built with Wrap and WrapWith.
 package funcs
 
 import (
@@ -43,9 +43,32 @@ func timed(inner pipeline.Step) pipeline.Step {
 	})
 }
 
-// newPlan writes the app's config, and says how long that took.
+// explained says what an error from a step's Check means, and notes each
+// Undo.
+func explained(inner pipeline.Step) pipeline.Step {
+	return pipeline.WrapWith(inner, pipeline.StepHooks{
+		Check: func(ctx context.Context, sc *pipeline.StepContext,
+			next func(context.Context, *pipeline.StepContext) (bool, error),
+		) (bool, error) {
+			done, err := next(ctx, sc)
+			if err != nil {
+				return false, fmt.Errorf("couldn't tell whether it was done, so changed nothing: %w", err)
+			}
+
+			return done, nil
+		},
+		Undo: func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
+			sc.Info("undoing")
+
+			return next(ctx, sc)
+		},
+	})
+}
+
+// newPlan writes the app's config, says how long that took, and explains a
+// failed Check.
 func newPlan(path string) (*pipeline.Plan, error) {
 	return pipeline.NewPlan("configure",
-		pipeline.Effect("config", timed(writeConfig(path, "port = 8080\n"))),
+		pipeline.Effect("config", explained(timed(writeConfig(path, "port = 8080\n")))),
 	)
 }

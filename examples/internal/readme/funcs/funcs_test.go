@@ -54,3 +54,26 @@ func TestFuncs_TheWrappedStepKeepsItsCheck(t *testing.T) {
 		t.Fatalf("app.conf holds %q", got)
 	}
 }
+
+// An error from the Check is explained, and the step's Undo hook adds no Undo:
+// writeConfig has none.
+func TestFuncs_TheWrapperExplainsAFailedCheck(t *testing.T) {
+	t.Parallel()
+
+	// A directory where the file should be: reading it fails.
+	path := t.TempDir()
+
+	plan, err := newPlan(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if strings.Contains(pipeline.Describe(plan), "undo") {
+		t.Fatalf("Describe shows an Undo:\n%s", pipeline.Describe(plan))
+	}
+
+	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal())
+	if err == nil || !strings.Contains(err.Error(), "couldn't tell whether it was done, so changed nothing: ") {
+		t.Fatalf("the run's error is %v", err)
+	}
+}

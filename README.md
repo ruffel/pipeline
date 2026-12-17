@@ -631,8 +631,8 @@ Every step keeps these, whatever it does:
   `Item` refuse an input `Secret`'s value with `ErrSecretRecorded`.
 - **A wrapper forwards `Check` and `Undo`.** They are found on the value given
   to the plan, so a step that wraps another, such as one that adds logging,
-  loses them unless it has them too. `Wrap` builds one that keeps them, as
-  [Steps from functions](#steps-from-functions) shows. `Describe` shows what
+  loses them unless it has them too. `Wrap` and `WrapWith` build one that
+  keeps them, as [Steps from functions](#steps-from-functions) shows. `Describe` shows what
   each step has.
 
 ### Steps from functions
@@ -679,12 +679,41 @@ func timed(inner pipeline.Step) pipeline.Step {
 }
 ```
 
-```go
-		pipeline.Effect("config", timed(writeConfig(path, "port = 8080\n"))),
-```
-
 `next` is the inner step's `Run`. The wrapper decides whether to call it, and
 what to return.
+
+`WrapWith` does the same around `Check` and `Undo` too, with a hook for each
+in `StepHooks`. A hook is called only if the inner step has that method, and
+adds none it hasn't got, so one wrapper can go around any step. A nil hook
+leaves the inner step's method as it is:
+
+```go
+// explained says what an error from a step's Check means, and notes each
+// Undo.
+func explained(inner pipeline.Step) pipeline.Step {
+	return pipeline.WrapWith(inner, pipeline.StepHooks{
+		Check: func(ctx context.Context, sc *pipeline.StepContext,
+			next func(context.Context, *pipeline.StepContext) (bool, error),
+		) (bool, error) {
+			done, err := next(ctx, sc)
+			if err != nil {
+				return false, fmt.Errorf("couldn't tell whether it was done, so changed nothing: %w", err)
+			}
+
+			return done, nil
+		},
+		Undo: func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
+			sc.Info("undoing")
+
+			return next(ctx, sc)
+		},
+	})
+}
+```
+
+```go
+		pipeline.Effect("config", explained(timed(writeConfig(path, "port = 8080\n")))),
+```
 
 ### Running a command
 
