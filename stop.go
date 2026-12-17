@@ -134,10 +134,12 @@ func WithStopper(s *Stopper) Option {
 type StopRequest struct {
 	Mode StopMode
 	// By is how the request was made: "stopper" for a [Stopper], "control"
-	// for [RequestStop], "timeout" for a gate's [TimeoutStop].
+	// for [RequestStop], "timeout" for a gate's [TimeoutStop], "stop-after"
+	// for [WithStopAfter].
 	By string
 	// Who is who or what asked, as they said: for a gate's timeout, its
-	// path.
+	// path, and for WithStopAfter, the full path of the element the run
+	// stopped after.
 	Who string
 	// UID is the user that owned a [RequestStop] request's file. It is nil
 	// for a Stopper.
@@ -147,9 +149,10 @@ type StopRequest struct {
 // How a stop was requested, or a gate released, other than by an approver:
 // what [StopRequest].By and an [Event]'s By say.
 const (
-	byStopper = "stopper"
-	byControl = "control"
-	byTimeout = "timeout"
+	byStopper   = "stopper"
+	byControl   = "control"
+	byTimeout   = "timeout"
+	byStopAfter = "stop-after"
 )
 
 // stopSignal is a run's graceful stop: the first request wins, and is
@@ -222,12 +225,25 @@ func (r *runner) stopperCancel() StopRequest {
 	return StopRequest{Mode: StopCancel, By: byStopper, Who: r.stopper.cancelRequester()}
 }
 
-// noteStop records the graceful stop request, once. A journal failure here
-// is seen by the run's next write.
+// noteStop records the graceful stop request, once. Call it only once the
+// stop has been asked for. A journal failure here is seen by the run's next
+// write.
 func (r *runner) noteStop() {
-	r.stopNoted.Do(func() {
-		_ = r.emit(stopEvent(r.plan.root.path, r.stop.req))
-	})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.noteStopLocked()
+}
+
+// noteStopLocked is noteStop, with r.mu held.
+func (r *runner) noteStopLocked() {
+	if r.stopNoted {
+		return
+	}
+
+	r.stopNoted = true
+
+	_ = r.emitLocked(stopEvent(r.plan.root.path, r.stop.req))
 }
 
 // cancelRequested records a request to cancel the run, once, and cancels it.

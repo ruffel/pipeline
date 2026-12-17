@@ -36,13 +36,15 @@ type Result struct {
 //
 // A [Stopper] given with [WithStopper] stops the run gracefully instead:
 // running steps finish, nothing new starts, and the outcome is
-// [OutcomeStopped].
+// [OutcomeStopped]. [WithStopAfter] stops it in the same way once a named
+// element has finished.
 //
 // A run stopped or cancelled, by any of these or by [RequestStop], is
 // unfinished, and Run returns an error that matches [ErrStopped], joined
 // with the errors of any steps that failed. A cancel's error matches the
 // context's error too, such as [context.Canceled]. The Result's Outcome
-// says which it was.
+// says which it was, and [StoppedCleanly] whether it was a stop and
+// nothing else.
 //
 // Other processes stop or cancel a run on a file journal with
 // [RequestStop], and approve its gates with [Approve]. Run makes a
@@ -109,6 +111,11 @@ func attempt(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollbac
 
 	cfg := newConfig(opts)
 
+	stopAfter, err := stopAfterNode(plan, cfg.stopAfter, rollback)
+	if err != nil {
+		return nil, err
+	}
+
 	if err := j.begin(); err != nil {
 		return nil, err
 	}
@@ -116,7 +123,7 @@ func attempt(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollbac
 	res, err := func() (*Result, error) {
 		defer j.end()
 
-		return attemptHeld(ctx, plan, j, cfg, rollback)
+		return attemptHeld(ctx, plan, j, cfg, stopAfter, rollback)
 	}()
 
 	// Observers catch up once the journal is free, so a slow one holds back
@@ -127,7 +134,7 @@ func attempt(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollbac
 }
 
 // attemptHeld is attempt, once j is held for it.
-func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, rollback bool) (*Result, error) {
+func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, stopAfter *node, rollback bool) (*Result, error) {
 	in, err := newInputs(cfg.inputs)
 	if err != nil {
 		return nil, err
@@ -192,6 +199,7 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, rollba
 		redact:        redact,
 		inputs:        in,
 		stopper:       cfg.stopper,
+		stopAfter:     stopAfter,
 		stop:          newStopSignal(),
 		gates:         map[string]chan controlRequest{},
 		control:       control,
@@ -249,12 +257,15 @@ type runner struct {
 	skipRun atomic.Bool
 
 	// stop is the run's graceful stop, asked for by stopper, if set, or by
-	// a control file. stopNoted records the request once; halted records
-	// that the stop kept something from happening. cancelNoted records a
-	// control file's request to cancel.
+	// a control file, or made as stopAfter, the element WithStopAfter
+	// named, if any, finishes. stopNoted, guarded by mu, records that the
+	// request has been written; halted records that the stop kept something
+	// from happening. cancelNoted records a control file's request to
+	// cancel.
 	stopper     *Stopper
+	stopAfter   *node
 	stop        *stopSignal
-	stopNoted   sync.Once
+	stopNoted   bool
 	halted      atomic.Bool
 	cancelNoted sync.Once
 	// drainMu guards draining, the DrainOnStop groups that have carried on

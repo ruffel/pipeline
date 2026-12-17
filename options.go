@@ -96,6 +96,9 @@ type config struct {
 	controlPoll    time.Duration
 	flushTimeout   time.Duration
 
+	// stopAfter is the path WithStopAfter was given, if it was.
+	stopAfter *string
+
 	// outputBudget is MaxStepOutput, except in tests.
 	outputBudget int
 }

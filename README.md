@@ -442,7 +442,9 @@ the failed steps' errors, each in a `StepError` with its path, or the
 journal's own error if it could not be written. `res.Outcome` says how the
 attempt ended: `failed`, `stopped` or `cancelled`. The error of a stop and
 of a cancel both match `ErrStopped`, joined with the errors of any steps that
-failed, so it is the outcome that tells them apart. `res` is nil when `Run`
+failed, so it is the outcome that tells them apart, and `StoppedCleanly(res,
+err)` that tells a stop that went as asked from one that found a failure too.
+`res` is nil when `Run`
 refuses the journal before starting an attempt. `run` wraps the error rather
 than replacing it, so the operator sees the cause as well as what to do next.
 
@@ -1288,11 +1290,33 @@ shows how a tool refuses such a journal.
   cancels the running steps. `Stopper.Cancel` cancels from code, and unlike
   cancelling the context, records who asked.
 - **`RequestStop`** does either from another process.
+- **`WithStopAfter`** stops the run once the step or group it names has
+  finished.
 - **Cancelling the context** cancels the running steps.
 
 A stopped, cancelled or crashed attempt leaves the operation unfinished, and
 the next `Run` resumes it. When `Run` returns after a stop or a cancel, its
 error matches `ErrStopped`, and `res.Outcome` says which it was.
+
+`WithStopAfter` is for a run in stages, such as `upgrade --stop-after
+prechecks`, which leaves the operator to look at what the prechecks found
+before the next `Run` carries on. The run stops itself as the element
+finishes, so nothing after it starts, not even a sibling in a parallel group.
+`StoppedCleanly` says that it stopped there and nothing failed:
+
+```go
+res, err := pipeline.Run(ctx, plan, j, pipeline.WithStopAfter("prechecks"))
+if pipeline.StoppedCleanly(res, err) {
+	fmt.Println("the prechecks passed: look at what they found, then run again to carry on")
+
+	return nil
+}
+```
+
+A test can stop a run after each element in turn, and resume it each time,
+to show that the plan carries on from anywhere.
+[Stopping after an element](./docs/reference.md#stopping-after-an-element)
+has the rules.
 
 A stop takes effect between two steps, which can be the wrong place: a node
 that has been stopped for its upgrade and not yet started again. Mark such a

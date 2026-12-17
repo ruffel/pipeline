@@ -15,9 +15,23 @@ func (r *runner) emit(e Event) error {
 	return r.emitLocked(e)
 }
 
+// emitLocked is emit, with r.mu held.
+//
+// The start of a step or group that a stop keeps from starting is refused
+// here, with ErrStopped, and not written: deciding under r.mu means no start
+// is written once the stop has been, however late it was admitted. And the
+// finished event of the element WithStopAfter named makes the stop here,
+// before r.mu is released, so no other goroutine can see the element
+// finished and the run not yet stopping.
 func (r *runner) emitLocked(e Event) error {
 	if r.fatal != nil {
 		return r.fatal
+	}
+
+	if r.startRefused(e) {
+		r.halt()
+
+		return ErrStopped
 	}
 
 	e.Run, e.V = r.id, r.version
@@ -33,7 +47,17 @@ func (r *runner) emitLocked(e Event) error {
 		return r.fatal
 	}
 
+	stopAfter := r.stopsAfter(e)
+	if stopAfter {
+		r.stop.fire(StopRequest{Mode: StopGraceful, By: byStopAfter, Who: r.stopAfter.path})
+	}
+
 	r.deliver(stored)
+
+	// The stop is written next, after any warning that delivering wrote.
+	if stopAfter && r.fatal == nil {
+		r.noteStopLocked()
+	}
 
 	// Delivering may have written warnings about panicking observers; if one
 	// of those writes failed, the journal is broken and the caller must stop.
