@@ -1,0 +1,24 @@
+upgrade
+├── prechecks (parallel, limit 2)
+│   ├── disk-space (observe)
+│   └── ring-healthy (observe)
+├── backup (effect, undo)
+├── canary (parallel, limit 2)
+│   └── node1
+│       ├── drain (effect)
+│       ├── packages (effect, 3 tries)
+│       ├── restart (effect)
+│       └── restore (effect, recovers the group on failure)
+├── continue (gate)
+├── rest (parallel, limit 2)
+│   ├── node2
+│   │   ├── drain (effect)
+│   │   ├── packages (effect, 3 tries)
+│   │   ├── restart (effect)
+│   │   └── restore (effect, recovers the group on failure)
+│   └── node3
+│       ├── drain (effect)
+│       ├── packages (effect, 3 tries)
+│       ├── restart (effect)
+│       └── restore (effect, recovers the group on failure)
+└── verify (observe)

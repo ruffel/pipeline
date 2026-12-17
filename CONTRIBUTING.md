@@ -55,6 +55,9 @@ just example 1         # run an example by its number
   it: see `SchemaVersion`. Either way, add it to JOURNAL.md.
 - **Keep the examples working.** They are what people copy, so CI lints them
   with the same rules as the core.
+- **Change the README's code and its compiled copy together.** Every Go
+  block in README.md is compiled from `examples/internal/readme`, and
+  `readme_doc_test.go` fails when a block is not found there as written.
 
 ### observers/terminal and a core change
 
