@@ -3,6 +3,7 @@ package pipeline
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 )
 
 // DetailsJSON is an error's details as JSON text, as [ErrorInfo.Details]
@@ -69,7 +70,8 @@ const (
 // characters "_", "-", ".", ":" and "/". One that is not, or that the run's
 // redaction would change, such as one that holds the value of an input
 // [Secret], is left out: a code is an identifier, and one partly masked
-// identifies nothing.
+// identifies nothing. A [LevelWarn] message at the same path, just before
+// the event that records the failure, then says why, without the code.
 type ErrorCoder interface {
 	ErrorCode() string
 }
@@ -84,34 +86,26 @@ type ErrorCoder interface {
 // are left out, and the failure recorded without them, if they can't be
 // encoded, are larger than [MaxErrorDetailsBytes] encoded, or hold the
 // value of an input [Secret] where redaction does not reach, in an object's
-// key or a number.
+// key or a number. A [LevelWarn] message at the same path, just before the
+// event that records the failure, then says why, such as "error details
+// dropped: 5120 bytes encoded, over the 4096 limit", without the details.
 type ErrorDetailer interface {
 	ErrorDetails() any
 }
 
-// errorExtras fills in info's code, details and permanence from err.
+// errorExtras fills in info's code, details and permanence from err, and
+// notes why a code or details err gave were left out.
 func errorExtras(info *ErrorInfo, err error) {
 	// Whether the code, the details and a PermanentError have been found.
 	var code, details, perm bool
 
 	walkOwnErrors(err, func(e error) bool {
 		if c, is := errorAs[ErrorCoder](e); is && !code {
-			// A panic decides as a code would, leaving none.
-			s, ok := safeCode(c)
-			if !ok || s != "" {
-				code, info.Code = true, validCode(s)
-			}
+			code = info.takeCode(c)
 		}
 
 		if d, is := errorAs[ErrorDetailer](e); is && !details {
-			v, ok := safeDetails(d)
-			if !ok || v != nil {
-				details = true
-
-				if ok {
-					info.Details = encodeDetails(v)
-				}
-			}
+			details = info.takeDetails(d)
 		}
 
 		if _, is := errorAs[*PermanentError](e); is {
@@ -122,6 +116,45 @@ func errorExtras(info *ErrorInfo, err error) {
 	})
 
 	info.Permanent = perm
+}
+
+// takeCode records c's code in info, or why it is left out, and reports
+// whether c decided: it gave a code, one that can't be recorded, or
+// panicked. An empty code does not decide.
+func (info *ErrorInfo) takeCode(c ErrorCoder) bool {
+	code, why := safeCode(c)
+	if why == "" && code == "" {
+		return false
+	}
+
+	if why == "" {
+		why = codeProblem(code)
+	}
+
+	if why == "" {
+		info.Code = code
+	}
+
+	info.codeDropped = why
+
+	return true
+}
+
+// takeDetails records d's details in info, or why they are left out, and
+// reports whether d decided, as takeCode does. Nil details do not decide.
+func (info *ErrorInfo) takeDetails(d ErrorDetailer) bool {
+	details, why := safeDetails(d)
+	if why == "" && details == nil {
+		return false
+	}
+
+	if why == "" {
+		info.Details, why = encodeDetails(details)
+	}
+
+	info.detailsDropped = why
+
+	return true
 }
 
 // walkOwnErrors calls visit with err and each error it wraps, depth first,
@@ -182,36 +215,54 @@ func recovered(fn func() bool) bool {
 	return ok
 }
 
-// safeCode returns c's code, and false if ErrorCode panics.
-func safeCode(c ErrorCoder) (string, bool) {
-	var code string
-
-	ok := recovered(func() bool {
-		code = c.ErrorCode()
-
-		return true
-	})
-
-	return code, ok
-}
-
-// safeDetails returns d's details, and false if ErrorDetails panics.
-func safeDetails(d ErrorDetailer) (any, bool) {
+// catch calls fn, and returns what it panicked with, and whether it did.
+func catch(fn func()) (any, bool) {
 	var v any
 
-	ok := recovered(func() bool {
-		v = d.ErrorDetails()
+	panicked := true
 
-		return true
-	})
+	func() {
+		defer func() {
+			if panicked {
+				v = recover()
+			}
+		}()
 
-	return v, ok
+		fn()
+
+		panicked = false
+	}()
+
+	return v, panicked
 }
 
-// validCode returns code if it may be recorded, and "" if not.
-func validCode(code string) string {
+// safeCode returns c's code, or why there is none if ErrorCode panics.
+func safeCode(c ErrorCoder) (string, string) {
+	var code string
+
+	if v, panicked := catch(func() { code = c.ErrorCode() }); panicked {
+		return "", fmt.Sprintf("ErrorCode panicked: %v", v)
+	}
+
+	return code, ""
+}
+
+// safeDetails returns d's details, or why there are none if ErrorDetails
+// panics.
+func safeDetails(d ErrorDetailer) (any, string) {
+	var details any
+
+	if v, panicked := catch(func() { details = d.ErrorDetails() }); panicked {
+		return nil, fmt.Sprintf("ErrorDetails panicked: %v", v)
+	}
+
+	return details, ""
+}
+
+// codeProblem returns why code may not be recorded, or "" if it may.
+func codeProblem(code string) string {
 	if len(code) > MaxErrorCodeBytes {
-		return ""
+		return fmt.Sprintf("%d bytes, over the %d limit", len(code), MaxErrorCodeBytes)
 	}
 
 	for i := range len(code) {
@@ -219,40 +270,50 @@ func validCode(code string) string {
 		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
 		case c == '_', c == '-', c == '.', c == ':', c == '/':
 		default:
-			return ""
+			return fmt.Sprintf("not a valid code (must be at most %d bytes of A-Z a-z 0-9 _-.:/)", MaxErrorCodeBytes)
 		}
 	}
 
-	return code
+	return ""
 }
 
-// encodeDetails encodes details, or returns nil if they can't be
-// recorded. A panic in a MarshalJSON method is a failure to encode.
-func encodeDetails(details any) DetailsJSON {
-	var raw json.RawMessage
+// encodeDetails encodes details, or returns why they can't be recorded. A
+// panic in a MarshalJSON method is a failure to encode. Details that encode
+// as null are none, and no failure.
+func encodeDetails(details any) (DetailsJSON, string) {
+	var (
+		raw json.RawMessage
+		err error
+	)
 
-	ok := recovered(func() bool {
-		var err error
-
-		raw, err = json.Marshal(details)
-
-		return err == nil
-	})
-
-	// The size limit keeps the details far from JSON's depth limit, which
-	// they would otherwise have to be checked against inside an event.
-	if !ok || len(raw) > MaxErrorDetailsBytes || bytes.Equal(raw, []byte("null")) {
-		return ""
+	if v, panicked := catch(func() { raw, err = json.Marshal(details) }); panicked {
+		return "", fmt.Sprintf("could not be encoded: panic: %v", v)
 	}
 
-	return DetailsJSON(raw)
+	switch {
+	case err != nil:
+		return "", "could not be encoded: " + err.Error()
+	// The size limit keeps the details far from JSON's depth limit, which
+	// they would otherwise have to be checked against inside an event.
+	case len(raw) > MaxErrorDetailsBytes:
+		return "", fmt.Sprintf("%d bytes encoded, over the %d limit", len(raw), MaxErrorDetailsBytes)
+	case bytes.Equal(raw, []byte("null")):
+		return "", ""
+	}
+
+	return DetailsJSON(raw), ""
 }
 
 // errorExtras redacts info's code and details, which are dropped if they
 // can't be redacted, would be changed by it, or, for details, are over
-// MaxErrorDetailsBytes once masked.
+// MaxErrorDetailsBytes once masked. Why one is dropped is noted in info.
 func (r *redactor) errorExtras(info *ErrorInfo) {
 	if info.Code != "" && r.text(info.Code) != info.Code {
+		info.codeDropped = "would be changed by redaction"
+		if r.holds(info.Code) {
+			info.codeDropped = "would show an input secret"
+		}
+
 		info.Code = ""
 	}
 
@@ -262,11 +323,42 @@ func (r *redactor) errorExtras(info *ErrorInfo) {
 
 	// Masking can lengthen details, so the limit is checked again after it.
 	details := r.json(info.Details.Raw())
-	if len(details) > MaxErrorDetailsBytes || bytes.Equal(details, failedJSON()) || r.holdsJSON(details) {
-		info.Details = ""
+
+	switch {
+	case bytes.Equal(details, failedJSON()):
+		info.detailsDropped = "could not be redacted"
+	case len(details) > MaxErrorDetailsBytes:
+		info.detailsDropped = fmt.Sprintf("%d bytes once masked, over the %d limit", len(details), MaxErrorDetailsBytes)
+	case r.holdsJSON(details):
+		info.detailsDropped = "would show an input secret"
+	default:
+		info.Details = DetailsJSON(details)
 
 		return
 	}
 
-	info.Details = DetailsJSON(details)
+	info.Details = ""
+}
+
+// takeDropped returns info without its notes of what was dropped, and
+// those notes, as messages for whoever is watching.
+func (info *ErrorInfo) takeDropped() (*ErrorInfo, []string) {
+	if info == nil || info.codeDropped == "" && info.detailsDropped == "" {
+		return info, nil
+	}
+
+	var notes []string
+
+	if info.codeDropped != "" {
+		notes = append(notes, "error code dropped: "+info.codeDropped)
+	}
+
+	if info.detailsDropped != "" {
+		notes = append(notes, "error details dropped: "+info.detailsDropped)
+	}
+
+	clean := *info
+	clean.codeDropped, clean.detailsDropped = "", ""
+
+	return &clean, notes
 }

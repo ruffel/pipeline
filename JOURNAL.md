@@ -105,7 +105,9 @@ What each one means:
   is worth. An `item` with the status `warned` says the same of one target.
 - **`message`** is an `Info` or a `Warn`. A warning from the run itself, such as
   an observer being dropped, has no `path`. One at a group's `path` is the run
-  saying that the group, a `drainOnStop` one, is finishing before a stop.
+  saying that the group, a `drainOnStop` one, is finishing before a stop. A
+  `warn` just before an event with an `error` says why that error's `code` or
+  `details` were left out.
 - **`output`** is one line a step wrote. A line too long for one event is split,
   and every piece but the first has `continued`.
 - **`custom`** carries a step's own event: `type` names it, and `data` is JSON.
