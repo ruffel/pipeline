@@ -778,7 +778,165 @@ pipeline.Effect("restart", command{"systemctl", []string{"restart", "app"}}).
 The program has to be safe to run again too. `systemctl restart` is; a command
 that isn't needs a `Check` that asks first.
 [examples/02-demo](./examples/02-demo) runs one, `go version`, among its
-checks.
+checks. [Running a command with invoke](#running-a-command-with-invoke) does
+the same with a library that also reaches hosts over SSH.
+
+### Running a command with invoke
+
+[invoke](https://github.com/ruffel/invoke) runs commands on the local machine,
+on hosts over SSH and in containers, through one interface, and has a fake to
+test with. A step that runs a command with it needs none of the code above,
+and works the same on each:
+
+```go
+// commandStep runs Cmd on Env: the local machine, a host over SSH, or a
+// test's fake. If Check is set, the step runs it first: exit status 0 means
+// the work is done, and 1 that it is not.
+type commandStep struct {
+	Env   invoke.Environment
+	Cmd   invoke.Command
+	Check invoke.Command
+}
+
+// Step returns the step, with a Check only if c.Check is set.
+func (c commandStep) Step() pipeline.Step {
+	f := pipeline.StepFuncs{
+		Run: func(ctx context.Context, sc *pipeline.StepContext) error {
+			return c.run(ctx, sc, c.Cmd)
+		},
+	}
+
+	if c.Check.Path != "" {
+		f.Check = func(ctx context.Context, sc *pipeline.StepContext) (bool, error) {
+			err := c.run(ctx, sc, c.Check)
+
+			var exit *invoke.ExitError
+			if errors.As(err, &exit) && exit.Code == 1 {
+				return false, nil // Not done, so Run is the answer.
+			}
+
+			return err == nil, err // Done, or it can't tell.
+		}
+	}
+
+	return f.Step()
+}
+
+// run runs cmd once, with its output in the step's.
+func (c commandStep) run(ctx context.Context, sc *pipeline.StepContext, cmd invoke.Command) error {
+	// invoke.Run tries once: the step's Tries are its retries.
+	_, err := invoke.Run(ctx, c.Env, cmd, invoke.IO{Stdout: sc.Stdout(), Stderr: sc.Stderr()})
+
+	if cmd.Validate() != nil || errors.Is(err, invoke.ErrNotFound) ||
+		errors.Is(err, invoke.ErrInvalidWorkdir) || errors.Is(err, invoke.ErrNotSupported) {
+		// The command can't be run here, and another try won't change that.
+		return pipeline.Permanent(err)
+	}
+
+	// Nil, an exit status, a failed connection, or the step's own context.
+	return err
+}
+```
+
+- **`sc.Stdout()` and `sc.Stderr()`** record each line the command prints in
+  the journal, with secrets masked, as in the recipe above. The Check's output
+  is recorded too.
+- **The Check** runs a command that only looks, such as `cmp -s`, `test -f` or
+  a tool's own status command. Exit status 0 means the work is done, and 1
+  that it isn't. Anything else, such as `cmp`'s 2 for a file it couldn't read,
+  means it can't tell, and the step fails with nothing run.
+- **What goes wrong** is in invoke's errors. A command that ran and failed is
+  an `*invoke.ExitError`, and one a failed connection kept from starting is an
+  `*invoke.TransportError`: both are ordinary failures, which the step's
+  `Tries` try again. One that can't be run at all, because it isn't there, its
+  directory isn't, the target can't do what it asks or the `Command` is
+  invalid, is `pipeline.Permanent`: another try would fail the same way. A
+  timeout or a cancel comes back as the context's own error, which the run
+  handles as it does for any step. An `ExitError` names only the program, as
+  in `systemctl: process exited with code 1`; what it printed is in the lines
+  before.
+- **One kind of retry.** `invoke.Run` tries a command once. Don't use an
+  `invoke.Executor` made `WithRetry` here: it would try again inside each of
+  the step's tries, with no `Check` in between. Give the step `Tries`.
+- **A cancel stops everything the command started.** invoke's local target
+  runs a command in a process group of its own, kills the whole group when
+  the context is done, and stops waiting for output left open after a grace
+  period: what the recipe above builds by hand. Over SSH, the command itself
+  is killed, but what it started may not be. invoke builds for Windows, but
+  `local.New` refuses to run there.
+
+To run the work on many hosts, give each a group, and a connection, of its
+own:
+
+```go
+// inputs are what a rollout is given. Run masks the password in what steps
+// write.
+type inputs struct {
+	Hosts    []string        `json:"hosts"`
+	Password pipeline.Secret `json:"password"`
+}
+
+// rollout migrates and restarts the app on each host, two hosts at a time,
+// over an SSH connection to each that stays open for the whole run.
+func rollout(ctx context.Context, j *pipeline.Journal, in inputs, opts ...ssh.Option) error {
+	groups := make([]pipeline.Element, 0, len(in.Hosts))
+
+	for _, host := range in.Hosts {
+		env, err := ssh.New(ctx, host, opts...)
+		if err != nil {
+			return fmt.Errorf("%s: %w", host, err)
+		}
+
+		defer func() { _ = env.Close() }()
+
+		groups = append(groups, onHost(host, env, in.Password))
+	}
+
+	plan, err := pipeline.NewPlan("rollout", pipeline.Group("hosts", groups...).Parallel(2))
+	if err != nil {
+		return err
+	}
+
+	_, err = pipeline.Run(ctx, plan, j, pipeline.WithInputs(in))
+
+	return err
+}
+
+// onHost is the work on one host, done on env.
+func onHost(host string, env invoke.Environment, password pipeline.Secret) pipeline.GroupNode {
+	// The password goes in the command's environment, never in its Args.
+	migrate := func(arg string) invoke.Command {
+		return invoke.Command{
+			Path: "/opt/app/bin/migrate",
+			Args: []string{arg},
+			Env:  []string{"DB_PASSWORD=" + password.Reveal()},
+		}
+	}
+
+	return pipeline.Group(host,
+		pipeline.Effect("migrate", commandStep{Env: env, Cmd: migrate("up"), Check: migrate("status")}.Step()),
+		pipeline.Effect("restart", commandStep{Env: env, Cmd: invoke.New("systemctl", "restart", "app")}.Step()).
+			Tries(3, 5*time.Second).
+			Timeout(2*time.Minute),
+	)
+}
+```
+
+- **A group per host** gives each its own path, failure, tries and rollback,
+  as `node` does in [Bigger plans](#bigger-plans). `Parallel(2)` works on two
+  hosts at a time. A host with a port in it is not a valid name: see
+  [Inputs](#inputs).
+- **The connections** are made before the run, so no host is changed unless
+  every one can be reached, and are closed when it's over. invoke never
+  reconnects a lost SSH connection: the host's later steps, and their tries,
+  fail, and a resume connects again.
+- **Secrets go in `Command.Env` or on standard input, never in `Args`.** Every
+  account on a host can read a program's arguments with `ps`, but not its
+  environment, and invoke sends that apart from the command line over SSH. A
+  reader given as `IO.Stdin` is used up by one try, so make a new one in each
+  `Run`. Pipeline records neither: the journal has the command's output and
+  error, and an `ExitError` names the program alone. As an input `Secret`, the
+  password is masked in what the command prints, too.
 
 ## Bigger plans
 
