@@ -952,6 +952,56 @@ every try of the step, and a key recorded again is counted again. A `Record`
 that would go past it returns an error and stores nothing. Record where a
 large result is kept, not the result.
 
+A key and a path written out at every `Record` and `Recorded` are easy to
+mistype, and the type is said again at each. A `Record[T]` names the value
+once, with its type: the step at its `Step` path stores it, any step loads
+it, and a status command reads it from the journal's state.
+
+```go
+// archive is where the backup step put its archive: declared once, with its
+// type, for every step and command that stores or reads it.
+var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
+
+func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
+	path := filepath.Join(b.dir, "upgrade.tar")
+	if err := archive.Store(sc, path); err != nil {
+		return err
+	}
+
+	return b.archive(ctx, path)
+}
+
+func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
+	path, found, err := archive.Load(sc)
+	if err != nil {
+		return err
+	}
+
+	if !found {
+		return errors.New("no backup was recorded")
+	}
+
+	return r.restore(ctx, path)
+}
+
+// lastArchive is a status command's: it reads the same Record from the
+// journal.
+func lastArchive(journal string) (string, error) {
+	st, err := pipeline.Inspect(journal)
+	if err != nil {
+		return "", err
+	}
+
+	path, _, err := archive.FromState(st)
+
+	return path, err
+}
+```
+
+`Store` from any other step is refused with `ErrNotOwner`. A `Record` with
+no `Step` is private to whichever step uses it, as `Load` is, for a value
+such as how far the step got.
+
 ### An order decided during the run
 
 When the order of a group's children is only known part-way through the run,

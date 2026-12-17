@@ -6,6 +6,7 @@ examples build on the plan in [Bigger plans](../README.md#bigger-plans).
 - [Resume rules](#resume-rules)
 - [Rollback rules](#rollback-rules)
 - [What a step can do](#what-a-step-can-do)
+- [Typed recorded values and inputs](#typed-recorded-values-and-inputs)
 - [An order decided during the run](#an-order-decided-during-the-run)
 - [A group that finishes before a stop](#a-group-that-finishes-before-a-stop)
 - [Keeping an incompatible build out](#keeping-an-incompatible-build-out)
@@ -239,6 +240,8 @@ The `StepContext` is the step's way into the run:
   `ErrUnknownPath`, never a value not recorded yet. `RecordOnce` stores one
   only if the step has none under that key yet, for a value that must be the
   first one seen, such as what a setting was before the step changed it.
+  A `Record[T]` declares a key, its owner and its type once; see
+  [Typed recorded values and inputs](#typed-recorded-values-and-inputs).
 - `Item` records a result for one target of a step that fans out, such as one
   host, and `PreviousItems` reads them back on a later attempt. It is a record
   and no more: the run doesn't know which targets a step has, a failed item
@@ -261,7 +264,8 @@ The `StepContext` is the step's way into the run:
   fail the step, and an item can have the status `ItemWarned`. The run takes
   no notice of either. `State.Warnings()` lists those that stand, which is how
   a tool tells a run that passed from one that passed with warnings.
-- `Inputs` returns what the run was given with `WithInputs`.
+- `Inputs` returns what the run was given with `WithInputs`, and
+  `InputsOf[T](sc)` returns it as a `T`.
 - `Attempt`, `Path` and `Labels` say which attempt this is, and the step's own
   path and labels.
 - `Prior(path)` says where a group or step stood when this attempt started,
@@ -289,6 +293,51 @@ JSON escapes it, or if the value holds a
 `ItemWith` refuse an ID that holds an input secret in the same way. A
 shorter secret is neither masked nor refused. Record what names the secret,
 such as where it is kept, and not the secret.
+
+## Typed recorded values and inputs
+
+A recorded value is read and written by its key, and a value of another step
+by that step's path too, in every `Check`, `Run` and `Undo` that uses it, and
+in status commands and tests. A `Record[T]` says them once, with the value's
+type:
+
+```go
+var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
+```
+
+- **`Step` is the owner.** Only the step at that path stores the value:
+  `Store` and `StoreOnce` from any other step return an error matching
+  `ErrNotOwner`, and record nothing. Every step may load it.
+- **A `Record` with no `Step` is private** to whichever step uses it: each
+  stores and loads its own, at `sc.Path()`. It suits a value only its own step
+  reads, such as how far its `Run` got, and a step type that runs at several
+  paths.
+- **`Load(sc)`** returns the value, whether there was one, and an error. It
+  is `Recorded` at `Step`, or `Load` for a private `Record`, so a `Step` the
+  plan does not have is an error matching `ErrUnknownPath`. A value that does
+  not decode into a `T` is an error too, and comes back as `T`'s zero value.
+- **`Store(sc, v)` and `StoreOnce(sc, v)`** are `Record` and `RecordOnce`,
+  with the same rules: the value is stored before they return, counts towards
+  `MaxRecordBytes`, and is refused if it holds a secret.
+- **`FromState(st)`** reads the value from a `State`, such as the one
+  `Inspect` returns, for a status command or a test. It needs a `Step`. A
+  `Step` that the latest attempt's plan does not have, and where nothing was
+  recorded, is an error matching `ErrUnknownPath`; a journal that has not run
+  yet has no plan, and reports no value.
+- **An empty `Key`** is an error from every method.
+
+Declaring a `Record` checks nothing: it is two strings until a step or a
+command uses it.
+
+The inputs have two helpers of the same kind:
+
+- **`InputsOf[T](sc)`** is `sc.Inputs().(T)`, but it also accepts inputs
+  given as a `*T`, as `WithInputs(&in)` gives them, and returns the `T` they
+  point to. So a step reads them the same way whichever the tool passed. Like
+  `Inputs`, it returns the inputs themselves, secrets and all. Ask for a `*T`
+  to get the pointer itself.
+- **`DecodeInputsOf[T](st)`** is `State.DecodeInputs` into a new `T`: what
+  the latest attempt recorded, with every `Secret` empty.
 
 ## An order decided during the run
 
