@@ -47,8 +47,15 @@ func newPlan(db *database, in inputs, f faults) (*pipeline.Plan, error) {
 		pipeline.Effect("backup", backup{db: db}).
 			Description("Copies the database aside"),
 		changeSchema(db, in.Target, f),
+		// Analyze's statistics describe the schema they were computed on,
+		// and reverting a migration discards them: a rollback has nothing
+		// of analyze's own left to undo. NoUndo says so, where an Undo that
+		// did nothing would claim the statistics gone before they were.
+		pipeline.Effect("analyze", analyze{db: db, pace: f.pace}).
+			Description("Refreshes the query planner's statistics").
+			NoUndo("reverting a migration discards the statistics"),
 		pipeline.Observe("verify", verify{db: db, target: in.Target}).
-			Description("Checks the schema is at the target version"),
+			Description("Checks each migration up to the target is applied"),
 	)
 }
 
@@ -96,7 +103,7 @@ func changeSchema(db *database, target int, f faults) pipeline.GroupNode {
 // which no real step should: the terminal and the journal both show it
 // masked, because the input is a Secret.
 func connect(_ context.Context, sc *pipeline.StepContext) error {
-	in, ok := sc.Inputs().(inputs)
+	in, ok := pipeline.InputsOf[inputs](sc)
 	if !ok {
 		return errors.New("the run was not given its inputs")
 	}
@@ -142,6 +149,12 @@ func (p pending) Run(_ context.Context, sc *pipeline.StepContext) error {
 	return nil
 }
 
+// archive is the name of the backup's archive. It is declared once, with
+// the step that owns it and its type: backup stores it and its Undo loads
+// it, and the status command reads it from the journal to say where the
+// copy is.
+var archive = pipeline.Record[string]{Step: "migrate/backup", Key: "archive"}
+
 // backup copies the database aside before the schema changes.
 //
 // Its archive is named after the time, so only its Run knows the name. Run
@@ -152,12 +165,12 @@ type backup struct{ db *database }
 
 // Check reports whether the archive is already written.
 func (b backup) Check(_ context.Context, sc *pipeline.StepContext) (bool, error) {
-	archive, err := b.archive(sc)
-	if err != nil || archive == "" {
+	file, found, err := archive.Load(sc)
+	if err != nil || !found {
 		return false, err
 	}
 
-	_, err = os.Stat(archive)
+	_, err = os.Stat(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -166,16 +179,16 @@ func (b backup) Check(_ context.Context, sc *pipeline.StepContext) (bool, error)
 }
 
 func (b backup) Run(_ context.Context, sc *pipeline.StepContext) error {
-	archive, err := b.archive(sc)
+	file, found, err := archive.Load(sc)
 	if err != nil {
 		return err
 	}
 
-	if archive == "" {
+	if !found {
 		stamp := time.Now().UTC().Format("20060102T150405.000")
-		archive = filepath.Join(filepath.Dir(b.db.file), "backup-"+stamp+".json")
+		file = filepath.Join(filepath.Dir(b.db.file), "backup-"+stamp+".json")
 
-		if err := sc.Record("archive", archive); err != nil {
+		if err := archive.Store(sc, file); err != nil {
 			return err
 		}
 	}
@@ -185,11 +198,11 @@ func (b backup) Run(_ context.Context, sc *pipeline.StepContext) error {
 		return err
 	}
 
-	if err := writeFile(archive, data); err != nil {
+	if err := writeFile(file, data); err != nil {
 		return err
 	}
 
-	sc.Info("database copied to " + filepath.Base(archive))
+	sc.Info("database copied to " + filepath.Base(file))
 
 	return nil
 }
@@ -197,27 +210,18 @@ func (b backup) Run(_ context.Context, sc *pipeline.StepContext) error {
 // Undo deletes the archive. It copes with a Run that was interrupted: there
 // may be a name recorded and no file, or nothing recorded at all.
 func (b backup) Undo(_ context.Context, sc *pipeline.StepContext) error {
-	archive, err := b.archive(sc)
-	if err != nil || archive == "" {
+	file, found, err := archive.Load(sc)
+	if err != nil || !found {
 		return err
 	}
 
-	if err := os.Remove(archive); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
-	sc.Info("deleted " + filepath.Base(archive))
+	sc.Info("deleted " + filepath.Base(file))
 
 	return nil
-}
-
-// archive returns the archive this step recorded, if it has.
-func (backup) archive(sc *pipeline.StepContext) (string, error) {
-	var archive string
-
-	_, err := sc.Load("archive", &archive)
-
-	return archive, err
 }
 
 // maintenance turns the database's maintenance mode on or off.
@@ -279,16 +283,50 @@ func (m migration) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	})
 }
 
-// Undo reverts the migration, if it is applied.
+// Undo reverts the migration, if it is applied. The planner's statistics
+// describe a schema that is no longer there, so it discards them too: that
+// is how a rollback undoes analyze.
 func (m migration) Undo(_ context.Context, sc *pipeline.StepContext) error {
 	sc.Info("reverting " + m.name)
 
 	return m.db.change(func(s *schema) {
 		s.Applied = slices.DeleteFunc(s.Applied, func(name string) bool { return name == m.name })
+		s.Analyzed = 0
 	})
 }
 
-// verify checks the schema is at the target version, and the database open.
+// heartbeat is how often a long, silent step says it is still running. A
+// real tool would say so every minute or so; the demo's steps take seconds.
+const heartbeat = time.Second
+
+// analyze refreshes the query planner's statistics, as ANALYZE does. On a
+// real database it reads every row and says nothing until it has finished,
+// which can take many minutes: a heartbeat tells whoever is watching that it
+// is still going, and has not hung.
+type analyze struct {
+	db   *database
+	pace time.Duration
+}
+
+// Check reports whether the statistics describe the schema as it is.
+func (a analyze) Check(context.Context, *pipeline.StepContext) (bool, error) {
+	s, err := a.db.load()
+
+	return len(s.Applied) > 0 && s.Analyzed == len(s.Applied), err
+}
+
+func (a analyze) Run(ctx context.Context, sc *pipeline.StepContext) error {
+	return sc.Heartbeat("analyze", heartbeat, func() error {
+		if err := sleep(ctx, 6*a.pace); err != nil {
+			return err
+		}
+
+		return a.db.change(func(s *schema) { s.Analyzed = len(s.Applied) })
+	})
+}
+
+// verify checks each migration up to the target is applied, and none past
+// it, and that the database is open.
 type verify struct {
 	db     *database
 	target int
@@ -300,17 +338,28 @@ func (v verify) Run(_ context.Context, sc *pipeline.StepContext) error {
 		return err
 	}
 
-	if len(s.Applied) != v.target {
-		return fmt.Errorf("schema is at version %d, not %d", len(s.Applied), v.target)
-	}
-
 	if s.Maintenance {
 		return errors.New("the database is still in maintenance mode")
 	}
 
-	sc.Info(fmt.Sprintf("schema at version %d", v.target))
+	// A result for each migration, so that a failure says which ones are
+	// wrong, and status lists them; Err fails the step if any are.
+	items := sc.Items()
 
-	return nil
+	for i, m := range migrations {
+		applied := slices.Contains(s.Applied, m.name)
+
+		switch {
+		case i < v.target && !applied:
+			items.Add(m.name, errors.New("not applied"), "")
+		case i < v.target:
+			items.Add(m.name, nil, "applied")
+		case applied:
+			items.Add(m.name, fmt.Errorf("applied, past version %d", v.target), "")
+		}
+	}
+
+	return items.Err()
 }
 
 // sleep waits for d, or until ctx is done: a cancelled run cuts steps short.

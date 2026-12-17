@@ -84,7 +84,7 @@ func TestBackupSurvivesACrash(t *testing.T) {
 		return db
 	}, func(db *database) pipeline.StepNode {
 		return pipeline.Effect("backup", backup{db: db})
-	})
+	}, pipelinetest.Under("migrate")) // the path its archive Record names
 }
 
 // A migration that fails leaves the run to be rolled back. The rollback
@@ -168,5 +168,81 @@ func TestCrashMidMigrationResumes(t *testing.T) {
 	want := []string{"001-create-users", "002-add-email-index", "003-drop-legacy-sessions"}
 	if got := applied(t, db); !slices.Equal(got, want) {
 		t.Errorf("applied %v, want %v", got, want)
+	}
+}
+
+// verify gives each migration a result of its own, so a failure says which
+// ones are missing.
+func TestVerifyNamesEachMigration(t *testing.T) {
+	t.Parallel()
+
+	db := newDatabase(t)
+	if err := db.change(func(s *schema) { s.Applied = []string{"001-create-users"} }); err != nil {
+		t.Fatal(err)
+	}
+
+	r := pipelinetest.RunStep(t, pipeline.Observe("verify", verify{db: db, target: 2}))
+	if r.Err == nil {
+		t.Fatal("verify passed with 002 not applied")
+	}
+
+	items := r.Items()
+
+	if got := items["001-create-users"].Status; got != pipeline.ItemPassed {
+		t.Errorf("001 is %s, want passed", got)
+	}
+
+	if got := items["002-add-email-index"]; got.Status != pipeline.ItemFailed || got.Message != "not applied" {
+		t.Errorf("002 is %s %q, want failed, not applied", got.Status, got.Message)
+	}
+
+	if _, ok := items["003-drop-legacy-sessions"]; ok {
+		t.Error("003 has a result, and is past the target")
+	}
+}
+
+// analyze is marked NoUndo, so even a strict rollback goes past it, and the
+// migrations' own Undo discards its statistics.
+func TestStrictRollbackGoesPastAnalyze(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	db := newDatabase(t)
+	in := inputs{Database: db.file, Target: 3, Password: pipeline.NewSecret("for-tests")}
+	journal := pipeline.MemoryJournal()
+
+	plan, err := newPlan(db, in, faults{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := pipeline.Run(ctx, plan, journal, pipeline.WithInputs(in)); err != nil {
+		t.Fatal(err)
+	}
+
+	if s, _ := db.load(); s.Analyzed != 3 {
+		t.Fatalf("after the run, statistics are at version %d, want 3", s.Analyzed)
+	}
+
+	if _, err := pipeline.Rollback(ctx, plan, journal, pipeline.WithInputs(in), pipeline.WithStrictUndo()); err != nil {
+		t.Fatal(err)
+	}
+
+	if s, _ := db.load(); len(s.Applied) != 0 || s.Analyzed != 0 {
+		t.Errorf("after the rollback, applied %v and statistics at version %d", s.Applied, s.Analyzed)
+	}
+
+	events, err := journal.Events()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The rollback recorded that it left analyze as it was, and why.
+	left := slices.ContainsFunc(events, func(e pipeline.Event) bool {
+		return e.Kind == pipeline.EventUndoFinished && e.Path == "migrate/analyze" &&
+			e.Outcome == pipeline.OutcomeSkipped && e.Reason == pipeline.ReasonNoUndo
+	})
+	if !left {
+		t.Error("the rollback did not record analyze as left with no undo")
 	}
 }
