@@ -35,7 +35,7 @@ type Clock interface {
 	After(d time.Duration) <-chan time.Time
 }
 
-// Option configures [Run] and [Rollback].
+// Option configures [Run] and [Rollback]. A nil Option is ignored.
 type Option func(*config)
 
 // ResumeMode says how a resumed run treats an Effect step that an earlier
@@ -73,6 +73,23 @@ type config struct {
 
 	// outputBudget is MaxStepOutput, except in tests.
 	outputBudget int
+}
+
+// newConfig returns the defaults with opts applied, leaving out nil ones.
+func newConfig(opts []Option) config {
+	cfg := config{clock: systemClock{}, outputBudget: MaxStepOutput}
+
+	for _, o := range opts {
+		if o != nil {
+			o(&cfg)
+		}
+	}
+
+	if cfg.controlPoll <= 0 {
+		cfg.controlPoll = DefaultControlPoll
+	}
+
+	return cfg
 }
 
 // WithObservers adds observers to the run. Nil observers are ignored.
