@@ -3,6 +3,82 @@
 What each release changes for a tool built on the one before, newest first.
 [Stability](./README.md#stability) says what is kept between releases.
 
+## Upgrading from v0.8.0
+
+v0.9.0 adds to the API. It changes four things a working tool can see:
+
+- **A gate waits for its approvers to stop** (#237). Once a gate is
+  released, by an approver, `Approve`, its timeout, a stop or a cancel, the
+  run waits up to a second for every other approver's `Wait` to return before
+  it goes on. So a `LineApprover` or `StdinApprover` has stopped reading its
+  input by the time the run passes the gate, or `Run` returns, and the
+  program can read standard input straight away. A custom `Approver` must
+  return promptly once its context is done. One that is still in `Wait` after
+  a second is left to return on its own, and the run writes a `warn` message
+  at the gate, `approver <name> did not stop within 1s`. A run with such an
+  approver takes up to a second longer at each gate, also when it is stopped
+  or cancelled. A gate whose `TimeoutStop` timeout fires still asks for the
+  stop at once, before that wait.
+- **A dropped error code or details says why** (#236). v0.8.0 leaves out a
+  code that is invalid or would show a secret, and details that are too
+  large, can't be encoded or would show a secret, silently. Now the run
+  writes a `warn` message at the same path just before the event that
+  carries the error, a `step.finished`, `undo.finished`, `step.retry` or
+  failed `item`, as `error code dropped: 65 bytes, over the 64 limit` or
+  `error details dropped: would show an input secret`. A failed item's
+  message starts `item "<id>": `. It never holds the code or the details. It
+  is a message, not a recorded warning, so it doesn't make a step "passed
+  with warnings" or show in `State.Warnings`. A test that expects no
+  `message` events around a failure may see one.
+- **`slog` writes a `Secret` as `"[secret]"`** (#235). `Secret` has a
+  `LogValue` method, so every `slog` handler writes a `Secret` or `*Secret`
+  attribute the way the text handler and a step's `Logger` already did. The
+  JSON handler wrote `null`. A log query or test that matched `null` will see
+  `"[secret]"`. A nil `*Secret` passed to `slog`'s own handlers now gives
+  `slog`'s "LogValue panicked" text, never a value; a step's `Logger` still
+  writes `<nil>`. A struct that holds a `Secret`, passed to `slog.Any`, is
+  unchanged, as `slog` doesn't look inside it. The journal still stores an
+  input secret as `null`.
+- **The terminal view shows what v0.7.0 and v0.8.0 record** (#233, #240).
+  `observers/terminal` now requires core v0.8.0, which `go get` brings in
+  with it. An error's code follows its message in brackets, as in
+  `✗ connect — ssh: handshake failed [SSH_AUTH_FAILED]`, and a failure
+  wrapped with `Permanent` adds `(permanent)`, on a step's line, a retry, a
+  failed item, an `Undo`'s failure and the closing box. Its details are not
+  shown. A `SkipWhen` skip gives the condition's reason on the element's
+  line, as `⊘ ring — condition: the upgrade has started`, where it wrote an
+  `[INFO]` line and a bare `condition`. A rollback gives a `NoUndo` step's
+  reason as `⊘ edit not undone — no undo: <reason>`, where it wrote the
+  reason as an `[INFO]` line. A run that `WithStopAfter` stopped says
+  `Stopped after prechecks, as asked.` in its closing box, in place of the
+  stop's error. A view that replays a journal, or follows it from one attempt
+  to the next, now closes an attempt that never finished before the next
+  one's box: `↯ apply interrupted` marks each step it was in the middle of,
+  and a `Pipeline interrupted` box lists them under `Interrupted during:`.
+  Update tests that compare the view's output.
+
+The journal is unchanged: v0.8.0 reads a journal v0.9.0 wrote, and v0.9.0
+reads one v0.8.0 wrote.
+
+And things worth adopting:
+
+- **`Record[T].FromSkipContext(c)` reads a typed record in a `SkipWhen`
+  condition** (#234), in place of the untyped `c.Recorded(path, key, &v)`. It
+  returns the errors `Load` does. A private record, with no `Step`, is the
+  step's own value as earlier attempts left it, on that step's condition. A
+  group records nothing, so on a group's condition it is an error matching
+  `ErrUnknownPath`.
+- **`pipelinetest` compares a replayed journal with a golden file** (#238).
+  `ReadJournal(t, path)` reads a journal checked in under `testdata`,
+  `Attempts` splits its events by attempt, and `Play(t, events, observers...)`
+  gives them to observers as a run would, flushing any that buffer.
+  `Golden(t, name, got)` compares `got` with `testdata/<name>.golden` and
+  fails with a line diff. Run `PIPELINETEST_UPDATE=1 go test ./...` to write
+  the golden files; it is an environment variable, not a flag, so it doesn't
+  clash with a test's own `-update`. Add `*.golden -text` and `*.jsonl -text`
+  to a `.gitattributes` beside them, so a Windows checkout keeps their line
+  ends. Use it to test an observer or a status command against a real run.
+
 ## Upgrading from v0.7.0
 
 v0.8.0 adds to the API. It changes three things a working tool can see:
