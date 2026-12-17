@@ -3,7 +3,8 @@ package pipeline
 import (
 	"bytes"
 	"encoding/json"
-	"slices"
+	"errors"
+	"io"
 	"strings"
 )
 
@@ -146,7 +147,8 @@ func (r *redactor) holds(s string) bool {
 
 // holdsJSON reports whether raw holds one of the run's input secrets, in a
 // string, an object key or a number. Strings are compared as decoded, so a
-// secret is found however the encoding escaped it.
+// secret is found however the encoding escaped it. Every token is checked,
+// not a decoded value, so a key that repeats cannot hide an earlier value.
 func (r *redactor) holdsJSON(raw json.RawMessage) bool {
 	if r == nil || len(r.secrets) == 0 {
 		return false
@@ -155,34 +157,29 @@ func (r *redactor) holdsJSON(raw json.RawMessage) bool {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 
-	var v any
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return false
+		}
 
-	if err := dec.Decode(&v); err != nil {
-		// It was encoded by this package, so this should not happen. Look at
-		// the bytes as they are.
-		return r.holds(string(raw))
-	}
+		if err != nil {
+			// It was encoded by this package, so this should not happen. Look
+			// at the bytes as they are.
+			return r.holds(string(raw))
+		}
 
-	return r.holdsValue(v)
-}
-
-func (r *redactor) holdsValue(v any) bool {
-	switch x := v.(type) {
-	case string:
-		return r.holds(x)
-	case json.Number:
-		return r.holds(x.String())
-	case []any:
-		return slices.ContainsFunc(x, r.holdsValue)
-	case map[string]any:
-		for k, inner := range x {
-			if r.holds(k) || r.holdsValue(inner) {
+		switch x := tok.(type) {
+		case string:
+			if r.holds(x) {
+				return true
+			}
+		case json.Number:
+			if r.holds(x.String()) {
 				return true
 			}
 		}
 	}
-
-	return false
 }
 
 // failedJSON is redactionFailed as a JSON string.

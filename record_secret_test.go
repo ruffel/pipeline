@@ -99,6 +99,10 @@ func TestRecord_RefusesAnInputSecret(t *testing.T) {
 		"as a number":                  struct{ Code int }{Code: 8675309},
 		"a line of a multi-line one":   []string{"line: " + keyLine},
 		"a pointer to one":             new(adminPassword),
+		"behind a repeated JSON key": json.RawMessage(
+			`{"token":"` + adminPassword + `","token":"safe"}`),
+		"as a repeated JSON key": json.RawMessage(
+			`{"` + adminPassword + `":1,"` + adminPassword + `":2}`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -183,7 +187,13 @@ func TestRecord_RefusesASecret(t *testing.T) {
 		Token *pipeline.Secret `json:"-"`
 	}
 
+	type keyed struct {
+		Name string
+		pipeline.Secret
+	}
+
 	token := pipeline.NewSecret("tok-1234")
+	other := pipeline.NewSecret("tok-5678")
 
 	for name, value := range map[string]any{
 		"a Secret":                   token,
@@ -194,6 +204,8 @@ func TestRecord_RefusesASecret(t *testing.T) {
 		"a field JSON leaves out":    hidden{Name: "db", Token: &token},
 		"in a slice":                 []any{"x", token},
 		"a map key":                  map[pipeline.Secret]int{token: 1},
+		"a pointer as a map key":     map[*pipeline.Secret]int{&token: 1, &other: 2},
+		"in a struct map key":        map[keyed]int{{Name: "db", Secret: token}: 1},
 		"a map value through a type": map[string]config{"db": {Token: token}},
 	} {
 		for _, inputs := range []any{nil, newSecretInputs()} {

@@ -330,7 +330,8 @@ func (w *secretWalk) seen(v reflect.Value) bool {
 }
 
 // valuesIn returns the values directly inside v: what a pointer or interface
-// holds, a struct's fields, and the elements of a slice, array or map.
+// holds, a struct's fields, the elements of a slice or array, and the keys
+// and values of a map.
 func valuesIn(v reflect.Value) []reflect.Value {
 	var inner []reflect.Value
 
@@ -349,7 +350,7 @@ func valuesIn(v reflect.Value) []reflect.Value {
 		}
 	case reflect.Map:
 		for _, k := range v.MapKeys() {
-			inner = append(inner, v.MapIndex(k))
+			inner = append(inner, k, v.MapIndex(k))
 		}
 	}
 
