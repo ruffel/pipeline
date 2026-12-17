@@ -6,7 +6,6 @@ package command
 import (
 	"context"
 	"os/exec"
-	"syscall"
 	"time"
 
 	"github.com/ruffel/pipeline"
@@ -25,8 +24,7 @@ func (c command) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	// Run the program in a process group of its own, and kill the whole group
 	// when the step is cancelled: killing only the program would leave what it
 	// started still changing things after the run has moved on.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	ownProcessGroup(cmd)
 
 	// Something the program leaves running, such as a process it started in
 	// the background, can hold its output open. Stop waiting for it after this.

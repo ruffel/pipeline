@@ -78,6 +78,9 @@ jobs:
       - name: Build Examples
         run: just build-examples
 
+      - name: Compile Examples for Windows
+        run: just vet-windows-examples
+
   govulncheck:
     name: Vulnerability Scan
     runs-on: ubuntu-latest
