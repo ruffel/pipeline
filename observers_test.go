@@ -389,3 +389,144 @@ func TestPlainObserver_EveryLineOfAMessageNamesItsStep(t *testing.T) {
   │ behind
 `, buf.String())
 }
+
+// The warnings recorded in the attempt follow the run's last line, step
+// warnings and warned items alike, so they aren't lost above it. An item
+// counts by its latest result.
+func TestPlainObserver_ListsTheAttemptsWarnings(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	out := runPlan(t, t.Context(), mustPlan(t,
+		pipeline.Effect("backup", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
+			return s.RecordWarning("the snapshot is larger than the last one")
+		})),
+		pipeline.Group("nodes", pipeline.Effect("packages", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
+			for _, err := range []error{
+				s.Item("node1", pipeline.ItemWarned, "slow mirror"),
+				s.Item("node1", pipeline.ItemPassed, ""),
+				s.Item("node2", pipeline.ItemPassed, ""),
+				s.Item("node3", pipeline.ItemWarned, "held back\nat 2.3"),
+			} {
+				if err != nil {
+					return err
+				}
+			}
+
+			return nil
+		}))),
+	), pipeline.WithObservers(pipeline.NewPlainObserver(&buf)),
+		pipeline.WithClock(pipelinetest.NewFakeClock(time.Unix(0, 0))))
+
+	require.NoError(t, out.err)
+	require.Len(t, out.state.Warnings(), 2)
+
+	assert.Equal(t, `✓ p passed
+! 2 warnings
+  backup — the snapshot is larger than the last one
+  nodes/packages: node3 — held back; at 2.3
+`, lastLines(buf.String(), 4))
+}
+
+// A run that fails or is cancelled lists its warnings too.
+func TestPlainObserver_ListsWarningsOfARunThatDoesNotPass(t *testing.T) {
+	t.Parallel()
+
+	warn := pipeline.Effect("a", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
+		return s.RecordWarning("disk at 91%")
+	}))
+
+	t.Run("failed", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+
+		out := runPlan(t, t.Context(), mustPlan(t, warn, pipeline.Effect("b", fail("boom"))),
+			pipeline.WithObservers(pipeline.NewPlainObserver(&buf)),
+			pipeline.WithClock(pipelinetest.NewFakeClock(time.Unix(0, 0))))
+
+		require.Error(t, out.err)
+		assert.Equal(t, `✗ p failed — p/b: boom
+! 1 warning
+  a — disk at 91%
+`, lastLines(buf.String(), 3))
+	})
+
+	t.Run("cancelled", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		out := runPlan(t, ctx, mustPlan(t, warn,
+			pipeline.Effect("b", pipeline.StepFunc(func(ctx context.Context, s *pipeline.StepContext) error {
+				if err := s.Item("n1", pipeline.ItemWarned, ""); err != nil {
+					return err
+				}
+
+				cancel()
+
+				return ctx.Err()
+			})),
+		), pipeline.WithObservers(pipeline.NewPlainObserver(&buf)),
+			pipeline.WithClock(pipelinetest.NewFakeClock(time.Unix(0, 0))))
+
+		require.ErrorIs(t, out.err, pipeline.ErrStopped)
+		assert.Equal(t, `✗ p cancelled — p/b: context canceled; pipeline: the run was stopped
+! 2 warnings
+  a — disk at 91%
+  b: n1
+`, lastLines(buf.String(), 4))
+	})
+}
+
+// A run without warnings ends with its last line, and an observer forgets
+// the warnings of the attempt before, and those its steps no longer have.
+func TestPlainObserver_ListsOnlyWarningsThatStand(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	obs := pipeline.NewPlainObserver(&buf)
+
+	for _, e := range []pipeline.Event{
+		{Kind: pipeline.EventRunStarted, Path: "p"},
+		{Kind: pipeline.EventWarning, Path: "p/a", Message: "first"},
+		{Kind: pipeline.EventRunFinished, Path: "p", Outcome: pipeline.OutcomeStopped},
+		{Kind: pipeline.EventRunStarted, Path: "p"},
+		{Kind: pipeline.EventWarning, Path: "p/g/b", Message: "reset with its group"},
+		{Kind: pipeline.EventGroupReset, Path: "p/g"},
+		{Kind: pipeline.EventItem, Path: "p/c", Item: "x", ItemStatus: pipeline.ItemWarned},
+		{Kind: pipeline.EventItem, Path: "p/c", Item: "x", ItemStatus: pipeline.ItemFailed, Message: "worse"},
+		{Kind: pipeline.EventWarning, Path: "p/d", Message: "undone"},
+		{Kind: pipeline.EventUndoFinished, Path: "p/d", Outcome: pipeline.OutcomeUndone},
+		{Kind: pipeline.EventRunFinished, Path: "p", Outcome: pipeline.OutcomeFailed},
+	} {
+		obs.OnEvent(t.Context(), e)
+	}
+
+	assert.Equal(t, `▶ p
+    │ a: [WARN] first
+■ p stopped
+! 1 warning
+  a — first
+▶ p
+      │ g/b: [WARN] reset with its group
+  ↺ g reset: a resume runs it again from the start
+    │ c: x warned
+    │ c: x failed — worse
+    │ d: [WARN] undone
+  ↶ d undone
+✗ p failed
+`, buf.String())
+}
+
+// lastLines returns the last n lines of s.
+func lastLines(s string, n int) string {
+	lines := strings.SplitAfter(strings.TrimSuffix(s, "\n"), "\n")
+
+	return strings.Join(lines[max(0, len(lines)-n):], "") + "\n"
+}

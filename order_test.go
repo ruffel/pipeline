@@ -965,9 +965,9 @@ func TestNewPlan_OrderFrom(t *testing.T) {
 ├── prepare
 │   └── decide (observe)
 └── dc1 (finishes before a stop, in the order p/prepare/decide records as "dc1")
-    ├── n1 (effect)
+    ├── n1 (effect, timeout 1m0s)
     └── racks (in the order p/prepare/decide records as "racks")
-        ├── r1 (effect)
-        └── r2 (effect)
+        ├── r1 (effect, timeout 1m0s)
+        └── r2 (effect, timeout 1m0s)
 `, pipeline.Describe(build(true)))
 }

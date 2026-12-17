@@ -763,12 +763,12 @@ func TestNewPlan_DrainOnStop(t *testing.T) {
 	assert.Equal(t, `p
 └── nodes (parallel, limit 2)
     ├── node1 (finishes before a stop)
-    │   ├── stop (effect)
+    │   ├── stop (effect, timeout 1m0s)
     │   └── bring-up
-    │       ├── start (effect)
-    │       └── verify (effect)
+    │       ├── start (effect, timeout 1m0s)
+    │       └── verify (effect, timeout 1m0s)
     └── node2 (finishes before a stop)
-        └── stop (effect)
+        └── stop (effect, timeout 1m0s)
 `, pipeline.Describe(plan))
 }
 
