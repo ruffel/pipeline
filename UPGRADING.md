@@ -5,7 +5,7 @@ What each release changes for a tool built on the one before, newest first.
 
 ## Upgrading from v0.6.0
 
-v0.6.1 fixes five bugs. Four of them change what a working tool can see:
+v0.6.1 fixes seven bugs. Four of them change what a working tool can see:
 
 - **A skip joined with a failure fails the step** (#182). A step whose
   `Run` returned `ErrSkipGroup` or `ErrSkipRun` together with another error,
