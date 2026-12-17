@@ -631,6 +631,12 @@ func (c command) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	cmd := exec.CommandContext(ctx, c.name, c.args...)
 	cmd.Stdout, cmd.Stderr = sc.Stdout(), sc.Stderr()
 
+	// Run the program in a process group of its own, and kill the whole group
+	// when the step is cancelled: killing only the program would leave what it
+	// started still changing things after the run has moved on.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+
 	// Something the program leaves running, such as a process it started in
 	// the background, can hold its output open. Stop waiting for it after this.
 	cmd.WaitDelay = 10 * time.Second
@@ -646,13 +652,22 @@ pipeline.Effect("restart", command{"systemctl", []string{"restart", "app"}}).
 
 - **`exec.CommandContext`** kills the program when the step's context is
   cancelled: by its `Timeout`, a cancel or a second Ctrl-C.
+- **`Setpgid` and `Cancel`** make that kill reach everything the program
+  started as well, so nothing it started keeps running after a timeout, a
+  cancel or a second Ctrl-C. `CommandContext` alone kills only the program, and
+  a process it started goes on changing the system while the run retries the
+  step, rolls back or exits. In a group of its own, the program also no longer
+  gets the terminal's first Ctrl-C, so a stop lets the step finish, as it says.
+  Process groups are Unix, as the file journal is: this code doesn't build for
+  Windows.
 - **`sc.Stdout()` and `sc.Stderr()`** record each line in the journal, where
   observers and `Follow` show it and secrets are masked. A program that fails
   fails the step with `exit status 1`, and what it printed is in the lines
   before.
-- **`WaitDelay`** keeps the step from hanging after that. Without it, `Run`
-  waits for whatever still holds the program's output, however long, and so
-  the step never returns, whatever its context says.
+- **`WaitDelay`** keeps the step from hanging once the program has gone.
+  Without it, `Run` waits for whatever still holds the program's output, such
+  as a process it left running when it exited, however long, and so the step
+  never returns, whatever its context says.
 
 The program has to be safe to run again too. `systemctl restart` is; a command
 that isn't needs a `Check` that asks first.

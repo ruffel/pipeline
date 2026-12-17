@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"syscall"
 	"time"
 
 	"github.com/ruffel/pipeline"
@@ -150,6 +151,12 @@ type command struct {
 func (c command) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	cmd := exec.CommandContext(ctx, c.name, c.args...) //nolint:gosec // The plan names the program.
 	cmd.Stdout, cmd.Stderr = sc.Stdout(), sc.Stderr()
+
+	// Run the program in a process group of its own, and kill the whole group
+	// when the step is cancelled: killing only the program would leave what it
+	// started still changing things after the run has moved on.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 
 	// Something the program leaves running, such as a process it started in
 	// the background, can hold its output open. Stop waiting for it after this.
