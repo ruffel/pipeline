@@ -105,9 +105,18 @@ func TestCheckIdempotent_CrashesAfterEveryOccurrence(t *testing.T) {
 func helperFails(t *testing.T, mode string) string {
 	t.Helper()
 
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCheckIdempotent_HelperProcess$", "-test.v") //nolint:gosec // This test's own binary.
+	return helperProcessFails(t, "TestCheckIdempotent_HelperProcess", "PIPELINETEST_IDEMPOTENT_HELPER", mode)
+}
 
-	cmd.Env = append(os.Environ(), "PIPELINETEST_IDEMPOTENT_HELPER="+mode)
+// helperProcessFails runs the helper test named helper, with env set to
+// mode, in a process of its own, and returns its output, which must show it
+// failed.
+func helperProcessFails(t *testing.T, helper, env, mode string) string {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+helper+"$", "-test.v") //nolint:gosec // This test's own binary.
+
+	cmd.Env = append(os.Environ(), env+"="+mode)
 
 	var out bytes.Buffer
 

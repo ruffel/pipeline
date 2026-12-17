@@ -77,7 +77,7 @@ func CheckIdempotent[S any](t *testing.T, newSystem func(t *testing.T) S, newSte
 				t.Fatalf("pipelinetest: %v", err)
 			}
 
-			crash := crashAtEvent(path, n)
+			crash := crashAtEvent(path, n, nil)
 
 			first := runOn(t, cfg, plan, path, crash.Journal)
 			if !crash.Crashed() || len(first.events) < n || label(first.events[n-1]) != point {
@@ -102,8 +102,9 @@ func CheckIdempotent[S any](t *testing.T, newSystem func(t *testing.T) S, newSte
 }
 
 // crashAtEvent returns a memory journal that crashes just after the step at
-// path writes its nth event.
-func crashAtEvent(path string, n int) *Crash {
+// path writes its nth event. If armed is not nil, only events written while
+// it is set are counted.
+func crashAtEvent(path string, n int, armed *atomic.Bool) *Crash {
 	c := &Crash{}
 
 	var seen atomic.Int64
@@ -111,6 +112,10 @@ func crashAtEvent(path string, n int) *Crash {
 	c.Journal = hooked(pipeline.MemoryJournal(), func(e pipeline.Event) error {
 		if c.crashed.Load() {
 			return ErrCrashed
+		}
+
+		if armed != nil && !armed.Load() {
+			return nil
 		}
 
 		if !c.disarmed.Load() && e.Path == path && seen.Add(1) == int64(n) {

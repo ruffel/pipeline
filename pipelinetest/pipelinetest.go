@@ -1,7 +1,7 @@
 // Package pipelinetest helps test plans and steps built with pipeline: it runs
-// one step on its own, checks that a step survives a crash, simulates a crash
-// at any point of a run, controls the clock, and renders a journal compactly
-// for assertions.
+// one step on its own, and its Undo, checks that a step and its Undo survive
+// a crash, simulates a crash at any point of a run, controls the clock, and
+// renders a journal compactly for assertions.
 //
 // [RunStep] tests one step without its plan. It runs the step as a real run
 // would, Check before Run, and returns what the step recorded:
@@ -24,6 +24,12 @@
 //	}, func(sys *fakeNode) pipeline.StepNode {
 //		return pipeline.Effect("packages", installStep(sys))
 //	})
+//
+// [RunUndo] and [CheckUndoIdempotent] do the same for a step's Undo. RunUndo
+// runs the step and rolls it back, and returns what the Undo did.
+// CheckUndoIdempotent crashes the rollback after each event the Undo writes,
+// and the run just as Run is called, and checks that a rollback after the
+// restart still passes.
 //
 // A crash is simulated by a journal that stops accepting writes right after
 // a chosen event is stored. The run then stops at its next write, exactly as
