@@ -912,8 +912,15 @@ Any other line asks again.
   allows. A reader with a `SetReadDeadline` method, such as a `net.Conn` or a
   pipe, is given a deadline in the past, which is then cleared. A file with no
   deadlines, as standard input on a terminal usually is, is read on Linux and
-  macOS only once it is ready, so the approver stops waiting on it soon after.
-  Any other reader keeps one read waiting, which takes the next byte.
+  macOS only once it is ready, so the approver stops waiting on it within a
+  twentieth of a second. Any other reader keeps one read waiting, which takes
+  the next byte.
+- **The run waits for its approvers to stop.** Once a gate is released, by
+  whatever means, the run goes on only when every approver it asked has
+  returned from `Wait`, so in the first two cases above nothing is reading the
+  input once `Run` returns. An approver that doesn't return within a second,
+  because it ignores its context, is left to finish on its own, and the run
+  goes on with a warning: `approver <name> did not stop within 1s`.
 - **A line read after its gate has gone is dropped**, and the rest of a line
   begun for a gate that has gone asks again, so an answer typed for one gate
   never approves another.
