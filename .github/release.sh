@@ -81,6 +81,9 @@ fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/pipeline-release.XXXXXX")
 finished=false
+# The tags this run made. Cleanup removes only these: another run for the
+# same version may have made the tags this one found, after its check.
+created=()
 
 cleanup() {
 	# A failure can leave the shell inside the directory removed below, and
@@ -89,8 +92,8 @@ cleanup() {
 	git worktree remove --force "$work/tree" 2>/dev/null || true
 	rm -rf "$work"
 
-	if [[ $mode != keep || $finished != true ]]; then
-		git tag -d "$version" "$sub/$version" >/dev/null 2>&1 || true
+	if [[ ($mode != keep || $finished != true) && ${#created[@]} -gt 0 ]]; then
+		git tag -d "${created[@]}" >/dev/null 2>&1 || true
 	fi
 }
 trap cleanup EXIT
@@ -111,6 +114,7 @@ export GIT_CONFIG_KEY_1=protocol.file.allow
 export GIT_CONFIG_VALUE_1=always
 
 git tag --no-sign "$version" HEAD
+created+=("$version")
 git worktree add --quiet --detach "$work/tree" HEAD
 
 (
@@ -133,6 +137,7 @@ git commit --quiet \
 	--message "Requires the core module at $version, $(git rev-parse --short HEAD)." \
 	-- "$sub/go.mod" "$sub/go.sum"
 git tag --no-sign "$sub/$version" HEAD
+created+=("$sub/$version")
 
 # What a consumer does. The program comes first: go get records checksums
 # only for packages something already imports.
