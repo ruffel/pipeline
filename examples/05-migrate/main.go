@@ -1,6 +1,7 @@
 // Command migrate applies schema migrations to a mock database. It shows a
 // tool built to be resumed and rolled back: every step asks the database
-// whether its work is done, and says how to undo it.
+// whether its work is done, and says how to undo it, or why it has nothing
+// of its own to undo.
 //
 // Apply the migrations, then undo them:
 //
@@ -219,13 +220,14 @@ func build(o *options, f faults) (*pipeline.Plan, inputs, error) {
 	in := inputs{Database: file, Target: o.to, Password: pipeline.NewSecret(o.password)}
 
 	// No journal yet is a first run: nothing was started.
-	var started inputs
-
-	found := false
+	var (
+		started inputs
+		found   bool
+	)
 
 	st, err := pipeline.Inspect(o.journal)
 	if err == nil {
-		found, err = st.DecodeInputs(&started)
+		started, found, err = pipeline.DecodeInputsOf[inputs](st)
 	}
 
 	if err != nil && !errors.Is(err, pipeline.ErrNoJournal) {
@@ -282,6 +284,23 @@ func status(args []string) error {
 	}
 
 	fmt.Printf("\ndatabase: version %d (%s), maintenance mode %v\n", len(s.Applied), applied, s.Maintenance)
+
+	if s.Analyzed > 0 {
+		fmt.Printf("statistics: computed at version %d\n", s.Analyzed)
+	}
+
+	// The backup recorded its archive's name in the journal: the status
+	// reads it back with the same Record the step stored it with.
+	if st != nil {
+		file, found, err := archive.FromState(st)
+		if err != nil {
+			return err
+		}
+
+		if found {
+			fmt.Printf("backup: %s\n", file)
+		}
+	}
 
 	return nil
 }

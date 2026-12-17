@@ -1,5 +1,5 @@
 // Command quickstart is the smallest tool that can be resumed and rolled
-// back: three steps that each write a file, one that reads the result, and
+// back: three steps that each write a file, one that reads each back, and
 // the run, rollback and status commands around them. It is the program the
 // README builds up, a step at a time.
 //
@@ -84,24 +84,29 @@ func main() {
 	}
 }
 
+// site is the files the site is made of, in the order they are written.
+var site = []file{
+	{"style.css", "h1 { color: teal }\n"},
+	{"script.js", "console.log('hello')\n"},
+	{"index.html", "<h1>hello</h1>\n"},
+}
+
 // newPlan is the whole operation. Every command builds it the same way,
 // because a resume and a rollback need the plan the run had.
 func newPlan(fail string) (*pipeline.Plan, error) {
-	write := func(path, content string) pipeline.Element {
-		f := file{path, content}
-		if path == fail {
-			return pipeline.Effect(path, broken{f})
-		}
+	steps := make([]pipeline.Element, 0, len(site)+1)
 
-		return pipeline.Effect(path, f)
+	for _, f := range site {
+		if f.path == fail {
+			steps = append(steps, pipeline.Effect(f.path, broken{f}))
+		} else {
+			steps = append(steps, pipeline.Effect(f.path, f))
+		}
 	}
 
-	return pipeline.NewPlan("publish",
-		write("style.css", "h1 { color: teal }\n"),
-		write("script.js", "console.log('hello')\n"),
-		write("index.html", "<h1>hello</h1>\n"),
-		pipeline.Observe("verify", pipeline.StepFunc(verify)),
-	)
+	steps = append(steps, pipeline.Observe("verify", pipeline.StepFunc(verify)))
+
+	return pipeline.NewPlan("publish", steps...)
 }
 
 // file is a step that writes one file.
@@ -145,17 +150,23 @@ func (broken) Run(context.Context, *pipeline.StepContext) error {
 	return errors.New("disk full (-fail)")
 }
 
-// verify reads the page back. It changes nothing, so it is an Observe step,
-// and every attempt runs it again.
+// verify reads every file back. It changes nothing, so it is an Observe
+// step, and every attempt runs it again. Each file gets a result of its own,
+// so a failure names the files that are wrong, and the step goes on to the
+// rest before it fails.
 func verify(_ context.Context, sc *pipeline.StepContext) error {
-	page, err := os.ReadFile("index.html")
-	if err != nil {
-		return err
+	items := sc.Items()
+
+	for _, f := range site {
+		got, err := os.ReadFile(f.path)
+		if err == nil && string(got) != f.content {
+			err = errors.New("changed since it was written")
+		}
+
+		items.Add(f.path, err, fmt.Sprintf("%d bytes", len(got)))
 	}
 
-	sc.Info(fmt.Sprintf("index.html is %d bytes", len(page)))
-
-	return nil
+	return items.Err()
 }
 
 // run publishes the site. On a journal that already has attempts it resumes:

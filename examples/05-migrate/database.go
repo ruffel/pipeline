@@ -16,6 +16,9 @@ type schema struct {
 	Applied []string `json:"applied,omitempty"`
 	// Maintenance stops the application writing while the schema changes.
 	Maintenance bool `json:"maintenance,omitempty"`
+	// Analyzed is the version the query planner's statistics were computed
+	// at, or 0 if there are none.
+	Analyzed int `json:"analyzed,omitempty"`
 }
 
 func (d *database) load() (schema, error) {

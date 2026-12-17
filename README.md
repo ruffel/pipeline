@@ -1784,8 +1784,10 @@ its own directory, and says at the top of its `main.go` what to try.
 4. **[04-detached](./examples/04-detached)**: a run that other terminals watch,
    approve and stop
 5. **[05-migrate](./examples/05-migrate)**: a complete tool. A failure handler,
-   a recorded value used by an `Undo`, inputs read back from the journal, a
-   secret, and tests that crash its steps
+   a typed recorded value used by an `Undo` and the status command, inputs
+   read back from the journal, a secret, a step with nothing of its own to
+   undo, a heartbeat on a long silent step, a result for each migration, and
+   tests that crash its steps
 6. **[06-web](./examples/06-web)**: a viewer in a browser, in a process of its
    own. Where every step stands, the events as they are written, and buttons
    to approve a gate or stop the run
