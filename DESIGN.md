@@ -348,6 +348,14 @@ it.
 Names, paths, labels, item IDs and recorded values are not redacted: they must
 simply never be secret.
 
+The journal is only ever added to, and every status command and viewer reads it
+back, so a secret recorded there stays there. Redaction masks the inputs'
+secrets in what a step writes, but a recorded value is stored as it is, and a
+redacted one would come back wrong. So the run refuses what it knows: `Record`
+and `RecordOnce` fail with `ErrSecretRecorded` on a key or value that holds an
+input `Secret`'s value, or a `Secret` itself, and `Item` on an ID that holds
+one. A secret a step makes for itself is not caught.
+
 ## Panics Are Recovered Everywhere
 
 **Decision:** A panic in a step's `Check`, `Run` or `Undo`, an approver, or an

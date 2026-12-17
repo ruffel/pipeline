@@ -146,26 +146,16 @@ func run(args []string) error {
 	defer release()
 
 	// A terminal can block, or vanish; behind an AsyncObserver it can't
-	// hold up the run. When the gate is answered at this terminal, though,
-	// the view is called directly, so the gate's prompt is on screen before
-	// StdinApprover asks.
+	// hold up the run, and Run waits for it to catch up before it returns.
+	// When the gate is answered at this terminal, though, the view is called
+	// directly, so the gate's prompt is on screen before StdinApprover asks.
 	var view pipeline.Observer = terminal.New(os.Stdout)
-
-	var async *pipeline.AsyncObserver
 	if !interactive() {
-		async = pipeline.NewAsyncObserver(view, pipeline.DefaultChatterLimit)
-		view = async
+		view = pipeline.NewAsyncObserver(view, pipeline.DefaultChatterLimit)
 	}
 
 	_, err = pipeline.Run(context.Background(), plan, j,
 		pipeline.WithObservers(view), pipeline.WithStopper(stopper), pipeline.WithRunData(map[string]string{"operator": who()}))
-
-	if async != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-
-		_ = async.Close(ctx)
-	}
 
 	if errors.Is(err, pipeline.ErrAlreadyComplete) {
 		return fmt.Errorf("%s holds a finished upgrade; remove it and %s to start again", *journal, *state)

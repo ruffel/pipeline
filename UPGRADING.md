@@ -3,6 +3,73 @@
 What each release changes for a tool built on the one before, newest first.
 [Stability](./README.md#stability) says what is kept between releases.
 
+## Upgrading from v0.6.1
+
+v0.7.0 changes four things a working tool can see:
+
+- **A secret is refused where it would be recorded** (#198). `Record` and
+  `RecordOnce` store a value as it is, never redacted, so a value that held
+  an input `Secret`'s value went into the journal in plain text. They now
+  return an error matching `ErrSecretRecorded`, and record nothing, when the
+  key or the value holds the value of an input `Secret`: one of four bytes
+  or more, or a line of one that spans several, however JSON escapes it.
+  They also refuse a value that holds a `Secret` itself, set or not, such as
+  a struct with a `Secret` field or a map keyed by one: a `Secret` encodes
+  as `null`, so it used to come back empty. `Item` and `ItemWith` refuse an
+  ID that holds an input secret. A step that returns the error now fails
+  where it passed. Record something that names the secret without holding
+  it, such as the credential's name or where it is kept, or don't record it:
+  the inputs give it to every attempt.
+- **The closing summaries list warnings** (#199). After the run's last line,
+  the plain observer writes `! 2 warnings` and a line for each warning
+  recorded in that attempt, and the terminal view's closing box has a
+  `2 warnings:` section. A run with no warnings ends as before. `Describe`
+  gives a step's wait between tries and its timeout, as in
+  `(effect, 3 tries, 10s apart, timeout 2m0s)`, where it said only
+  `3 tries`. Update anything that compares that text.
+- **A step's timeout is timed on the run's `Clock`** (#200). It was a
+  deadline in real time, whatever `WithClock` gave. With the system clock
+  nothing changes. Under any other clock, such as `pipelinetest.FakeClock`,
+  the step's context ends once the clock has moved past its timeout, and not
+  before, with `ctx.Err()` and `context.Cause(ctx)` both
+  `context.DeadlineExceeded`. That context has no deadline of its own. A test
+  that let a short `Timeout` run out in real time under a `FakeClock` now has
+  to `Advance` the clock past it. `FakeClock.Waiters` counts a step's timeout
+  while each try and its `Undo` run, so a test that waits for one waiter to
+  find a backoff can find the timeout instead.
+- **`Run` waits for observers that deliver later** (#196). `Run`,
+  `Rollback` and `Follow` call `Flush` on every observer that is a
+  `Flusher`, after the last event, and wait for up to `DefaultFlushTimeout`,
+  5s, in all. So they can return later than before. `WithFlushTimeout` and
+  `FollowOptions.FlushTimeout` change the wait, and a negative one skips it.
+  An observer of your own with a method `Flush(context.Context) error` is
+  now called too. Its error or panic never changes the result.
+
+And three things worth adopting:
+
+- **An `AsyncObserver` can be passed inline** (#196). Its `Flush` waits
+  until everything queued has been delivered, then flushes the observer it
+  wraps if that is a `Flusher` too. `Run` calls it, so
+  `pipeline.WithObservers(pipeline.NewAsyncObserver(view, 0))` delivers the
+  run's last events, and its summary, before `Run` returns. Code that kept
+  the pointer to `Close` it after the run still works, and can drop the
+  call. An idle `AsyncObserver` holds no goroutine.
+- **`DescribeState` is a status command** (#201). Replace status code
+  written over `Inspect` with `fmt.Print(pipeline.DescribeState(st))`: every
+  attempt and how it ended, the plan as a tree with where each element
+  stands and why, the elements a change of plan removed, the warnings, and
+  what to do next, including when a rollback would be refused. It has no
+  times in it, so a test can compare it. `DescribeSpec(*st.Plan)` draws the
+  plan from the journal alone, as `Describe` does from a `Plan`, and
+  `AttemptState.Forced` says an attempt was made with `Force`.
+- **`pipelinetest` tests an `Undo`** (#200). `RunUndo` runs a step, rolls it
+  back, and returns what the rollback did to it. `CheckUndoIdempotent` is
+  `CheckIdempotent` for `Undo`: it crashes the rollback after each event the
+  `Undo` writes, and the run just after `step.running`, and checks that a
+  rollback after the restart passes.
+
+Journals written by v0.6.1 are read as before.
+
 ## Upgrading from v0.6.0
 
 v0.6.1 fixes seven bugs. Four of them change what a working tool can see:
