@@ -71,7 +71,9 @@ type Result struct {
 // Run runs what it undid again.
 //
 // Run returns an error for a nil plan or journal, or one not made by this
-// package's constructors. Nil options are ignored.
+// package's constructors. Nil options are ignored. On a [MemoryJournal], it
+// refuses a plan with a gate that has no Approvers and no Timeout, as
+// nothing could release it ([ErrGateUnreleasable]).
 //
 // A journal has one attempt in progress at a time. Run refuses a journal
 // that has one already, from another Run or a [Rollback], with an error that
@@ -94,6 +96,13 @@ func Run(ctx context.Context, plan *Plan, j *Journal, opts ...Option) (*Result, 
 func attempt(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollback bool) (*Result, error) {
 	if err := errors.Join(plan.usable(), j.usable()); err != nil {
 		return nil, err
+	}
+
+	// A rollback undoes steps, and waits at no gate.
+	if !rollback {
+		if err := unreleasable(plan, j); err != nil {
+			return nil, err
+		}
 	}
 
 	cfg := newConfig(opts)
@@ -154,6 +163,10 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, rollba
 		if err := prepareControl(control); err != nil {
 			return nil, err
 		}
+
+		// Removed while the journal is still held, so no attempt of this
+		// process prepares it meanwhile; another process's can't start.
+		defer removeControl(control)
 	}
 
 	runCtx, cancel := context.WithCancelCause(ctx)

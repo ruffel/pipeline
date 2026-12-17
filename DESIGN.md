@@ -187,6 +187,17 @@ across attempts and in parallel groups, where "when it started" is not. A
 rollback is an attempt of its own, and running it again after a failure carries
 on without undoing anything twice.
 
+A rollback that would reach no step is refused, before anything is recorded,
+with `ErrNothingToRollBack`. Recorded, it would pass having done nothing, and a
+passed rollback is what lets `Run` start over: on a journal whose run found
+everything already done, it would turn "already complete" into "run again"
+without a word. An unfinished rollback is never refused this way, or the
+journal could be left with `Run` waiting on a rollback that refuses to finish.
+
+The readers tell a journal file that is not there (`ErrNoJournal`, which also
+matches `fs.ErrNotExist`) from one with no attempts, because a status command
+must not report a mistyped path as an operation that has not started.
+
 A step marked `Irreversible` is a point of no return: once its `Run` has been
 called, `Rollback` refuses. A rollback that undid the steps around it and then
 passed would tell the operator the system was back where it started when it was
@@ -212,6 +223,10 @@ released it. Its timeout restarts after a crash or a stop.
 A run never goes on by itself sooner than its timeout after it starts waiting.
 `Approve` releases a gate from any process, so nothing has to wait on a
 terminal.
+
+A gate that nothing could release is refused before the run starts, not left
+to wait until someone stops it: on a memory journal, which `Approve` can't
+reach, a gate needs an approver or a timeout (`ErrGateUnreleasable`).
 
 ## A Stop Can Be Made to Wait for a Group
 
@@ -347,6 +362,14 @@ it.
 `WithRedactor` masks anything else before it reaches the journal or an observer.
 Names, paths, labels, item IDs and recorded values are not redacted: they must
 simply never be secret.
+
+The journal is only ever added to, and every status command and viewer reads it
+back, so a secret recorded there stays there. Redaction masks the inputs'
+secrets in what a step writes, but a recorded value is stored as it is, and a
+redacted one would come back wrong. So the run refuses what it knows: `Record`
+and `RecordOnce` fail with `ErrSecretRecorded` on a key or value that holds an
+input `Secret`'s value, or a `Secret` itself, and `Item` on an ID that holds
+one. A secret a step makes for itself is not caught.
 
 ## Panics Are Recovered Everywhere
 

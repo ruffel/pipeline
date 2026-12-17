@@ -12,6 +12,8 @@
 //   - undoable: "Make it undoable".
 //   - tool: "A tool around it", the program the tutorial ends with. Its
 //     tests are the ones "Testing" shows, so that they are run as well.
+//   - funcs: "Steps from functions": a step from StepFuncs, wrapped with
+//     Wrap.
 //   - command: "Running a command". examples/02-demo runs the same step.
 //   - upgrade: "Bigger plans": its plan, recorded values and gate. Its test
 //     holds the Describe tree in testdata to what the plan prints.

@@ -136,6 +136,21 @@ func prepareControl(dir string) error {
 	return nil
 }
 
+// removeControl removes the control directory when an attempt ends, if
+// nothing is in it. A request left there, or one being written, keeps it:
+// the directory is never emptied, and a later attempt deletes what was left
+// for an earlier one. Nor is anything removed in its place, such as a
+// symlink, or a directory of another user's.
+func removeControl(dir string) {
+	info, err := os.Lstat(dir)
+	if err != nil || checkControlDir(dir, info, os.Geteuid()) != nil {
+		return
+	}
+
+	// Fails, leaving it, if it is not empty.
+	_ = rmdir(dir)
+}
+
 // checkControlDir refuses a control directory that isn't one, or that
 // belongs to a user other than euid: making it private would not take it
 // from them, and they could read or replace requests.
@@ -291,15 +306,17 @@ func takeRequest(dir, name string) (controlRequest, bool) {
 // the request. mode is [StopGraceful] or [StopCancel].
 //
 // The request goes through a file in the directory beside the journal that
-// the run made, and that only the run's user can write to. RequestStop
+// the run made, and that only the run's user can write to. The run removes
+// the directory as it ends, if it is empty. RequestStop
 // returns nil once the journal shows the run recorded it, or that the run
 // was already asked to stop the same way (a cancel answers a graceful stop
 // too). If the run finishes and another attempt starts first, the request
 // is made again of the new attempt.
 //
 // RequestStop returns [ErrNotRunning] when no run is in progress, or when
-// the run finished without seeing the request. It returns the context's
-// error when ctx is done first; the request may still be acted on.
+// the run finished without seeing the request. When there is no journal
+// file at the path, the error matches [ErrNoJournal] too. It returns the
+// context's error when ctx is done first; the request may still be acted on.
 func RequestStop(ctx context.Context, journal string, mode StopMode, who string) error {
 	kind, err := controlFile(mode)
 	if err != nil {
@@ -345,6 +362,16 @@ func newRequest(path string, req controlRequest) (string, []byte, error) {
 	return path, data, nil
 }
 
+// notRunning returns [ErrNotRunning], for a journal that missing, if it is
+// not nil, found not there: the error then matches [ErrNoJournal] too.
+func notRunning(missing error) error {
+	if missing == nil {
+		return ErrNotRunning
+	}
+
+	return fmt.Errorf("%w: %w", ErrNotRunning, noJournal(missing))
+}
+
 // awaitAnswer calls step until it reports the request settled, waiting
 // between calls, or until ctx is done.
 func awaitAnswer(ctx context.Context, step func() (bool, error)) error {
@@ -385,6 +412,9 @@ type stopRequester struct {
 	answered bool
 	// issued is the run the request was last written for.
 	issued string
+	// missing is the error that found no journal file at the path, as long
+	// as none has been found there.
+	missing error
 }
 
 // step reads what the journal has gained, and writes the request for the
@@ -405,7 +435,7 @@ func (q *stopRequester) step() (bool, error) {
 		// since.
 		return true, nil
 	case !q.open:
-		return true, ErrNotRunning
+		return true, notRunning(q.missing)
 	case !live && !q.locked(q.reader.path):
 		// The attempt never finished, and nothing holds the journal: its
 		// runner is gone. (One that took the journal since is read next.)
@@ -453,8 +483,15 @@ func (q *stopRequester) read() error {
 		return nil
 	})
 
-	if errors.Is(err, os.ErrNotExist) {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if q.latest == "" {
+			q.missing = err
+		}
+
 		return nil
+	case err == nil:
+		q.missing = nil
 	}
 
 	return err
@@ -467,11 +504,19 @@ func (q *stopRequester) write() error {
 		err = writeRequest(q.dir, name, q.data)
 	}
 
-	if err != nil {
+	if err != nil && !controlGone(err) {
 		return fmt.Errorf("pipeline: request stop: %w", err)
 	}
 
 	return nil
+}
+
+// controlGone reports whether a request could not be written because the
+// control directory is gone. The attempt removed it as it ended, after it
+// was read as in progress: the request is moot, and the journal shows the
+// attempt finished at the next read.
+func controlGone(err error) bool {
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // writeRequest puts a request in place: written under a temporary name and
@@ -516,7 +561,8 @@ func writeRequest(dir, name string, data []byte) error {
 // Approve returns [ErrGateNotWaiting] when the gate is not waiting, or stops
 // waiting without an approval (its timeout released it, or a stop or cancel
 // ended its wait), and [ErrNotRunning] when no run is in progress, or the
-// run finished first. It returns the context's error when
+// run finished first: when there is no journal file at the path, the error
+// matches [ErrNoJournal] too. It returns the context's error when
 // ctx is done first; the approval may still be acted on.
 func Approve(ctx context.Context, journal, gate, who string) error {
 	journal, data, err := newRequest(journal, controlRequest{Who: who, Gate: gate})
@@ -554,6 +600,8 @@ type approveRequester struct {
 	finished bool
 	// issued is the run the approval was last written for.
 	issued string
+	// missing is as for a stopRequester.
+	missing error
 }
 
 // step reads what the journal has gained, and writes the approval for the
@@ -577,7 +625,7 @@ func (q *approveRequester) step() (bool, error) {
 
 		return true, ErrGateNotWaiting
 	case !q.open:
-		return true, ErrNotRunning
+		return true, notRunning(q.missing)
 	case !live && !q.locked(q.reader.path):
 		return true, ErrNotRunning
 	case q.issued == "" && !q.waiting:
@@ -588,7 +636,7 @@ func (q *approveRequester) step() (bool, error) {
 			err = writeRequest(q.dir, name, q.data)
 		}
 
-		if err != nil {
+		if err != nil && !controlGone(err) {
 			return true, fmt.Errorf("pipeline: approve: %w", err)
 		}
 
@@ -641,8 +689,15 @@ func (q *approveRequester) read() error {
 		return nil
 	})
 
-	if errors.Is(err, os.ErrNotExist) {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if q.latest == "" {
+			q.missing = err
+		}
+
 		return nil
+	case err == nil:
+		q.missing = nil
 	}
 
 	return err

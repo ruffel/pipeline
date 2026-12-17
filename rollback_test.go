@@ -399,7 +399,7 @@ func TestRollback_PanicAndTimeout(t *testing.T) {
 	assert.Equal(t, pipeline.OutcomeFailed, second.res.Outcome)
 }
 
-// A rollback refuses a changed plan, and of nothing simply passes.
+// A rollback refuses a changed plan, and a journal with nothing to undo.
 func TestRollback_PlanAndEmptyJournal(t *testing.T) {
 	t.Parallel()
 
@@ -412,8 +412,8 @@ func TestRollback_PlanAndEmptyJournal(t *testing.T) {
 	require.ErrorIs(t, err, pipeline.ErrPlanChanged)
 
 	res, err := pipeline.Rollback(t.Context(), mustPlan(t, pipeline.Effect("a", ok())), pipeline.MemoryJournal())
-	require.NoError(t, err)
-	assert.Equal(t, pipeline.OutcomePassed, res.Outcome)
+	require.ErrorIs(t, err, pipeline.ErrNothingToRollBack)
+	assert.Nil(t, res)
 }
 
 // A recovery handler's reset takes its group's steps out of what a rollback

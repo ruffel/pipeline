@@ -15,8 +15,9 @@
 // 05-migrate's migrate.jsonl. The viewer can be started before the run, and
 // stopping it never affects the run.
 //
-// Everything it does is one of four library calls: Inspect for where things
-// stand, Follow for the events, and Approve and RequestStop for the buttons.
+// Everything it does is one of five library calls: Inspect for where things
+// stand, DescribeState for what can be done next, Follow for the events, and
+// Approve and RequestStop for the buttons.
 // It listens on this machine only, and must run as the user who owns the
 // journal, as every viewer and approver must.
 package main
@@ -34,6 +35,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ruffel/pipeline"
@@ -114,7 +116,12 @@ func (v viewer) index(w http.ResponseWriter, _ *http.Request) {
 // even while a run is writing it.
 func (v viewer) state(w http.ResponseWriter, _ *http.Request) {
 	st, err := pipeline.Inspect(v.journal)
-	if err != nil {
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		// Nothing has started yet: the page waits for the run's events.
+		st = &pipeline.State{}
+	case err != nil:
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 
 		return
@@ -131,6 +138,13 @@ func (v viewer) state(w http.ResponseWriter, _ *http.Request) {
 	if st.Plan != nil {
 		root := element(st, *st.Plan, false)
 		out.Plan = &root
+	}
+
+	// DescribeState ends with what can be done next, by the same rules a
+	// status command follows: when a rollback would be refused, for one.
+	if len(st.Attempts) > 0 {
+		text := strings.TrimSuffix(pipeline.DescribeState(st), "\n")
+		out.Next = strings.TrimPrefix(text[strings.LastIndexByte(text, '\n')+1:], "next: ")
 	}
 
 	body, err := json.Marshal(out)
@@ -236,6 +250,7 @@ type stateView struct {
 	Live     bool          `json:"live"`
 	LastSeq  int64         `json:"lastSeq"`
 	Attempts []attemptView `json:"attempts"`
+	Next     string        `json:"next,omitempty"`
 	Plan     *elementView  `json:"plan,omitempty"`
 }
 

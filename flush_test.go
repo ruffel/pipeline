@@ -150,11 +150,13 @@ func TestRun_FlushesEveryFlusherAfterTheLastEvent(t *testing.T) {
 	first, second := &flusher{panics: true}, &flusher{}
 	plan := mustPlan(t, pipeline.Effect("a", ok()))
 
-	res, err := pipeline.Run(t.Context(), plan, pipeline.MemoryJournal(), pipeline.WithObservers(first, second))
+	j := pipeline.MemoryJournal()
+
+	res, err := pipeline.Run(t.Context(), plan, j, pipeline.WithObservers(first, second))
 	require.NoError(t, err, "a Flush's error or panic is not the run's")
 	assert.Equal(t, pipeline.OutcomePassed, res.Outcome)
 
-	res, err = pipeline.Rollback(t.Context(), plan, pipeline.MemoryJournal(), pipeline.WithObservers(first, second))
+	res, err = pipeline.Rollback(t.Context(), plan, j, pipeline.WithObservers(first, second))
 	require.NoError(t, err)
 	assert.NotNil(t, res)
 

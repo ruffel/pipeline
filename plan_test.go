@@ -78,7 +78,7 @@ func TestNewPlan_ReportsEveryProblemWithItsPath(t *testing.T) {
 		pipeline.Effect("nil-func", pipeline.StepFunc(nil)),
 		pipeline.Effect("nil-pointer", (*pointerStep)(nil)),
 		pipeline.Observe("probe", checked{}),
-		pipeline.Effect("retry", noop()).Retry(0, time.Second),
+		pipeline.Effect("retry", noop()).Tries(0, time.Second),
 		pipeline.Effect("timeout", noop()).Timeout(-time.Second),
 		pipeline.Group("g").Parallel(-1),
 	)
@@ -93,7 +93,7 @@ func TestNewPlan_ReportsEveryProblemWithItsPath(t *testing.T) {
 		"p/nil-func: step is nil",
 		"p/nil-pointer: step is nil",
 		"p/probe: an observe step may not have Check or Undo",
-		"p/retry: retry allows 0 tries",
+		"p/retry: Tries allows 0 tries",
 		"p/timeout: backoff and timeout may not be negative",
 		"p/g: parallel limit -1 is negative",
 	} {
@@ -122,7 +122,7 @@ func TestPlan_SpecCarriesSettingsAndCapabilities(t *testing.T) {
 		pipeline.Group("checks",
 			pipeline.Observe("ring", noop()),
 		).Parallel(8).ContinueOnError().Description("Read-only checks"),
-		pipeline.Effect("backup", reversible{}).Retry(3, time.Second).Timeout(time.Minute),
+		pipeline.Effect("backup", reversible{}).Tries(3, time.Second).Timeout(time.Minute),
 		pipeline.Ensure("maintenance", checked{}),
 		pipeline.Group("nodes").Parallel(0).CancelOnError(),
 	)
@@ -152,7 +152,7 @@ func TestPlan_SpecRoundTripsThroughJSON(t *testing.T) {
 
 	plan, err := pipeline.NewPlan("p",
 		pipeline.Group("g",
-			pipeline.Effect("e", reversible{}).Retry(2, 500*time.Millisecond).Timeout(time.Second),
+			pipeline.Effect("e", reversible{}).Tries(2, 500*time.Millisecond).Timeout(time.Second),
 		).Parallel(2).Labels(pipeline.L{"k": "v"}),
 	)
 	require.NoError(t, err)
@@ -196,7 +196,7 @@ func TestPlan_Fingerprint(t *testing.T) {
 		t.Parallel()
 
 		assert.Equal(t, base, build(pipeline.Group("g",
-			pipeline.Effect("a", noop()).Description("new words").Retry(3, time.Second).Timeout(time.Minute),
+			pipeline.Effect("a", noop()).Description("new words").Tries(3, time.Second).Timeout(time.Minute),
 			pipeline.Observe("b", noop()).Labels(pipeline.L{"x": "y"}),
 		).Parallel(4).ContinueOnError().Description("group words")))
 	})
@@ -227,7 +227,7 @@ func TestDescribe(t *testing.T) {
 		pipeline.Effect("backup", reversible{}).Description("Snapshot the data directory"),
 		pipeline.Group("node1",
 			pipeline.Ensure("maintenance", checked{}),
-			pipeline.Effect("packages", noop()).Retry(3, time.Second),
+			pipeline.Effect("packages", noop()).Tries(3, time.Second),
 		).Parallel(0).CancelOnError(),
 	)
 	require.NoError(t, err)
@@ -250,9 +250,9 @@ func TestDescribe_TimeoutAndBackoff(t *testing.T) {
 
 	plan, err := pipeline.NewPlan("p",
 		pipeline.Effect("restart", noop()).Timeout(2*time.Minute),
-		pipeline.Effect("packages", noop()).Retry(3, 0),
-		pipeline.Effect("fetch", noop()).Retry(5, 1500*time.Millisecond).Timeout(30*time.Second),
-		pipeline.Effect("once", noop()).Retry(1, time.Second),
+		pipeline.Effect("packages", noop()).Tries(3, 0),
+		pipeline.Effect("fetch", noop()).Tries(5, 1500*time.Millisecond).Timeout(30*time.Second),
+		pipeline.Effect("once", noop()).Tries(1, time.Second),
 	)
 	require.NoError(t, err)
 

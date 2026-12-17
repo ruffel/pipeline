@@ -226,7 +226,7 @@ func TestRun_TheRecordLimitIsTheStepsForTheAttempt(t *testing.T) {
 			errs = append(errs, s.Record("progress", encoded(pipeline.MaxRecordBytes/2)))
 
 			return errors.New("try again")
-		}).Retry(3, 0)))
+		}).Tries(3, 0)))
 		require.Error(t, out.err)
 		require.Len(t, errs, 3)
 		require.NoError(t, errs[0])

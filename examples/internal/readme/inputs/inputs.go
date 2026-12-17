@@ -84,7 +84,11 @@ func Install(ctx context.Context, journal string, hosts []string, password strin
 // password given now.
 func load(journal string, password pipeline.Secret) (inputs, bool, error) {
 	st, err := pipeline.Inspect(journal)
-	if err != nil {
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return inputs{Password: password}, false, nil // a first run
+	case err != nil:
 		return inputs{}, false, err
 	}
 

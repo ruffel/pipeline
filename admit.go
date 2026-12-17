@@ -113,7 +113,11 @@ func admit(prev *State, plan *Plan, cfg config, rollback bool) (*State, error) {
 // journal's groups have settled.
 func admitted(prev *State, plan *Plan, cfg config, rollback bool) (*State, error) {
 	n := len(prev.Attempts)
-	if n == 0 {
+
+	switch {
+	case n == 0 && rollback:
+		return nil, ErrNothingToRollBack
+	case n == 0:
 		return prev, nil
 	}
 

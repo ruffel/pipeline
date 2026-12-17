@@ -116,8 +116,8 @@ import (
 
 func main() {
 	plan, err := pipeline.NewPlan("publish",
-		pipeline.Effect("style.css", pipeline.StepFunc(style)),
-		pipeline.Effect("index.html", pipeline.StepFunc(index)),
+		pipeline.EffectFunc("style.css", style),
+		pipeline.EffectFunc("index.html", index),
 	)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -156,8 +156,9 @@ $ go run .
 ```
 
 - **`NewPlan`** checks the plan and returns it. Nothing has run yet.
-- **`Effect`** marks a step that changes something. There are
-  [two other kinds](#three-kinds-of-step).
+- **`EffectFunc`** makes a step of a function, and marks it as one that
+  changes something. There are [two other kinds](#three-kinds-of-step), with
+  `EnsureFunc` and `ObserveFunc`.
 - **`Run`** runs the steps in order, stops at the first one that fails, and
   returns its error.
 - **The observer** shows the run. `NewPlainObserver` writes these lines, and
@@ -263,8 +264,9 @@ func (f file) Check(context.Context, *pipeline.StepContext) (bool, error) {
 }
 ```
 
-One type now serves both steps. Delete the two functions, the failure with
-them, and import `io/fs`:
+One type now serves both steps. `Effect` takes any step, where `EffectFunc`
+took a function. Delete the two functions, the failure with them, and import
+`io/fs`:
 
 ```go
 	plan, err := pipeline.NewPlan("publish",
@@ -374,7 +376,8 @@ Nobody wrote a reverse plan. `Rollback` reads the journal, and:
   `Check` found already done when it was first reached was never run, so it is
   left alone: a rollback undoes what the operation did, and nothing else. That
   is why this one started from nothing. Rolling back the operation before it,
-  which wrote no files, removes none.
+  which wrote no files, is refused with `ErrNothingToRollBack`: there is
+  nothing to roll back, and nothing is written to the journal.
 - **A step with no `Undo` is reported and stays done.** The rollback carries
   on, and still passes. Mark a step `Irreversible()` if a rollback must not
   go back past it.
@@ -448,24 +451,38 @@ func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) 
 	defer j.Close()
 
 	_, err = pipeline.Rollback(ctx, plan, j, pipeline.WithObservers(view))
+	if errors.Is(err, pipeline.ErrNothingToRollBack) {
+		return errors.New("nothing to roll back: nothing was published, or it has been rolled back")
+	}
 
 	return err // if an Undo failed, rollback again carries on from it
 }
 ```
 
+`rollback` tells the operator when there is nothing to undo. `Rollback`
+refuses, with `ErrNothingToRollBack`, a journal with no attempts, or one
+whose attempts ran no step that hasn't been undone since, and writes nothing
+to it.
+
 `status` needs no plan and no lock. `Inspect` reads the journal, even while a
 run is writing it, and `DescribeState` renders what it finds: every attempt,
 the plan with where each group and step stands, the warnings, and what to do
-next:
+next. No journal at the path is not the same as nothing having run yet: a
+mistyped path, or the wrong directory, gets an error that matches
+`ErrNoJournal`, and `status` says so:
 
 ```go
 func status() error {
 	st, err := pipeline.Inspect(journal)
-	if err != nil {
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return fmt.Errorf("no journal at %s: nothing has been published from here", journal)
+	case err != nil:
 		return err
 	}
 
-	fmt.Print(pipeline.DescribeState(st))
+	fmt.Print(pipeline.DescribeState(st)) // "nothing has run yet" for an empty journal
 
 	return nil
 }
@@ -599,10 +616,64 @@ Every step keeps these, whatever it does:
   them.
 - **Nothing secret in a recorded value, an item's ID, a label or a path.**
   Input `Secret`s, and what a `WithRedactor` function catches, are masked in
-  messages, output, errors and event data, and nowhere else.
+  messages, output, errors and event data, and nowhere else. `Record` and
+  `Item` refuse an input `Secret`'s value with `ErrSecretRecorded`.
 - **A wrapper forwards `Check` and `Undo`.** They are found on the value given
   to the plan, so a step that wraps another, such as one that adds logging,
-  loses them unless it has them too. `Describe` shows what each step has.
+  loses them unless it has them too. `Wrap` builds one that keeps them, as
+  [Steps from functions](#steps-from-functions) shows. `Describe` shows what
+  each step has.
+
+### Steps from functions
+
+A step need not be a type of its own. `StepFuncs` builds one from a `Run`
+function, and a `Check` and an `Undo` if you set them. The step has only the
+ones set:
+
+```go
+// writeConfig writes a file, unless it is already as it should be.
+func writeConfig(path, content string) pipeline.Step {
+	return pipeline.StepFuncs{
+		Run: func(_ context.Context, sc *pipeline.StepContext) error {
+			sc.Info("writing " + path)
+
+			return os.WriteFile(path, []byte(content), 0o600)
+		},
+		Check: func(context.Context, *pipeline.StepContext) (bool, error) {
+			got, err := os.ReadFile(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				return false, nil
+			}
+
+			return string(got) == content, err
+		},
+	}.Step()
+}
+```
+
+`Wrap` puts something around another step's `Run`, such as logging or a
+metric. The step it returns has the other step's own `Check` and `Undo`, and
+no others:
+
+```go
+// timed reports how long a step's Run takes.
+func timed(inner pipeline.Step) pipeline.Step {
+	return pipeline.Wrap(inner, func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
+		start := time.Now()
+		err := next(ctx, sc)
+		sc.Info(fmt.Sprintf("took %s", time.Since(start).Round(time.Millisecond)))
+
+		return err
+	})
+}
+```
+
+```go
+		pipeline.Effect("config", timed(writeConfig(path, "port = 8080\n"))),
+```
+
+`next` is the inner step's `Run`. The wrapper decides whether to call it, and
+what to return.
 
 ### Running a command
 
@@ -707,7 +778,7 @@ func nodes(name string, c *cluster, batch []string) pipeline.GroupNode {
 func node(c *cluster, name string) pipeline.GroupNode {
 	return pipeline.Group(name,
 		pipeline.Effect("drain", drain{c, name}),
-		pipeline.Effect("packages", packages{c, name}).Retry(3, 10*time.Second),
+		pipeline.Effect("packages", packages{c, name}).Tries(3, 10*time.Second),
 		pipeline.Effect("restart", restart{c, name}).Timeout(2*time.Minute),
 	).
 		RecoverOnFailure(pipeline.Effect("restore", restore{c, name})).
@@ -787,7 +858,8 @@ it a `Check`.
 
 `Record` stores a small value in the journal, and `Recorded` reads it by the
 path of the step that stored it: from a later step, a later attempt, or an
-`Undo`.
+`Undo`. `Load` reads the step's own, and a path that is no step of the plan is
+an error, `ErrUnknownPath`, not a value never recorded.
 
 ```go
 func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
@@ -799,10 +871,10 @@ func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	return b.c.archive(ctx, archive)
 }
 
-// Undo reads what its own Run recorded.
+// Undo loads what its own Run recorded.
 func (b backup) Undo(_ context.Context, sc *pipeline.StepContext) error {
 	var archive string
-	if found, err := sc.Recorded(sc.Path(), "archive", &archive); err != nil || !found {
+	if found, err := sc.Load("archive", &archive); err != nil || !found {
 		return err
 	}
 
@@ -865,10 +937,15 @@ wait on a terminal. `Timeout` is optional. When it passes, `TimeoutStop` stops
 the run, `TimeoutDecline` fails the gate, and `TimeoutContinue` releases it as
 if approved. A gate released in an earlier attempt doesn't wait again.
 
+A gate needs something that can release it. On a `MemoryJournal`, which
+`Approve` can't reach, a gate with no `Approvers` and no `Timeout` could only
+wait until the run is stopped, so `Run` refuses the plan with
+`ErrGateUnreleasable`, naming the gate, before anything runs.
+
 ### Settings on a step
 
-- **`Retry(3, 10*time.Second)`** allows up to three tries within an attempt,
-  ten seconds apart.
+- **`Tries(3, 10*time.Second)`** allows up to three tries within an attempt,
+  ten seconds apart: the first and two retries.
 - **`Timeout(d)`** bounds each try, by cancelling the step's context. A try that
   returns after its timeout has failed, whatever it returns.
 - **`Irreversible()`** marks a step that can't be undone, such as a schema
@@ -882,6 +959,10 @@ if approved. A gate released in an earlier attempt doesn't wait again.
 
 A step's `Run` can return `ErrSkipGroup` or `ErrSkipRun` to end its group, or
 the run, early and as passed.
+
+A failure that another try can't fix, such as bad input, can be wrapped in
+`pipeline.Permanent(err)`. The step then fails at once with `err`, however many
+tries it has left. A later attempt runs it again as usual.
 
 ### Laying out a plan
 
@@ -987,7 +1068,11 @@ func Install(ctx context.Context, journal string, hosts []string, password strin
 // password given now.
 func load(journal string, password pipeline.Secret) (inputs, bool, error) {
 	st, err := pipeline.Inspect(journal)
-	if err != nil {
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return inputs{Password: password}, false, nil // a first run
+	case err != nil:
 		return inputs{}, false, err
 	}
 
@@ -1003,8 +1088,10 @@ func load(journal string, password pipeline.Secret) (inputs, bool, error) {
 `run` builds the plan with `newPlan` and runs it, as above. The hosts come
 back from the journal, so the plan has the same steps with the same names.
 The password comes back empty, and is the one given now. A journal that
-doesn't exist yet, or has no attempts, has no inputs to read: `found` is
-false, and `Install` uses what it was given.
+doesn't exist yet is a first run: `Inspect` returns an error that matches
+`ErrNoJournal`, and `load` finds no inputs. One that exists and has no
+attempts has none to read either. Either way `found` is false, and `Install`
+uses what it was given.
 
 ### Changing an input
 
@@ -1079,6 +1166,14 @@ Any process can read the journal while a run writes it:
 - **`Inspect`** replays it into a `State`: every attempt, and where each
   element stands.
 
+When there is no journal file at the path, `Inspect`, `ReadEvents` and
+`Follow` return an error that matches `ErrNoJournal`, and `fs.ErrNotExist`
+too, while a journal that exists and is empty, as `OpenJournal` leaves one,
+is an empty `State` with no attempts. `Follow` with `KeepFollowing` waits
+for the journal to appear instead. `Approve` and `RequestStop` return
+`ErrNotRunning` either way, matching `ErrNoJournal` too when there is no
+journal.
+
 A viewer often needs something the plan does not say before any step has
 reported, such as the layout of the cluster it is to draw. `WithRunData` records
 such data with the attempt, and each of `State.Attempts` has it as `Data`. It is
@@ -1088,11 +1183,12 @@ be given other data, or none.
 An observer of your own, or a viewer in another language, reads the events
 themselves. [JOURNAL.md](./JOURNAL.md) lists every kind of event and its fields.
 [examples/06-web](./examples/06-web) is such a viewer: a web page built on
-`Inspect`, `Follow`, `Approve` and `RequestStop`.
+`Inspect`, `DescribeState`, `Follow`, `Approve` and `RequestStop`.
 
 `Approve` and `RequestStop` leave their requests in a directory that `Run`
 makes beside the journal, named after it with `.control` added, and return
-once the journal shows the run acted on them.
+once the journal shows the run acted on them. The run removes the directory as
+it ends, if nothing is left in it.
 
 The journal and that directory belong to the user who started the run, and
 only that user can read or write them. Viewers and approvers run as the same
@@ -1183,6 +1279,11 @@ that might, such as a socket or a pipe, in `NewAsyncObserver`. The exception is
 a terminal view beside a `StdinApprover`: call it directly, so a gate's line is
 printed before its question.
 
+An `AsyncObserver` can be passed inline, with nothing to close. `Run`,
+`Rollback` and `Follow` wait before they return for an observer that delivers
+later, a `Flusher` such as an `AsyncObserver`, to catch up: for up to
+`DefaultFlushTimeout`, 5s, in all, which `WithFlushTimeout` changes.
+
 During a run, a panic in an observer is recovered and that observer is dropped.
 
 ### Testing
@@ -1248,12 +1349,14 @@ func TestFile_SurvivesACrash(t *testing.T) {
 Both tests are in
 [examples/internal/readme/tool](./examples/internal/readme/tool/main_test.go).
 [examples/05-migrate](./examples/05-migrate/steps_test.go) tests a whole
-tool's steps the same way. The package has three more helpers:
+tool's steps the same way. The package has more helpers:
 
 - **`CrashAfter`** crashes a whole run at a chosen point, such as just after a
   step is recorded as running, so a test can resume the plan from there.
-- **`FakeClock`** moves time on by hand, so retry backoffs and gate timeouts
-  don't sleep.
+- **`RunUndo`** runs a step and rolls it back, and **`CheckUndoIdempotent`**
+  is `CheckIdempotent` for its `Undo`.
+- **`FakeClock`** moves time on by hand, so retry backoffs, gate timeouts and
+  step timeouts don't sleep.
 - **`Trace`** renders a run's events as short lines, such as
   `step.finished upgrade/backup passed`, so a test can compare the sequence.
 

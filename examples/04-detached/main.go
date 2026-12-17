@@ -146,26 +146,16 @@ func run(args []string) error {
 	defer release()
 
 	// A terminal can block, or vanish; behind an AsyncObserver it can't
-	// hold up the run. When the gate is answered at this terminal, though,
-	// the view is called directly, so the gate's prompt is on screen before
-	// StdinApprover asks.
+	// hold up the run, and Run waits for it to catch up before it returns.
+	// When the gate is answered at this terminal, though, the view is called
+	// directly, so the gate's prompt is on screen before StdinApprover asks.
 	var view pipeline.Observer = terminal.New(os.Stdout)
-
-	var async *pipeline.AsyncObserver
 	if !interactive() {
-		async = pipeline.NewAsyncObserver(view, pipeline.DefaultChatterLimit)
-		view = async
+		view = pipeline.NewAsyncObserver(view, pipeline.DefaultChatterLimit)
 	}
 
 	_, err = pipeline.Run(context.Background(), plan, j,
 		pipeline.WithObservers(view), pipeline.WithStopper(stopper), pipeline.WithRunData(map[string]string{"operator": who()}))
-
-	if async != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-
-		_ = async.Close(ctx)
-	}
 
 	if errors.Is(err, pipeline.ErrAlreadyComplete) {
 		return fmt.Errorf("%s holds a finished upgrade; remove it and %s to start again", *journal, *state)
@@ -198,6 +188,8 @@ func watch(args []string) error {
 		terminal.New(os.Stdout))
 
 	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return fmt.Errorf("no journal at %s; start the run with: detached run, or wait for it with -keep", *journal)
 	case errors.Is(err, pipeline.ErrRunnerGone):
 		return errors.New("the run ended without finishing, and nothing is running it; resume it with: detached run")
 	case ctx.Err() != nil:
@@ -208,7 +200,7 @@ func watch(args []string) error {
 
 	// The run has ended. A script waiting on watch gets the run's own
 	// result: a non-zero exit unless the latest attempt passed. A journal
-	// with no attempts, such as one at a mistyped path, has not passed.
+	// with no attempts has not passed.
 	n := len(st.Attempts)
 	if n == 0 {
 		return fmt.Errorf("nothing has run on %s yet; start it with: detached run, or wait for it with -keep", *journal)
@@ -263,7 +255,11 @@ func status(args []string) error {
 	_ = fs.Parse(args)
 
 	st, err := pipeline.Inspect(*journal)
-	if err != nil {
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return fmt.Errorf("no journal at %s; start the run with: detached run", *journal)
+	case err != nil:
 		return err
 	}
 

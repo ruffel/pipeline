@@ -133,15 +133,8 @@ function drawAttempts(state) {
   box.className = '';
   box.replaceChildren(table);
 
-  // What can be done next depends only on the latest attempt.
-  const last = state.attempts[state.attempts.length - 1];
-  let next;
-  if (state.live) next = 'A process is working on it now.';
-  else if (last.rollback && last.outcome === 'passed') next = 'Rolled back: run does the work again.';
-  else if (last.rollback) next = 'The rollback did not finish: run rollback again.';
-  else if (last.outcome === 'passed') next = 'Finished: rollback undoes it.';
-  else next = 'Unfinished: run resumes it, or rollback undoes it.';
-  $('next').textContent = next;
+  // What can be done next is DescribeState's last line, from the server.
+  $('next').textContent = 'Next: ' + state.next;
 }
 
 function drawElement(el) {

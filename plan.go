@@ -16,6 +16,8 @@ import (
 // plan does not change after it is built.
 type Plan struct {
 	root *node
+	// steps are the paths of the plan's steps, failure handlers among them.
+	steps map[string]bool
 }
 
 // node is one validated element, with its path and effective labels resolved.
@@ -65,16 +67,16 @@ type node struct {
 // [NewPlanFromGroup] of [Group](name, elems...).
 //
 // It reports every problem it finds, each prefixed with the path of the element
-// at fault: an invalid or duplicate name, a nil step, a negative limit, retry
-// count or timeout, an Observe step that has Check or Undo, an irreversible
-// step that has Undo or is an Observe step, a gate with a nil approver or a
-// timeout and policy that don't go together, a group's failure handler that is
-// not an Effect step, is named like one of the group's children, or is one of
-// two, a [GroupNode.DrainOnStop] group with something in it that could keep a
-// stop waiting or end the group early, a failure handler without a timeout on a
-// group around one, or a [GroupNode.OrderFrom] group that is parallel, or whose
-// order is to come from a step that may not have run when it starts. Empty
-// groups are allowed.
+// at fault: an invalid or duplicate name, a nil step or one from [StepFuncs]
+// with no Run, a negative limit, retry count or timeout, an Observe step that
+// has Check or Undo, an irreversible step that has Undo or is an Observe step,
+// a gate with a nil approver or a timeout and policy that don't go together, a
+// group's failure handler that is not an Effect step, is named like one of the
+// group's children, or is one of two, a [GroupNode.DrainOnStop] group with
+// something in it that could keep a stop waiting or end the group early, a
+// failure handler without a timeout on a group around one, or a
+// [GroupNode.OrderFrom] group that is parallel, or whose order is to come from
+// a step that may not have run when it starts. Empty groups are allowed.
 func NewPlan(name string, elems ...Element) (*Plan, error) {
 	return NewPlanFromGroup(Group(name, elems...))
 }
@@ -94,7 +96,15 @@ func NewPlanFromGroup(root GroupNode) (*Plan, error) {
 		return nil, err
 	}
 
-	return &Plan{root: n}, nil
+	steps := map[string]bool{}
+
+	n.walk(func(n *node) {
+		if n.kind != KindGroup && n.kind != KindGate {
+			steps[n.path] = true
+		}
+	})
+
+	return &Plan{root: n, steps: steps}, nil
 }
 
 // Name returns the plan's name, which is also the first segment of every path.
@@ -593,6 +603,14 @@ func (b *builder) step(parent *node, s StepNode) *node {
 		return n
 	}
 
+	if v, ok := s.step.(validator); ok {
+		if msg := v.invalid(); msg != "" {
+			b.failf(n.path, "%s", msg)
+
+			return n
+		}
+	}
+
 	_, n.hasCheck = s.step.(Checker)
 	_, n.hasUndo = s.step.(Undoer)
 
@@ -610,7 +628,7 @@ func (b *builder) step(parent *node, s StepNode) *node {
 	}
 
 	if s.tries < 1 {
-		b.failf(n.path, "retry allows %d tries; it must allow at least 1", s.tries)
+		b.failf(n.path, "Tries allows %d tries; it must allow at least 1", s.tries)
 	}
 
 	if s.backoff < 0 || s.timeout < 0 {

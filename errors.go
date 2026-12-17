@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 )
 
@@ -30,6 +31,24 @@ var (
 	// it first.
 	ErrRollbackUnfinished = errors.New("pipeline: the journal's rollback has not finished")
 
+	// ErrNothingToRollBack is returned by [Rollback] when it would reach no
+	// step: the journal has no attempts, or none of them called the Run of
+	// an Effect or Ensure step that no rollback has undone since. A journal
+	// whose rollback has passed and undid everything is one; a step that ran
+	// with no Undo is still reached, and is not undone, so a journal with one
+	// is not. Nothing was written to the journal.
+	// A rollback that has not finished is never refused this way: Rollback
+	// carries on with it, so that it can pass.
+	ErrNothingToRollBack = errors.New("pipeline: there is nothing to roll back")
+
+	// ErrNoJournal is matched by the error [Inspect], [ReadEvents] and
+	// [Follow] return when there is no journal file at the path, and by the
+	// error [RequestStop] and [Approve] return then, with [ErrNotRunning].
+	// The error matches [io/fs.ErrNotExist] too. A journal file that exists
+	// and is empty, as [OpenJournal] leaves one, is no error: it has no
+	// attempts yet.
+	ErrNoJournal = errors.New("pipeline: no journal")
+
 	// ErrIrreversible is matched by the error [Rollback] returns when an
 	// attempt has called the Run of a step marked [StepNode.Irreversible],
 	// whether or not the plan still marks it. The error is an
@@ -53,6 +72,12 @@ var (
 	// ErrStepReturned is returned by [StepContext] methods called after the
 	// step has returned, for example from a goroutine it left running.
 	ErrStepReturned = errors.New("pipeline: the step has returned")
+
+	// ErrUnknownPath is matched by the error [StepContext.Recorded] returns
+	// for a path that is not a step of the plan: a mistyped path, a group, or
+	// a step the plan no longer has. Only a step records, so a value could
+	// never be there to read.
+	ErrUnknownPath = errors.New("pipeline: no step in the plan has the path")
 
 	// ErrSkipGroup, returned by a step's Run, ends the step's group early.
 	// The step passes, its skip is recorded, and the group's children that
@@ -139,6 +164,65 @@ func isItself(err, target error) bool {
 	x, ok := err.(interface{ Is(target error) bool })
 
 	return ok && x.Is(target)
+}
+
+// noJournal returns the error for a journal file that is not there, given
+// the error that found it missing, which names the path: it matches
+// [ErrNoJournal] and, through err, [io/fs.ErrNotExist]. Any other error is
+// returned as it is.
+func noJournal(err error) error {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	return fmt.Errorf("%w: %w", ErrNoJournal, err)
+}
+
+// Permanent wraps err, from a step's Check or Run, to say that trying again
+// will not help, such as for bad input or a refused permission. The step is
+// not tried again, whatever tries [StepNode.Tries] has left, and fails with
+// err as any failure does: its group fails, failure handlers run, and the
+// journal and observers show err's own message. Permanent(nil) is nil.
+//
+// The wrapper is found with [errors.As], through further wrapping such as
+// fmt.Errorf("deploy: %w", Permanent(err)) or [errors.Join], and
+// [errors.Is] and errors.As find err through it.
+//
+// Permanent ends only this attempt's tries. It is not recorded, so a later
+// attempt, as [Run] makes when it resumes, runs the step again as usual.
+// Nor does it change what is a skip: Permanent([ErrSkipGroup]) still ends
+// the group as passed, and a skip joined with a permanent error fails, as a
+// skip joined with any failure does.
+func Permanent(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	return &PermanentError{Err: err}
+}
+
+// PermanentError is an error that keeps a step from being tried again: see
+// [Permanent].
+type PermanentError struct {
+	Err error
+}
+
+// Error implements error. It is Err's own message.
+func (e *PermanentError) Error() string {
+	return e.Err.Error()
+}
+
+// Unwrap returns Err.
+func (e *PermanentError) Unwrap() error {
+	return e.Err
+}
+
+// isPermanent reports whether err, or an error it wraps, is a
+// [PermanentError].
+func isPermanent(err error) bool {
+	var p *PermanentError
+
+	return errors.As(err, &p)
 }
 
 // PanicError is a panic recovered from a step's Check or Run.

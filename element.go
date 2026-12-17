@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"time"
@@ -343,17 +344,47 @@ func Observe(name string, step Step) StepNode {
 	return newStepNode(name, KindObserve, step)
 }
 
+// EffectFunc returns an [Effect] step that runs run, for a step that needs
+// neither Check nor Undo. It is Effect(name, [StepFunc](run)).
+func EffectFunc(name string, run func(ctx context.Context, s *StepContext) error) StepNode {
+	return Effect(name, StepFunc(run))
+}
+
+// EnsureFunc returns an [Ensure] step that runs run, for a step that needs
+// neither Check nor Undo. It is Ensure(name, [StepFunc](run)).
+func EnsureFunc(name string, run func(ctx context.Context, s *StepContext) error) StepNode {
+	return Ensure(name, StepFunc(run))
+}
+
+// ObserveFunc returns an [Observe] step that runs run. It is
+// Observe(name, [StepFunc](run)).
+func ObserveFunc(name string, run func(ctx context.Context, s *StepContext) error) StepNode {
+	return Observe(name, StepFunc(run))
+}
+
 func newStepNode(name string, kind Kind, step Step) StepNode {
 	return StepNode{name: name, kind: kind, step: step, tries: 1}
 }
 
-// Retry allows a step up to n tries within one attempt, waiting backoff
-// between them. A try is Check followed by Run.
-func (s StepNode) Retry(n int, backoff time.Duration) StepNode {
+// Tries allows a step up to n tries within one attempt, waiting backoff
+// between them: Tries(3, d) tries it at most three times, which is two
+// retries. A try is Check followed by Run, and a step has one try unless
+// given more. A try that fails with an error wrapped by [Permanent] is the
+// last, whatever tries are left. Each attempt has its own tries: a resumed
+// run tries the step again from the first.
+func (s StepNode) Tries(n int, backoff time.Duration) StepNode {
 	s.tries = n
 	s.backoff = backoff
 
 	return s
+}
+
+// Retry is the old name of [StepNode.Tries].
+//
+// Deprecated: use [StepNode.Tries]; Retry(n, d) is Tries(n, d), n being the
+// number of tries, not retries.
+func (s StepNode) Retry(n int, backoff time.Duration) StepNode {
+	return s.Tries(n, backoff)
 }
 
 // Timeout bounds each try, and Undo, to d, by cancelling the context they
