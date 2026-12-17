@@ -238,14 +238,16 @@ them may be secret.
 
 The journal is only ever added to, and a status command, a viewer or `Follow`
 reads it all back, so a secret written there stays there, even after a
-rollback forgets the value. Redaction masks the inputs' secrets in what a step writes, but a
-recorded value is stored as it is, so the run refuses what it knows to be
-secret instead. `Record` and `RecordOnce` return an error matching
-`ErrSecretRecorded`, and record nothing, if the key or the value holds the
-value of an input `Secret`, however JSON escapes it, or if the value holds a
+rollback forgets the value. Redaction masks the inputs' secrets in what a
+step writes, but a recorded value is stored as it is, so the run refuses
+what it knows to be secret instead. `Record` and `RecordOnce` return an
+error matching `ErrSecretRecorded`, and record nothing, if the key or the
+value holds the value of an input `Secret` of four bytes or more, however
+JSON escapes it, or if the value holds a
 `Secret` itself, which encodes as `null` and would come back empty. `Item` and
-`ItemWith` refuse an ID that holds an input secret in the same way. Record
-what names the secret, such as where it is kept, and not the secret.
+`ItemWith` refuse an ID that holds an input secret in the same way. A
+shorter secret is neither masked nor refused. Record what names the secret,
+such as where it is kept, and not the secret.
 
 ## An order decided during the run
 
