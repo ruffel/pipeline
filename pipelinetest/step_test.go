@@ -203,6 +203,96 @@ func TestRunStep_GivenStepsRunFirst(t *testing.T) {
 	require.NoError(t, r.Err)
 }
 
+func TestRunStep_RanGivesAStepThatRecordedNothing(t *testing.T) {
+	t.Parallel()
+
+	// The step falls back to a default when the backup recorded no archive,
+	// and fails on any error.
+	step := pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
+		archive := "none"
+
+		found, err := sc.Recorded("upgrade/backup", "archive", &archive)
+		if err != nil {
+			return err
+		}
+
+		sc.Info(fmt.Sprintf("found %v, archive %s", found, archive))
+
+		return nil
+	}))
+
+	tests := []struct {
+		name    string
+		opts    []pipelinetest.StepOption
+		want    []string
+		wantErr error
+	}{
+		{
+			name: "ran and recorded nothing",
+			opts: []pipelinetest.StepOption{pipelinetest.Ran("upgrade/backup")},
+			want: []string{"found false, archive none"},
+		},
+		{
+			name: "recorded only another key",
+			opts: []pipelinetest.StepOption{pipelinetest.Given("upgrade/backup", "size", 42)},
+			want: []string{"found false, archive none"},
+		},
+		{
+			name:    "not in the plan",
+			wantErr: pipeline.ErrUnknownPath,
+		},
+		{
+			name: "given a value",
+			opts: []pipelinetest.StepOption{pipelinetest.Given("upgrade/backup", "archive", "/var/backup.tar")},
+			want: []string{"found true, archive /var/backup.tar"},
+		},
+		{
+			name: "ran and given a value",
+			opts: []pipelinetest.StepOption{
+				pipelinetest.Ran("upgrade/backup"),
+				pipelinetest.Given("upgrade/backup", "archive", "/var/backup.tar"),
+			},
+			want: []string{"found true, archive /var/backup.tar"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := pipelinetest.RunStep(t, step, append([]pipelinetest.StepOption{pipelinetest.Under("upgrade")}, tt.opts...)...)
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, r.Err, tt.wantErr)
+				assert.Equal(t, pipeline.StatusFailed, r.Element().Status)
+
+				return
+			}
+
+			require.NoError(t, r.Err)
+			assert.Equal(t, pipeline.StatusPassed, r.Element().Status)
+			assert.Equal(t, tt.want, r.Messages())
+		})
+	}
+}
+
+func TestRunStep_RanStepsPass(t *testing.T) {
+	t.Parallel()
+
+	// The step under test sees the placeholder as a step that already passed,
+	// as it would in a real plan.
+	step := pipeline.Effect("x", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return nil }))
+
+	r := pipelinetest.RunStep(t, step, pipelinetest.Ran("test/a/early"))
+
+	require.NoError(t, r.Err)
+
+	state, err := r.Journal.State()
+	require.NoError(t, err)
+
+	assert.Equal(t, pipeline.StatusPassed, state.Element("test/a/early").Status)
+}
+
 func TestRunStep_PassesRunOptions(t *testing.T) {
 	t.Parallel()
 
@@ -292,6 +382,8 @@ func TestRunStep_RefusesPathsThatDontFit(t *testing.T) {
 		{"another plan", []pipelinetest.StepOption{pipelinetest.Given("other/backup", "k", 1)}, "not in the plan"},
 		{"the plan itself", []pipelinetest.StepOption{pipelinetest.Given("test", "k", 1)}, "not in the plan"},
 		{"the step itself", []pipelinetest.StepOption{pipelinetest.Given("test/restart", "k", 1)}, "is the step under test"},
+		{"the step itself, ran", []pipelinetest.StepOption{pipelinetest.Ran("test/restart")}, "is the step under test"},
+		{"another plan, ran", []pipelinetest.StepOption{pipelinetest.Ran("other/backup")}, "not in the plan"},
 		{
 			"a group of the step",
 			[]pipelinetest.StepOption{pipelinetest.Under("u/nodes"), pipelinetest.Given("u/nodes", "k", 1)},

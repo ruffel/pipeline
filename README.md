@@ -1314,7 +1314,8 @@ func TestFile_WritesTheFile(t *testing.T) {
 
 `r.Err` is the step's error, in a `StepError`, and `r.Recorded` reads a value
 the step recorded. `Under` and `Given` place the step in a plan, and give it
-what earlier steps would have recorded.
+what earlier steps would have recorded. `Ran` gives it an earlier step that
+recorded nothing; see [Testing what a step reads](docs/reference.md#testing-what-a-step-reads).
 
 `CheckIdempotent` tests the [first rule of a step](#rules-for-a-step). It
 crashes the step after every event it writes, resumes it, and fails if the

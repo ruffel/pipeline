@@ -11,6 +11,7 @@ examples build on the plan in [Bigger plans](../README.md#bigger-plans).
 - [Keeping an incompatible build out](#keeping-an-incompatible-build-out)
 - [A status command](#a-status-command)
 - [Observers that deliver later](#observers-that-deliver-later)
+- [Testing what a step reads](#testing-what-a-step-reads)
 - [Testing an Undo](#testing-an-undo)
 
 ## Resume rules
@@ -430,6 +431,24 @@ delivered it when the attempt ends. Such an observer is a `Flusher`: its
   taking events, so one `AsyncObserver` can serve several runs in turn.
   `Close` is for when it should take no more. Its goroutine runs only while
   events are waiting, so one that is never closed holds nothing once idle.
+
+## Testing what a step reads
+
+`pipelinetest.RunStep` builds a plan around the step under test. `Under`
+puts the step in its groups, and the plan has another step only at a path
+given to it:
+
+- **`Given(path, key, value)`** puts a step at `path` that records `value`
+  under `key`, so `Recorded` on it finds the value.
+- **`Ran(path)`** puts a step at `path` that records nothing, so `Recorded`
+  on it reports no value and no error, as for a step that ran without
+  recording the key. Use it to test what a step does when an earlier one
+  left nothing behind.
+- **Any other path** is not in the plan, so `Recorded` on it fails with
+  `ErrUnknownPath`, as it would in a real plan.
+
+The steps given with `Given` and `Ran` run, and pass, before the step under
+test.
 
 ## Testing an Undo
 
