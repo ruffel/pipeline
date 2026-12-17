@@ -3,6 +3,31 @@
 What each release changes for a tool built on the one before, newest first.
 [Stability](./README.md#stability) says what is kept between releases.
 
+## Upgrading from v0.6.0
+
+v0.6.1 fixes five bugs. Two of them change what a working tool can see:
+
+- **A skip joined with a failure fails the step** (#182). A step whose `Run`
+  returned `ErrSkipGroup` or `ErrSkipRun` together with another error, such
+  as `errors.Join(err, pipeline.ErrSkipRun)`, was recorded as passed and
+  ended its group or the run early, and the failure was lost. It now fails
+  the step, which is tried again if it has tries left, and `Run` returns the
+  whole error. An error counts as a skip only when skipping is all it says:
+  the sentinel, an error that wraps it and nothing else, such as
+  `fmt.Errorf("done: %w", pipeline.ErrSkipRun)`, or a join of nothing but
+  skips. A step that returns a skip that way is unaffected. A journal
+  written by v0.6.0 keeps what it recorded: a step it recorded as passed
+  this way stays passed.
+- **A second attempt on a journal in progress is refused** (#186). Two
+  calls to `Run` or `Rollback` on the same `*Journal` at once used to both
+  run every step, with their events mixed in the one journal. The second
+  now fails at once, before it reads or writes anything, with a nil
+  `Result` and an error that matches `ErrJournalBusy`. A tool that handles
+  `ErrJournalBusy` from `OpenJournal` handles this too. Make the attempts
+  one after another: once one returns, the journal takes the next.
+
+Journals written by v0.6.0 are read as before.
+
 ## Upgrading from v0.5
 
 v0.6.0 changes what happens when a `DrainOnStop` group fails under a stop,
