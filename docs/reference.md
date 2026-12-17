@@ -191,9 +191,17 @@ whose `Run` is nil.
 `Check` and `Undo` are found on the value you give the plan, so a wrapper
 around a step must forward them. `Wrap(inner, run)` builds one that does:
 its `Run` is `run`, called with `inner`'s `Run` as `next`, and it has
-`inner`'s own `Check` and `Undo`, unwrapped, and no others. A wrapper that
-needs to change `Check` or `Undo` too is a type of your own, with every
-method it forwards. `Describe` shows what each step has.
+`inner`'s own `Check` and `Undo`, unwrapped, and no others.
+`WrapWith(inner, StepHooks{Run, Check, Undo})` wraps all three: each hook is
+called in place of `inner`'s method, with that method as `next`, and decides
+whether to call it and what to return. The step has a `Check` if and only if
+`inner` has one, and an `Undo` if and only if `inner` has one, whatever hooks
+are set: a hook for a method `inner` hasn't got is never called, and adds
+nothing, so one `StepHooks` can wrap every step of a plan. A nil hook leaves
+`inner`'s method as it is. `Wrap(inner, run)` is `WrapWith(inner,
+StepHooks{Run: run})`, except that `NewPlan` refuses a nil `run`. `NewPlan`
+refuses a nil `inner`, and a wrapper of either kind around a step it would
+refuse. `Describe` shows what each step has.
 
 The `StepContext` is the step's way into the run:
 
