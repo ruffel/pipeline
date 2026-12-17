@@ -39,12 +39,23 @@ v0.9.0 adds to the API. It changes four things a working tool can see:
   writes `<nil>`. A struct that holds a `Secret`, passed to `slog.Any`, is
   unchanged, as `slog` doesn't look inside it. The journal still stores an
   input secret as `null`.
-- **The terminal view shows what v0.7.0 and v0.8.0 record** (#233, #TBD).
+- **The terminal view shows what v0.7.0 and v0.8.0 record** (#233, #240).
   `observers/terminal` now requires core v0.8.0, which `go get` brings in
-  with it. It shows an error's code and "(permanent)", a run that
-  `WithStopAfter` stopped, the steps an interrupted attempt was in the
-  middle of, a `SkipWhen` skip with its reason, and a `NoUndo` step's reason
-  on rollback. Update tests that compare its output.
+  with it. An error's code follows its message in brackets, as in
+  `✗ connect — ssh: handshake failed [SSH_AUTH_FAILED]`, and a failure
+  wrapped with `Permanent` adds `(permanent)`, on a step's line, a retry, a
+  failed item, an `Undo`'s failure and the closing box. Its details are not
+  shown. A `SkipWhen` skip gives the condition's reason on the element's
+  line, as `⊘ ring — condition: the upgrade has started`, where it wrote an
+  `[INFO]` line and a bare `condition`. A rollback gives a `NoUndo` step's
+  reason as `⊘ edit not undone — no undo: <reason>`, where it wrote the
+  reason as an `[INFO]` line. A run that `WithStopAfter` stopped says
+  `Stopped after prechecks, as asked.` in its closing box, in place of the
+  stop's error. A view that replays a journal, or follows it from one attempt
+  to the next, now closes an attempt that never finished before the next
+  one's box: `↯ apply interrupted` marks each step it was in the middle of,
+  and a `Pipeline interrupted` box lists them under `Interrupted during:`.
+  Update tests that compare the view's output.
 
 The journal is unchanged: v0.8.0 reads a journal v0.9.0 wrote, and v0.9.0
 reads one v0.8.0 wrote.
