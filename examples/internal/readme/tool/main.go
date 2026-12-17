@@ -110,6 +110,12 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopA
 
 	res, err := pipeline.Run(ctx, plan, j, opts...)
 
+	select {
+	case <-stopper.Done():
+		stopAfter = "" // Ctrl-C stopped it, not --stop-after
+	default:
+	}
+
 	switch {
 	case err == nil:
 		return nil
