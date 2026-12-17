@@ -5,7 +5,7 @@ What each release changes for a tool built on the one before, newest first.
 
 ## Upgrading from v0.6.1
 
-v0.7.0 changes four things a working tool can see:
+v0.7.0 changes eight things a working tool can see:
 
 - **A secret is refused where it would be recorded** (#198). `Record` and
   `RecordOnce` store a value as it is, never redacted, so a value that held
@@ -20,11 +20,55 @@ v0.7.0 changes four things a working tool can see:
   where it passed. Record something that names the secret without holding
   it, such as the credential's name or where it is kept, or don't record it:
   the inputs give it to every attempt.
-- **The closing summaries list warnings** (#199). After the run's last line,
-  the plain observer writes `! 2 warnings` and a line for each warning
+- **A gate that nothing can release fails** (#204, #212). On a
+  `MemoryJournal`, which `Approve` can't reach, a gate with no `Timeout`
+  used to wait until the run was stopped or cancelled once nothing was left
+  that could release it. If it has no `Approvers`, `Run` now refuses the
+  plan before the attempt starts, with a nil `Result` and an error matching
+  the new `ErrGateUnreleasable` that names every such gate. Nothing is run
+  or written. The check covers every gate in the plan, reached or not, and
+  comes before refusals such as `ErrAlreadyComplete`. If its approvers all
+  withdraw while it waits, as `StdinApprover` does at the end of its input
+  or with no terminal, the gate fails then: `Run` returns a `Result` and a
+  `*StepError` for the gate's path, whose error matches
+  `ErrGateUnreleasable` too, and a later attempt waits at the gate again.
+  Tell the two apart by the `Result`. On a file journal, or with a
+  `Timeout`, nothing changes. Give such a gate an approver that can answer,
+  a `Timeout`, or a file journal and `Approve`.
+- **A missing journal is an error, and so is an empty rollback** (#208,
+  #213). `Inspect` and `ReadEvents` read a path with no journal file, or no
+  directory for it, as an empty journal, so a mistyped path looked like
+  nothing had run yet. They now return an error matching the new
+  `ErrNoJournal`, and `fs.ErrNotExist` too. So does `Follow` without
+  `KeepFollowing`, with its empty `State`; with it, `Follow` still waits for
+  the file. A journal file that exists and is empty is still no error.
+  `RequestStop` and `Approve` still return `ErrNotRunning`, which now
+  matches `ErrNoJournal` too when there is no journal. A status command
+  should say there is no journal, or treat it as a first run where that is
+  what it means. `Rollback` used to record an attempt that did nothing, and
+  passed, when it would reach no step: on a journal with no attempts, one
+  whose steps `Check` found done, or one already rolled back. It now
+  returns `ErrNothingToRollBack` with a nil `Result`, and writes nothing.
+  Open the journal for a rollback with the new `OpenExistingJournal`, which
+  opens one as `OpenJournal` does but creates nothing: with no journal at
+  the path its error matches `ErrNoJournal`, where `OpenJournal` would leave
+  an empty journal behind with nothing to roll back.
+- **`Recorded` refuses a path that isn't a step of the plan** (#206, #210).
+  It returned `false, nil` for a mistyped path, a group, a gate, the root or
+  another plan's step, as if nothing had been recorded yet. It now returns
+  an error matching the new `ErrUnknownPath`, so a step that returns it
+  fails. Failure and recovery handlers count as steps. `sc.Load(key, &v)`
+  reads the step's own value: it is `Recorded(sc.Path(), key, &v)`. In
+  `pipelinetest.RunStep` the plan has a step only at the paths a test gives
+  it, so a step that reads another step's value needs a `Given` for that
+  path, or the new `Ran(path)` for a step there that recorded nothing.
+- **The closing summaries list warnings** (#199, #209). After the run's last
+  line, the plain observer writes `! 2 warnings` and a line for each warning
   recorded in that attempt, and the terminal view's closing box has a
-  `2 warnings:` section. A run with no warnings ends as before. `Describe`
-  gives a step's wait between tries and its timeout, as in
+  `2 warnings:` section. A run with no warnings ends as before. An item ID
+  of several lines is kept on one line, joined with "; ", in the summaries
+  and on the item's live line in both views. `Describe` gives a step's wait
+  between tries and its timeout, as in
   `(effect, 3 tries, 10s apart, timeout 2m0s)`, where it said only
   `3 tries`. Update anything that compares that text.
 - **A step's timeout is timed on the run's `Clock`** (#200). It was a
@@ -44,8 +88,23 @@ v0.7.0 changes four things a working tool can see:
   `FollowOptions.FlushTimeout` change the wait, and a negative one skips it.
   An observer of your own with a method `Flush(context.Context) error` is
   now called too. Its error or panic never changes the result.
+- **A run leaves standard input, and the journal's directory, as it found
+  them** (#207, #211). `StdinApprover` read standard input from the first
+  gate until the process ended, a buffer at a time, so it could swallow a
+  line typed after `Run` returned, or piped input past the answer. It now
+  reads only while a gate asks, a byte at a time, and nothing past the
+  answer's line, so the program can read the rest itself. A line read once
+  its gate has gone is dropped, and the rest of a line begun for it is no
+  answer: the next gate asks again. When a gate is released some other way,
+  the read is ended if the reader allows it; one that doesn't can take one
+  more byte. "Answering a gate from a terminal" in
+  [the reference](./docs/reference.md#answering-a-gate-from-a-terminal)
+  says which readers. The terminal view asks the terminal for its
+  background colour, whose answer comes on standard input, only when it
+  shows colours, and then once, in `New`. `Run` and `Rollback` remove the
+  `<journal>.control` directory as the attempt ends, if it is empty.
 
-And three things worth adopting:
+And six things worth adopting:
 
 - **An `AsyncObserver` can be passed inline** (#196). Its `Flush` waits
   until everything queued has been delivered, then flushes the observer it
@@ -67,6 +126,29 @@ And three things worth adopting:
   `CheckIdempotent` for `Undo`: it crashes the rollback after each event the
   `Undo` writes, and the run just after `step.running`, and checks that a
   rollback after the restart passes.
+- **`Tries` names a step's tries, and `Permanent` ends them** (#202).
+  `Tries(n, backoff)` is `Retry`'s new name: n was always the number of
+  tries, the first and n-1 retries. `Retry` still works, and is deprecated.
+  `NewPlan`'s error for fewer than one try says `Tries allows 0 tries` where
+  it said `retry allows 0 tries`. A `Check` or `Run` that returns
+  `Permanent(err)` isn't tried again, whatever tries are left: the step
+  fails with `err`, which `errors.Is` and `errors.As` find through it, and
+  `errors.As(err, new(*pipeline.PermanentError))` tells such a failure
+  apart. It isn't recorded, so a resumed run tries the step again from its
+  first try. Return it for an error that trying again won't mend, such as a
+  bad input or a refused permission.
+- **A step can be built from functions** (#203, #206).
+  `EffectFunc(name, run)` is `Effect(name, pipeline.StepFunc(run))`, and
+  `EnsureFunc` and `ObserveFunc` are the same for theirs.
+  `StepFuncs{Run, Check, Undo}.Step()` builds a step that has a `Check` only
+  if `Check` is set and an `Undo` only if `Undo` is set. `Wrap(inner, run)`
+  calls `run` with `inner`'s `Run` as `next`, and keeps `inner`'s own
+  `Check` and `Undo`, which a wrapper type of your own keeps only if it
+  forwards both. `NewPlan` refuses a step with no `Run`, through any number
+  of wrappers.
+- **`LineApprover(r, w)` answers a gate from any reader** (#211), such as a
+  pseudo-terminal or a socket a tool serves. It asks on `w` and reads `r` as
+  `StdinApprover` now reads standard input, but records no `who`.
 
 Journals written by v0.6.1 are read as before.
 
