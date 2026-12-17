@@ -416,17 +416,17 @@ func TestWrapWith_WorksWithPipelinetest(t *testing.T) {
 	run := pipelinetest.RunStep(t, pipeline.Effect("write", pipeline.WrapWith(fileFuncs(f).Step(), hooks)))
 	require.NoError(t, run.Err)
 	assert.True(t, f.exists.Load())
-	assert.Contains(t, messages(run.Events()), "running")
+	assert.Contains(t, messageTexts(run.Events()), "running")
 
 	f = &fakeFile{}
 	undo := pipelinetest.RunUndo(t, pipeline.Effect("write", pipeline.WrapWith(fileFuncs(f).Step(), hooks)))
 	require.NoError(t, undo.Err)
 	assert.False(t, f.exists.Load())
-	assert.Contains(t, messages(undo.Events()), "undoing")
+	assert.Contains(t, messageTexts(undo.Events()), "undoing")
 }
 
-// messages returns the text of the messages among events.
-func messages(events []pipeline.Event) []string {
+// messageTexts returns the text of the messages among events.
+func messageTexts(events []pipeline.Event) []string {
 	var out []string
 
 	for _, e := range events {
