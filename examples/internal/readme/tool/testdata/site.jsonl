@@ -1,18 +1,22 @@
-{"v":1,"seq":1,"ts":"2026-12-17T15:15:20.980522263Z","kind":"run.started","run":"4e48f793ccb62e98","path":"publish","attempt":1,"plan":{"name":"publish","path":"publish","kind":"group","failure":"stop","children":[{"name":"style.css","path":"publish/style.css","kind":"effect","check":true,"undo":true,"tries":1},{"name":"index.html","path":"publish/index.html","kind":"effect","check":true,"undo":true,"tries":1}]},"fingerprint":"sha256:636f47f9111c3bcb0830514f497077c90d65157b639154cfa4069306794c5bb8","pid":21256,"host":"vm"}
-{"v":1,"seq":2,"ts":"2026-12-17T15:15:20.98126971Z","kind":"step.started","run":"4e48f793ccb62e98","path":"publish/style.css"}
-{"v":1,"seq":3,"ts":"2026-12-17T15:15:20.981398073Z","kind":"step.running","run":"4e48f793ccb62e98","path":"publish/style.css"}
-{"v":1,"seq":4,"ts":"2026-12-17T15:15:20.98152192Z","kind":"message","run":"4e48f793ccb62e98","path":"publish/style.css","level":"info","message":"writing style.css"}
-{"v":1,"seq":5,"ts":"2026-12-17T15:15:20.981731092Z","kind":"step.finished","run":"4e48f793ccb62e98","path":"publish/style.css","outcome":"passed"}
-{"v":1,"seq":6,"ts":"2026-12-17T15:15:20.98185005Z","kind":"step.started","run":"4e48f793ccb62e98","path":"publish/index.html"}
-{"v":1,"seq":7,"ts":"2026-12-17T15:15:20.981921311Z","kind":"step.running","run":"4e48f793ccb62e98","path":"publish/index.html"}
-{"v":1,"seq":8,"ts":"2026-12-17T15:15:20.981993923Z","kind":"message","run":"4e48f793ccb62e98","path":"publish/index.html","level":"info","message":"writing index.html"}
-{"v":1,"seq":9,"ts":"2026-12-17T15:15:20.982100414Z","kind":"step.finished","run":"4e48f793ccb62e98","path":"publish/index.html","outcome":"passed"}
-{"v":1,"seq":10,"ts":"2026-12-17T15:15:20.982220504Z","kind":"run.finished","run":"4e48f793ccb62e98","path":"publish","outcome":"passed","ms":1}
-{"v":1,"seq":11,"ts":"2026-12-17T15:15:20.986942949Z","kind":"run.started","run":"01d7aca8a1487b6b","path":"publish","attempt":2,"plan":{"name":"publish","path":"publish","kind":"group","failure":"stop","children":[{"name":"style.css","path":"publish/style.css","kind":"effect","check":true,"undo":true,"tries":1},{"name":"index.html","path":"publish/index.html","kind":"effect","check":true,"undo":true,"tries":1}]},"fingerprint":"sha256:636f47f9111c3bcb0830514f497077c90d65157b639154cfa4069306794c5bb8","rollback":true,"pid":21264,"host":"vm"}
-{"v":1,"seq":12,"ts":"2026-12-17T15:15:20.98725261Z","kind":"undo.started","run":"01d7aca8a1487b6b","path":"publish/index.html"}
-{"v":1,"seq":13,"ts":"2026-12-17T15:15:20.987377381Z","kind":"message","run":"01d7aca8a1487b6b","path":"publish/index.html","level":"info","message":"removing index.html"}
-{"v":1,"seq":14,"ts":"2026-12-17T15:15:20.987431453Z","kind":"undo.finished","run":"01d7aca8a1487b6b","path":"publish/index.html","outcome":"undone"}
-{"v":1,"seq":15,"ts":"2026-12-17T15:15:20.987606066Z","kind":"undo.started","run":"01d7aca8a1487b6b","path":"publish/style.css"}
-{"v":1,"seq":16,"ts":"2026-12-17T15:15:20.987819505Z","kind":"message","run":"01d7aca8a1487b6b","path":"publish/style.css","level":"info","message":"removing style.css"}
-{"v":1,"seq":17,"ts":"2026-12-17T15:15:20.987902397Z","kind":"undo.finished","run":"01d7aca8a1487b6b","path":"publish/style.css","outcome":"undone"}
-{"v":1,"seq":18,"ts":"2026-12-17T15:15:20.988057865Z","kind":"run.finished","run":"01d7aca8a1487b6b","path":"publish","outcome":"passed","ms":1}
+{"v":1,"seq":1,"ts":"2026-12-17T15:37:03.331882145Z","kind":"run.started","run":"e1076ab90bd39dde","path":"publish","attempt":1,"plan":{"name":"publish","path":"publish","kind":"group","failure":"stop","children":[{"name":"style.css","path":"publish/style.css","kind":"effect","check":true,"undo":true,"tries":1},{"name":"go-live","path":"publish/go-live","kind":"gate","prompt":"Publish index.html?"},{"name":"index.html","path":"publish/index.html","kind":"effect","check":true,"undo":true,"tries":1}]},"fingerprint":"sha256:b1da11f5939c49833b349dce57662adf7c94220d55ddc42af31b9d53aca0cbba","pid":19871,"host":"vm"}
+{"v":1,"seq":2,"ts":"2026-12-17T15:37:03.332640158Z","kind":"step.started","run":"e1076ab90bd39dde","path":"publish/style.css"}
+{"v":1,"seq":3,"ts":"2026-12-17T15:37:03.332772407Z","kind":"step.running","run":"e1076ab90bd39dde","path":"publish/style.css"}
+{"v":1,"seq":4,"ts":"2026-12-17T15:37:03.332861039Z","kind":"message","run":"e1076ab90bd39dde","path":"publish/style.css","level":"info","message":"writing style.css"}
+{"v":1,"seq":5,"ts":"2026-12-17T15:37:03.332918474Z","kind":"step.finished","run":"e1076ab90bd39dde","path":"publish/style.css","outcome":"passed"}
+{"v":1,"seq":6,"ts":"2026-12-17T15:37:03.333026391Z","kind":"step.started","run":"e1076ab90bd39dde","path":"publish/go-live"}
+{"v":1,"seq":7,"ts":"2026-12-17T15:37:03.333134942Z","kind":"gate.waiting","run":"e1076ab90bd39dde","path":"publish/go-live","prompt":"Publish index.html?"}
+{"v":1,"seq":8,"ts":"2026-12-17T15:37:04.583619557Z","kind":"gate.released","run":"e1076ab90bd39dde","path":"publish/go-live","by":"control","who":"publish approve","uid":0}
+{"v":1,"seq":9,"ts":"2026-12-17T15:37:04.584038192Z","kind":"step.finished","run":"e1076ab90bd39dde","path":"publish/go-live","outcome":"passed","ms":1251}
+{"v":1,"seq":10,"ts":"2026-12-17T15:37:04.584226155Z","kind":"step.started","run":"e1076ab90bd39dde","path":"publish/index.html"}
+{"v":1,"seq":11,"ts":"2026-12-17T15:37:04.584821108Z","kind":"step.running","run":"e1076ab90bd39dde","path":"publish/index.html"}
+{"v":1,"seq":12,"ts":"2026-12-17T15:37:04.584992571Z","kind":"message","run":"e1076ab90bd39dde","path":"publish/index.html","level":"info","message":"writing index.html"}
+{"v":1,"seq":13,"ts":"2026-12-17T15:37:04.585059369Z","kind":"step.finished","run":"e1076ab90bd39dde","path":"publish/index.html","outcome":"passed"}
+{"v":1,"seq":14,"ts":"2026-12-17T15:37:04.585256681Z","kind":"run.finished","run":"e1076ab90bd39dde","path":"publish","outcome":"passed","ms":1253}
+{"v":1,"seq":15,"ts":"2026-12-17T15:37:05.093439499Z","kind":"run.started","run":"40ab9279b4803c47","path":"publish","attempt":2,"plan":{"name":"publish","path":"publish","kind":"group","failure":"stop","children":[{"name":"style.css","path":"publish/style.css","kind":"effect","check":true,"undo":true,"tries":1},{"name":"go-live","path":"publish/go-live","kind":"gate","prompt":"Publish index.html?"},{"name":"index.html","path":"publish/index.html","kind":"effect","check":true,"undo":true,"tries":1}]},"fingerprint":"sha256:b1da11f5939c49833b349dce57662adf7c94220d55ddc42af31b9d53aca0cbba","rollback":true,"pid":19887,"host":"vm"}
+{"v":1,"seq":16,"ts":"2026-12-17T15:37:05.093939826Z","kind":"undo.started","run":"40ab9279b4803c47","path":"publish/index.html"}
+{"v":1,"seq":17,"ts":"2026-12-17T15:37:05.094149024Z","kind":"message","run":"40ab9279b4803c47","path":"publish/index.html","level":"info","message":"removing index.html"}
+{"v":1,"seq":18,"ts":"2026-12-17T15:37:05.094252709Z","kind":"undo.finished","run":"40ab9279b4803c47","path":"publish/index.html","outcome":"undone"}
+{"v":1,"seq":19,"ts":"2026-12-17T15:37:05.09438501Z","kind":"undo.started","run":"40ab9279b4803c47","path":"publish/style.css"}
+{"v":1,"seq":20,"ts":"2026-12-17T15:37:05.094515547Z","kind":"message","run":"40ab9279b4803c47","path":"publish/style.css","level":"info","message":"removing style.css"}
+{"v":1,"seq":21,"ts":"2026-12-17T15:37:05.094562978Z","kind":"undo.finished","run":"40ab9279b4803c47","path":"publish/style.css","outcome":"undone"}
+{"v":1,"seq":22,"ts":"2026-12-17T15:37:05.094718634Z","kind":"run.finished","run":"40ab9279b4803c47","path":"publish","outcome":"passed","ms":1}

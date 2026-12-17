@@ -398,7 +398,8 @@ The whole program so far is
 ## A tool around it
 
 A tool wants three commands: one to run or resume, one to roll back, and one
-to say where things stand. Each is a few lines around the journal.
+to say where things stand. Each is a few lines around the journal. This one
+has a gate before it publishes the page, so it wants a fourth, to approve it.
 
 `run` is the same call for a first run and for a resume. What matters is what
 it tells the operator when it doesn't pass:
@@ -406,7 +407,7 @@ it tells the operator when it doesn't pass:
 ```go
 const journal = "site.jsonl"
 
-func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error {
+func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopAfter string) error {
 	j, err := pipeline.OpenJournal(journal)
 	if err != nil {
 		return err // ErrJournalBusy: another process is running it
@@ -417,12 +418,22 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error
 	stopper := pipeline.NewStopper()
 	defer pipeline.HandleSignals(stopper, pipeline.SignalOptions{})()
 
-	res, err := pipeline.Run(ctx, plan, j,
-		pipeline.WithObservers(view), pipeline.WithStopper(stopper))
+	opts := []pipeline.Option{pipeline.WithObservers(view), pipeline.WithStopper(stopper)}
+	if stopAfter != "" {
+		opts = append(opts, pipeline.WithStopAfter(stopAfter))
+	}
+
+	res, err := pipeline.Run(ctx, plan, j, opts...)
 
 	switch {
 	case err == nil:
 		return nil
+	case stopAfter != "" && pipeline.StoppedCleanly(res, err):
+		fmt.Println("stopped, and nothing failed: run again to carry on")
+
+		return nil
+	case errors.Is(err, pipeline.ErrBadStopAfter):
+		return fmt.Errorf("--stop-after %s: %w", stopAfter, err) // nothing ran
 	case errors.Is(err, pipeline.ErrAlreadyComplete):
 		return errors.New("already published: roll it back, or use a new journal to publish again")
 	case errors.Is(err, pipeline.ErrRollbackUnfinished):
@@ -447,6 +458,14 @@ err)` that tells a stop that went as asked from one that found a failure too.
 `res` is nil when `Run`
 refuses the journal before starting an attempt. `run` wraps the error rather
 than replacing it, so the operator sees the cause as well as what to do next.
+
+`--stop-after` runs the operation in stages: `publish run --stop-after
+style.css` writes the stylesheet and stops, for the operator to look at it
+before the next `run` carries on. `WithStopAfter` makes the stop itself as the
+step finishes, so nothing after it starts. Given the flag, a run that
+stopped with nothing failed, as `StoppedCleanly` says, went as asked, and
+`run` returns nil for it. A path the run can't stop after, such as a mistyped
+one or a gate, is refused with `ErrBadStopAfter` before anything runs.
 
 ```go
 func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error {
@@ -508,32 +527,103 @@ func status() error {
 The journal is the record that a resume and a rollback work from, so a tool
 should never tell its operator to delete one that isn't finished with.
 
+The plan below has a [gate](#gates), `go-live`, between the stylesheet and
+the page. The run waits there until `approve`, from another terminal,
+releases it with `Approve`. That needs the gate's path, which the operator
+shouldn't have to type when only one gate could be meant: `WaitingGates`
+lists the gates the latest attempt waits at, from the journal, so `approve`
+picks the only one, and names them all when a parallel group has several:
+
+```go
+func approve(ctx context.Context, gate string) error {
+	if gate == "" {
+		st, err := pipeline.Inspect(journal)
+
+		switch {
+		case errors.Is(err, pipeline.ErrNoJournal):
+			return fmt.Errorf("no journal at %s: nothing has been published from here", journal)
+		case err != nil:
+			return err
+		}
+
+		waiting := st.WaitingGates()
+
+		switch len(waiting) {
+		case 0:
+			return errors.New("no gate is waiting for approval")
+		case 1:
+			gate = waiting[0].Path
+		default:
+			paths := make([]string, len(waiting))
+			for i, g := range waiting {
+				paths[i] = g.Path
+			}
+
+			return fmt.Errorf("%d gates are waiting: name one of %s", len(waiting), strings.Join(paths, ", "))
+		}
+	}
+
+	err := pipeline.Approve(ctx, journal, gate, "publish approve")
+
+	switch {
+	case errors.Is(err, pipeline.ErrGateNotWaiting):
+		return fmt.Errorf("%s is not waiting for approval", gate)
+	case errors.Is(err, pipeline.ErrNotRunning):
+		return fmt.Errorf("no run is waiting at %s: start one with publish run", gate)
+	case err != nil:
+		return err
+	}
+
+	fmt.Println("approved " + gate)
+
+	return nil
+}
+```
+
+`Approve` returns once the journal shows the gate released. A gate that a run
+which has since died was waiting at is listed too, until a resume reaches it
+again, and `Approve` says `ErrNotRunning` for it.
+
 A `main` then only builds the plan and picks a command. `run` and `rollback`
 open the journal themselves, so the earlier `OpenJournal` goes:
 
 ```go
-func main() {
-	plan, err := pipeline.NewPlan("publish",
+func newPlan() (*pipeline.Plan, error) {
+	return pipeline.NewPlan("publish",
 		pipeline.Effect("style.css", file{"style.css", "h1 { color: teal }\n"}),
+		pipeline.Gate("go-live", pipeline.GateOptions{Prompt: "Publish index.html?"}),
 		pipeline.Effect("index.html", file{"index.html", "<h1>hello</h1>\n"}),
 	)
+}
+
+func main() {
+	plan, err := newPlan()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: publish run [--stop-after step] | rollback | status | approve [gate]")
+		os.Exit(2)
+	}
+
+	flags := flag.NewFlagSet("publish "+os.Args[1], flag.ExitOnError)
+	stopAfter := flags.String("stop-after", "", "stop once this step has finished; run again to carry on")
+	_ = flags.Parse(os.Args[2:])
+
 	ctx := context.Background()
 	view := pipeline.NewPlainObserver(os.Stdout)
 
-	switch {
-	case len(os.Args) < 2:
-		err = errors.New("usage: publish run|rollback|status")
-	case os.Args[1] == "rollback":
+	switch os.Args[1] {
+	case "rollback":
 		err = rollback(ctx, plan, view)
-	case os.Args[1] == "status":
+	case "status":
 		err = status()
+	case "approve":
+		err = approve(ctx, flags.Arg(0))
 	default:
-		err = run(ctx, plan, view)
+		err = run(ctx, plan, view, *stopAfter)
 	}
 
 	if err != nil {
@@ -541,6 +631,14 @@ func main() {
 		os.Exit(1)
 	}
 }
+```
+
+A run in stages, with its gate approved from a second terminal:
+
+```bash
+publish run --stop-after style.css   # writes style.css, and stops
+publish run                          # carries on, and waits at go-live
+publish approve                      # in the second terminal: approves publish/go-live
 ```
 
 A step reads `skipped` when a run found its work already done, which is as
@@ -552,8 +650,9 @@ draws the plan without the steps' code.
 The whole program so far is
 [examples/internal/readme/tool](./examples/internal/readme/tool/main.go).
 
-[examples/01-quickstart](./examples/01-quickstart) is this program, complete, with
-two more steps, the styled terminal view and a `-fail` flag. It is what the
+[examples/01-quickstart](./examples/01-quickstart) is this program without the
+gate and `--stop-after`, complete, with two more steps, a check that reads each
+file back, the styled terminal view and a `-fail` flag. It is what the
 recording at the top shows:
 
 ```bash
