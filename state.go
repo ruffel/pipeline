@@ -400,17 +400,14 @@ func (s *State) Draining() []string {
 // gone, its gates are waiting for nothing until a resume reaches them again;
 // see [State.Live].
 func (s *State) WaitingGates() []NodeSpec {
-	n := len(s.Attempts)
-	if n == 0 || s.Plan == nil {
+	if s.Plan == nil {
 		return nil
 	}
-
-	last := s.Attempts[n-1].Run
 
 	var gates []NodeSpec
 
 	for _, spec := range flatten(*s.Plan) {
-		if el := s.elements[spec.Path]; spec.Kind == KindGate && el.Waiting && el.Run == last {
+		if spec.Kind == KindGate && s.waitingNow(spec.Path) {
 			gates = append(gates, spec)
 		}
 	}
@@ -484,6 +481,23 @@ func (s *State) pointOfNoReturn(plan *NodeSpec) (string, noReturn, bool) {
 	}
 
 	return "", noReturn{}, false
+}
+
+// waitingNow reports whether the gate at path is waiting for approval in the
+// latest attempt: [ElementState.Waiting] says so, and the latest attempt is
+// the one that last started it. Waiting alone stays true from an earlier
+// attempt that was waiting at the gate when its runner died, until an
+// attempt reaches the gate again. [State.WaitingGates] and [DescribeState]
+// both go by this, so they agree.
+func (s *State) waitingNow(path string) bool {
+	n := len(s.Attempts)
+	if n == 0 {
+		return false
+	}
+
+	el := s.elements[path]
+
+	return el.Waiting && el.Run == s.Attempts[n-1].Run
 }
 
 // started reports whether the step or gate at path, or any beneath it, has
