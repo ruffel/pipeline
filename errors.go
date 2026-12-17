@@ -75,10 +75,10 @@ var (
 	// step has returned, for example from a goroutine it left running.
 	ErrStepReturned = errors.New("pipeline: the step has returned")
 
-	// ErrUnknownPath is matched by the error [StepContext.Recorded] returns
-	// for a path that is not a step of the plan: a mistyped path, a group, or
-	// a step the plan no longer has. Only a step records, so a value could
-	// never be there to read.
+	// ErrUnknownPath is matched by the error [StepContext.Recorded] and
+	// [SkipContext.Recorded] return for a path that is not a step of the
+	// plan: a mistyped path, a group, or a step the plan no longer has. Only
+	// a step records, so a value could never be there to read.
 	ErrUnknownPath = errors.New("pipeline: no step in the plan has the path")
 
 	// ErrSkipGroup, returned by a step's Run, ends the step's group early.
@@ -229,7 +229,8 @@ func isPermanent(err error) bool {
 	return errors.As(err, &p)
 }
 
-// PanicError is a panic recovered from a step's Check or Run.
+// PanicError is a panic recovered from a step's Check, Run or Undo, or from
+// a [StepNode.SkipWhen] or [GroupNode.SkipWhen] condition.
 type PanicError struct {
 	Value any
 	// Stack is the panicking goroutine's stack. It is kept out of Error, and
@@ -245,7 +246,9 @@ func (e *PanicError) Error() string {
 // StepError is a failed step's error, with the step's path. The error
 // returned by [Run] joins one for each failed step. A group that fails
 // without starting, for want of an order to run in, is reported in one too,
-// with the group's path: see [GroupNode.OrderFrom].
+// with the group's path: see [GroupNode.OrderFrom]. So is a step or group
+// whose SkipWhen condition panicked, with its path, wrapping the
+// [PanicError]: see [StepNode.SkipWhen] and [GroupNode.SkipWhen].
 type StepError struct {
 	Path string
 	Err  error
