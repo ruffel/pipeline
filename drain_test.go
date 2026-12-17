@@ -338,7 +338,7 @@ func TestDrain_AStepIsNotTriedAgainUnderAStop(t *testing.T) {
 
 	plan := mustPlan(t,
 		pipeline.Group("node1",
-			bounded(pipeline.Effect("start", counted(&c, "start", &fails))).Retry(3, time.Hour),
+			bounded(pipeline.Effect("start", counted(&c, "start", &fails))).Tries(3, time.Hour),
 			bounded(pipeline.Effect("verify", counted(&c, "verify", nil))),
 		).DrainOnStop(),
 	)
@@ -361,7 +361,7 @@ func TestDrain_AStepThatFailsUnderAPendingStopHasFailedTheRun(t *testing.T) {
 	t.Parallel()
 
 	for name, retry := range map[string]func(pipeline.StepNode) pipeline.StepNode{
-		"with tries left": func(s pipeline.StepNode) pipeline.StepNode { return s.Retry(3, time.Hour) },
+		"with tries left": func(s pipeline.StepNode) pipeline.StepNode { return s.Tries(3, time.Hour) },
 		"with none":       func(s pipeline.StepNode) pipeline.StepNode { return s },
 	} {
 		t.Run(name, func(t *testing.T) {

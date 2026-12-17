@@ -610,7 +610,7 @@ func (b *builder) step(parent *node, s StepNode) *node {
 	}
 
 	if s.tries < 1 {
-		b.failf(n.path, "retry allows %d tries; it must allow at least 1", s.tries)
+		b.failf(n.path, "Tries allows %d tries; it must allow at least 1", s.tries)
 	}
 
 	if s.backoff < 0 || s.timeout < 0 {

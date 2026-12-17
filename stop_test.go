@@ -103,7 +103,7 @@ func TestStop_EndsAWaitBetweenTries(t *testing.T) {
 
 	start := time.Now()
 	out := runPlan(t, t.Context(), mustPlan(t,
-		pipeline.Effect("a", fail("boom")).Retry(5, time.Hour),
+		pipeline.Effect("a", fail("boom")).Tries(5, time.Hour),
 		pipeline.Effect("b", ok()),
 	), pipeline.WithStopper(stopper), pipeline.WithObservers(stopOnRetry))
 
@@ -301,7 +301,7 @@ func TestStop_NoTryStartsAfterAStopEvenWhenTheWaitIsOver(t *testing.T) {
 				stopper.Stop("")
 
 				return errors.New("boom")
-			})).Retry(5, 0),
+			})).Tries(5, 0),
 		), pipeline.WithStopper(stopper), pipeline.WithClock(readyClock{}))
 
 		require.ErrorIs(t, out.err, pipeline.ErrStopped)
@@ -504,7 +504,7 @@ func TestStopper_ACancelPendingBetweenTriesOutranksAStop(t *testing.T) {
 		})
 
 		out := runPlan(t, t.Context(), mustPlan(t,
-			pipeline.Effect("a", fail("boom")).Retry(5, time.Hour),
+			pipeline.Effect("a", fail("boom")).Tries(5, time.Hour),
 		), pipeline.WithStopper(stopper), pipeline.WithObservers(cancelOnRetry))
 
 		require.ErrorIs(t, out.err, context.Canceled)

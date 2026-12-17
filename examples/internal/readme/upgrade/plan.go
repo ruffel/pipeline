@@ -55,7 +55,7 @@ func nodes(name string, c *cluster, batch []string) pipeline.GroupNode {
 func node(c *cluster, name string) pipeline.GroupNode {
 	return pipeline.Group(name,
 		pipeline.Effect("drain", drain{c, name}),
-		pipeline.Effect("packages", packages{c, name}).Retry(3, 10*time.Second),
+		pipeline.Effect("packages", packages{c, name}).Tries(3, 10*time.Second),
 		pipeline.Effect("restart", restart{c, name}).Timeout(2*time.Minute),
 	).
 		RecoverOnFailure(pipeline.Effect("restore", restore{c, name})).

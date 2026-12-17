@@ -121,8 +121,8 @@ func (r *runner) applySkip(skip Skip) error {
 	}
 }
 
-// tries runs the step until it passes, is found done, signals, or runs out
-// of tries. A signal from Run passes the step.
+// tries runs the step until it passes, is found done, signals, fails with a
+// [Permanent] error, or runs out of tries. A signal from Run passes the step.
 func (r *runner) tries(
 	ctx context.Context, n *node, sc *StepContext, interrupted bool,
 ) (Outcome, Reason, Skip, error) {
@@ -142,7 +142,7 @@ func (r *runner) tries(
 			return OutcomeSkipped, ReasonDone, "", nil
 		case err == nil:
 			return OutcomePassed, "", "", nil
-		case r.lastTry(ctx, n, try):
+		case isPermanent(err) || r.lastTry(ctx, n, try):
 			return OutcomeFailed, "", "", err
 		}
 
