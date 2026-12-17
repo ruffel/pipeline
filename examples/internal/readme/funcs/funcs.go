@@ -1,0 +1,51 @@
+// Package funcs is the README's "Steps from functions": a step built from
+// closures with StepFuncs, and a wrapper built with Wrap.
+package funcs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"time"
+
+	"github.com/ruffel/pipeline"
+)
+
+// writeConfig writes a file, unless it is already as it should be.
+func writeConfig(path, content string) pipeline.Step {
+	return pipeline.StepFuncs{
+		Run: func(_ context.Context, sc *pipeline.StepContext) error {
+			sc.Info("writing " + path)
+
+			return os.WriteFile(path, []byte(content), 0o600)
+		},
+		Check: func(context.Context, *pipeline.StepContext) (bool, error) {
+			got, err := os.ReadFile(path) //nolint:gosec // The plan names the file.
+			if errors.Is(err, fs.ErrNotExist) {
+				return false, nil
+			}
+
+			return string(got) == content, err
+		},
+	}.Step()
+}
+
+// timed reports how long a step's Run takes.
+func timed(inner pipeline.Step) pipeline.Step {
+	return pipeline.Wrap(inner, func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
+		start := time.Now()
+		err := next(ctx, sc)
+		sc.Info(fmt.Sprintf("took %s", time.Since(start).Round(time.Millisecond)))
+
+		return err
+	})
+}
+
+// newPlan writes the app's config, and says how long that took.
+func newPlan(path string) (*pipeline.Plan, error) {
+	return pipeline.NewPlan("configure",
+		pipeline.Effect("config", timed(writeConfig(path, "port = 8080\n"))),
+	)
+}
