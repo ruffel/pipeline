@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -480,6 +481,54 @@ func TestObserver_WarningsWhateverTheOutcome(t *testing.T) {
 		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomePassed, DurationMs: 400},
 	)
 	assert.NotContains(t, none, "warning")
+}
+
+// A warned item's ID is kept on one line in the closing box, so it can't be
+// taken for its message's lines.
+func TestObserver_KeepsAWarnedItemOnOneLine(t *testing.T) {
+	t.Parallel()
+
+	out := render(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "first\nsecond", ItemStatus: pipeline.ItemWarned, Message: "slow"},
+		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomePassed, DurationMs: 400},
+	)
+	assert.Contains(t, lines(out), `│ 1 warning:
+│   ! apply: first; second — slow
+│
+│ Total time: 400ms`)
+}
+
+// An item's warning is listed where its latest result put it: one that
+// warns again moves after those recorded since, and those of many items
+// that warn and then pass are all gone.
+func TestObserver_ListsAnItemByItsLatestResult(t *testing.T) {
+	t.Parallel()
+
+	events := []pipeline.Event{
+		{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
+		{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "one"},
+		{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "y", ItemStatus: pipeline.ItemWarned, Message: "two"},
+		{Kind: pipeline.EventItem, Path: "upgrade/backup", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "three"},
+	}
+
+	for i := range 100 {
+		item := fmt.Sprintf("n%d", i)
+		events = append(events,
+			pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: item, ItemStatus: pipeline.ItemWarned},
+			pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: item, ItemStatus: pipeline.ItemPassed})
+	}
+
+	events = append(events,
+		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "four"},
+		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomePassed, DurationMs: 400})
+
+	assert.Contains(t, lines(render(t, events...)), `│ 3 warnings:
+│   ! apply: y — two
+│   ! backup: x — three
+│   ! apply: x — four
+│
+│ Total time: 400ms`)
 }
 
 // TestObserver_AStopWaitingForAGroup covers the run's own message to a
