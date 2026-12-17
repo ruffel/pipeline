@@ -462,3 +462,91 @@ func (c readyNow) After(time.Duration) <-chan time.Time {
 
 	return ch
 }
+
+// EffectFunc writes a step from a function: it is Effect with [StepFunc].
+// EnsureFunc and ObserveFunc do the same for Ensure and Observe.
+func ExampleEffectFunc() {
+	plan, err := pipeline.NewPlan("deploy",
+		pipeline.EffectFunc("migrate", func(_ context.Context, sc *pipeline.StepContext) error {
+			sc.Info("schema at v42")
+
+			return nil
+		}),
+		pipeline.ObserveFunc("health", func(context.Context, *pipeline.StepContext) error {
+			return nil
+		}),
+	)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(), shown()...)
+	fmt.Println("error:", err)
+
+	// Output:
+	// ▶ deploy
+	//     │ migrate: [INFO] schema at v42
+	//   ✓ migrate
+	//   ✓ health
+	// ✓ deploy passed
+	// error: <nil>
+}
+
+// Load reads what the step itself recorded, here on the attempt after one
+// that failed part-way, so the step carries on from where it got to.
+func ExampleStepContext_Load() {
+	failOnce := true
+
+	copyFiles := func(_ context.Context, sc *pipeline.StepContext) error {
+		var done int
+
+		if _, err := sc.Load("copied", &done); err != nil {
+			return err
+		}
+
+		for i := done; i < 3; i++ {
+			sc.Info(fmt.Sprintf("copying file %d", i))
+
+			if err := sc.Record("copied", i+1); err != nil {
+				return err
+			}
+
+			if failOnce && i == 1 {
+				failOnce = false
+
+				return errors.New("disk full")
+			}
+		}
+
+		return nil
+	}
+
+	plan, err := pipeline.NewPlan("sync", pipeline.EffectFunc("copy", copyFiles))
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	j := pipeline.MemoryJournal()
+
+	for range 2 {
+		_, err = pipeline.Run(context.Background(), plan, j, shown()...)
+		fmt.Println("error:", err)
+	}
+
+	// Output:
+	// ▶ sync
+	//     │ copy: [INFO] copying file 0
+	//     │ copy: [INFO] copying file 1
+	//   ✗ copy — disk full
+	// ✗ sync failed — sync/copy: disk full
+	// error: sync/copy: disk full
+	// ▶ sync
+	//     │ copy: [INFO] copying file 2
+	//   ✓ copy
+	// ✓ sync passed
+	// error: <nil>
+}

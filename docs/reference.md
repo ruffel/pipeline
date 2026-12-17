@@ -147,7 +147,9 @@ skip joined with a permanent error fails, as a skip joined with any failure
 does. A try that passes its timeout is tried again, as any failure is, unless
 it returned a permanent error. A failure handler's tries work the same way.
 
-`StepFunc` turns a plain function into a step with neither `Check` nor `Undo`.
+`StepFunc` turns a plain function into a step with neither `Check` nor `Undo`,
+and `EffectFunc`, `EnsureFunc` and `ObserveFunc` make a plan's step of one:
+`EffectFunc(name, run)` is `Effect(name, StepFunc(run))`.
 `StepFuncs{Run, Check, Undo}.Step()` builds a step from functions: `Run` is
 required, and the step has a `Check` or an `Undo` only if that field is set. A
 nil field is the same as a type without the method. `NewPlan` refuses a step
@@ -168,9 +170,13 @@ The `StepContext` is the step's way into the run:
   goes here. Each `Progress` report says when its task was first reported, so
   a viewer that joins late can show how long it has run.
 - `Record` stores a small value durably, and `Recorded` reads it from a later
-  step, a later attempt or an `Undo`. `RecordOnce` stores one only if the step
-  has none under that key yet, for a value that must be the first one seen,
-  such as what a setting was before the step changed it.
+  step, a later attempt or an `Undo`, by the path of the step that stored it.
+  `Load` reads the step's own: it is `Recorded(sc.Path(), …)`. Both decode the
+  value as JSON, and report whether there was one. A path that is not a step
+  of the plan, such as a mistyped one or a group's, is an error matching
+  `ErrUnknownPath`, never a value not recorded yet. `RecordOnce` stores one
+  only if the step has none under that key yet, for a value that must be the
+  first one seen, such as what a setting was before the step changed it.
 - `Item` records a result for one target of a step that fans out, such as one
   host, and `PreviousItems` reads them back on a later attempt. It is a record
   and no more: the run doesn't know which targets a step has, a failed item

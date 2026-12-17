@@ -116,8 +116,8 @@ import (
 
 func main() {
 	plan, err := pipeline.NewPlan("publish",
-		pipeline.Effect("style.css", pipeline.StepFunc(style)),
-		pipeline.Effect("index.html", pipeline.StepFunc(index)),
+		pipeline.EffectFunc("style.css", style),
+		pipeline.EffectFunc("index.html", index),
 	)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -156,8 +156,9 @@ $ go run .
 ```
 
 - **`NewPlan`** checks the plan and returns it. Nothing has run yet.
-- **`Effect`** marks a step that changes something. There are
-  [two other kinds](#three-kinds-of-step).
+- **`EffectFunc`** makes a step of a function, and marks it as one that
+  changes something. There are [two other kinds](#three-kinds-of-step), with
+  `EnsureFunc` and `ObserveFunc`.
 - **`Run`** runs the steps in order, stops at the first one that fails, and
   returns its error.
 - **The observer** shows the run. `NewPlainObserver` writes these lines, and
@@ -263,8 +264,9 @@ func (f file) Check(context.Context, *pipeline.StepContext) (bool, error) {
 }
 ```
 
-One type now serves both steps. Delete the two functions, the failure with
-them, and import `io/fs`:
+One type now serves both steps. `Effect` takes any step, where `EffectFunc`
+took a function. Delete the two functions, the failure with them, and import
+`io/fs`:
 
 ```go
 	plan, err := pipeline.NewPlan("publish",
@@ -840,7 +842,8 @@ it a `Check`.
 
 `Record` stores a small value in the journal, and `Recorded` reads it by the
 path of the step that stored it: from a later step, a later attempt, or an
-`Undo`.
+`Undo`. `Load` reads the step's own, and a path that is no step of the plan is
+an error, `ErrUnknownPath`, not a value never recorded.
 
 ```go
 func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
@@ -852,10 +855,10 @@ func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	return b.c.archive(ctx, archive)
 }
 
-// Undo reads what its own Run recorded.
+// Undo loads what its own Run recorded.
 func (b backup) Undo(_ context.Context, sc *pipeline.StepContext) error {
 	var archive string
-	if found, err := sc.Recorded(sc.Path(), "archive", &archive); err != nil || !found {
+	if found, err := sc.Load("archive", &archive); err != nil || !found {
 		return err
 	}
 

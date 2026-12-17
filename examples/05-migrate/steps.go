@@ -215,7 +215,7 @@ func (b backup) Undo(_ context.Context, sc *pipeline.StepContext) error {
 func (backup) archive(sc *pipeline.StepContext) (string, error) {
 	var archive string
 
-	_, err := sc.Recorded(sc.Path(), "archive", &archive)
+	_, err := sc.Load("archive", &archive)
 
 	return archive, err
 }
