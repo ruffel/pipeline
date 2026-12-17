@@ -22,9 +22,12 @@ type stepConfig struct {
 	opts   []pipeline.Option
 }
 
+// given is a value a step at path records, or, with none set, only that the
+// step is there.
 type given struct {
 	path, key string
 	value     any
+	none      bool
 }
 
 // Under runs the step inside the groups of parent, such as
@@ -40,10 +43,23 @@ func Under(parent string) StepOption {
 // test runs, so the step under test can read it with Recorded. The path must
 // be in the same plan as the step under test: it starts with the same group
 // as [Under]'s parent. The plan has no step at a path nothing is given for,
-// so Recorded refuses such a path with [pipeline.ErrUnknownPath].
+// so Recorded refuses such a path with [pipeline.ErrUnknownPath]; use [Ran]
+// for a step that is there but recorded nothing.
 func Given(path, key string, value any) StepOption {
 	return func(c *stepConfig) {
 		c.given = append(c.given, given{path: path, key: key, value: value})
+	}
+}
+
+// Ran has a step at path run before the step under test and record nothing,
+// so Recorded on it reports no value and no error, as it does in a real plan
+// for a step that ran without recording the key. Without it, or a [Given],
+// the plan has no step at path, and Recorded refuses it with
+// [pipeline.ErrUnknownPath]. The path must fit as Given's does. Giving the
+// same path values too is allowed: the step then records them.
+func Ran(path string) StepOption {
+	return func(c *stepConfig) {
+		c.given = append(c.given, given{path: path, none: true})
 	}
 }
 
@@ -92,8 +108,8 @@ type StepRun struct {
 
 // RunStep runs step on its own, as a real run would: Check before Run, with
 // its tries, timeout and output limits, against a new memory journal. It
-// returns what the step recorded. Steps given with [Given] run first, and
-// are left out of what it returns.
+// returns what the step recorded. Steps given with [Given] or [Ran] run
+// first, and are left out of what it returns.
 //
 // It fails tb if the step can't be run at all, such as when its name isn't
 // valid; a failure of the step itself is in [StepRun.Err].
@@ -242,7 +258,8 @@ func (r *StepRun) output(stream string) []string {
 type tree struct {
 	name     string
 	children []*tree
-	// A step: the step under test, or one that records given values.
+	// A step: the step under test, or one that records given values, which
+	// may be none if it was given with Ran.
 	step   *pipeline.StepNode
 	values []given
 }
@@ -349,6 +366,10 @@ func record(values []given) pipeline.StepFunc {
 		errs := make([]error, 0, len(values))
 
 		for _, v := range values {
+			if v.none {
+				continue
+			}
+
 			errs = append(errs, sc.Record(v.key, v.value))
 		}
 

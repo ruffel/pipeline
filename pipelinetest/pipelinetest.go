@@ -12,6 +12,11 @@
 //	require.NoError(t, r.Err)
 //	assert.Equal(t, []string{"restarting services on node1"}, r.Messages())
 //
+// The plan RunStep builds has a step only at the paths given to it, so
+// Recorded on any other path fails with [pipeline.ErrUnknownPath]. To test
+// the branch where an earlier step ran and recorded nothing, give its path
+// with [Ran]: Recorded on it then reports no value and no error.
+//
 // [CheckIdempotent] checks the contract every step must keep: a crash at any
 // point of its run, and a resume, still ends with the step passed. Give it a
 // function that makes a fresh fake system, which checks its final state in a
