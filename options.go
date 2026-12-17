@@ -16,9 +16,33 @@ import (
 //
 // A panic in OnEvent is recovered. That observer receives nothing more, and a
 // warning is recorded.
+//
+// An observer that delivers events later, on a goroutine of its own, should
+// also be a [Flusher].
 type Observer interface {
 	OnEvent(ctx context.Context, e Event)
 }
+
+// Flusher is an [Observer] that delivers events after OnEvent returns, such
+// as an [AsyncObserver]. [Run] and [Rollback] call Flush on each such
+// observer after the attempt's last event, and wait for it before they
+// return, for up to the time [WithFlushTimeout] gives. [Follow] does the same
+// before it returns.
+//
+// Flush waits until the events it was given have been delivered, or ctx is
+// done. An observer that hands events to another observer which is itself a
+// Flusher must flush that one too before it returns, as [AsyncObserver]
+// does; Run flushes only the observers it was given. The observer must keep
+// taking events afterwards: it may serve another run. Its error, and a
+// panic, are ignored.
+type Flusher interface {
+	Flush(ctx context.Context) error
+}
+
+// DefaultFlushTimeout is how long [Run], [Rollback] and [Follow] wait in all
+// for observers to flush. A healthy observer catches up far sooner; the
+// limit is there so a stuck one cannot keep the run's result from its caller.
+const DefaultFlushTimeout = 5 * time.Second
 
 // ObserverFunc adapts a function to [Observer].
 type ObserverFunc func(ctx context.Context, e Event)
@@ -70,6 +94,7 @@ type config struct {
 	planChange     PlanChange
 	stopper        *Stopper
 	controlPoll    time.Duration
+	flushTimeout   time.Duration
 
 	// outputBudget is MaxStepOutput, except in tests.
 	outputBudget int
@@ -89,10 +114,16 @@ func newConfig(opts []Option) config {
 		cfg.controlPoll = DefaultControlPoll
 	}
 
+	if cfg.flushTimeout == 0 {
+		cfg.flushTimeout = DefaultFlushTimeout
+	}
+
 	return cfg
 }
 
-// WithObservers adds observers to the run. Nil observers are ignored.
+// WithObservers adds observers to the run. Nil observers are ignored. Before
+// the attempt returns, it waits for those that are a [Flusher], such as an
+// [AsyncObserver], to deliver what they were given.
 func WithObservers(observers ...Observer) Option {
 	return func(c *config) {
 		for _, o := range observers {
@@ -100,6 +131,17 @@ func WithObservers(observers ...Observer) Option {
 				c.observers = append(c.observers, o)
 			}
 		}
+	}
+}
+
+// WithFlushTimeout sets how long the attempt waits in all, after its last
+// event, for observers that are a [Flusher] to catch up. Zero means
+// [DefaultFlushTimeout]; less than zero means it does not wait. The wait
+// does not end when the run's context is cancelled: a cancelled run's last
+// events matter most.
+func WithFlushTimeout(d time.Duration) Option {
+	return func(c *config) {
+		c.flushTimeout = d
 	}
 }
 
@@ -312,7 +354,15 @@ func WithStrictUndo() Option {
 // pieces. A line of [MaxRedactLine] bytes or more is replaced by a notice.
 //
 // Names, paths, labels, item IDs and recorded values are not redacted: they
-// must simply never be secret.
+// must simply never be secret. The function is not used to check them:
+// [StepContext.Record] and [StepContext.Item] refuse only the values of
+// input secrets, which the run knows.
+//
+// The function is given text as it is written. A secret in another form,
+// such as URL-encoded or escaped inside a JSON string, is caught only if
+// the function looks for that form too. In the data of an event it is given
+// each string decoded, but not the keys of objects, which are kept as they
+// are.
 //
 // The function is called from several goroutines, and must be safe for
 // that. If it panics, the text it was given is replaced whole.

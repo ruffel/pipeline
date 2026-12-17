@@ -27,6 +27,25 @@
 // it and name their element by its path below the group. Item results are rows
 // under their step, and the step's line counts them.
 //
+// The closing box lists what failed, what a cancel cut short, and the warnings
+// steps recorded, with [pipeline.StepContext.RecordWarning] or as items with
+// status [pipeline.ItemWarned], so they aren't lost far above it. An item
+// counts by its latest result. Warnings don't change the run's outcome:
+//
+//	╭──────────────────────────────────────╮
+//	│ Pipeline passed                      │
+//	│                                      │
+//	│ 2 warnings:                          │
+//	│   ! backup — snapshot is 40% larger  │
+//	│   ! packages: node3 — held back      │
+//	│                                      │
+//	│ Total time: 1m12s                    │
+//	╰──────────────────────────────────────╯
+//
+// An observer sees only the attempt it renders, so these are the warnings
+// recorded in that attempt. [pipeline.State.Warnings] lists every warning
+// that still stands, from earlier attempts as well.
+//
 // The observer writes as it is called. Wrap it in [pipeline.AsyncObserver] so
 // a slow or lost terminal cannot hold up a run, unless gates are answered at
 // the same terminal with [pipeline.StdinApprover]: called directly, the
@@ -37,6 +56,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,7 +81,33 @@ type Observer struct {
 	// cancelled is the steps a cancel cut short, which didn't fail on
 	// their own.
 	cancelled []string
+	// warnings is the warnings recorded in this attempt, in the order they
+	// were recorded.
+	warnings warningList
 }
+
+// warningList is the warnings recorded in an attempt, in the order they
+// were recorded.
+type warningList struct {
+	// list holds the warnings in the order they were recorded. An item's
+	// warning its next result replaced stays in it, marked gone, until
+	// enough are gone to compact it.
+	list []warning
+	// items finds an item's warning in list by its step's path and the
+	// item, so an item's result needs no search.
+	items map[itemKey]int
+	// gone counts the warnings in list that are marked gone.
+	gone int
+}
+
+// warning is a warning a step recorded, or an item whose latest result is
+// [pipeline.ItemWarned].
+type warning struct {
+	path, item, message string
+	gone                bool
+}
+
+type itemKey struct{ path, item string }
 
 // stepState is what the observer keeps about a step, or a group, while it
 // runs.
@@ -109,6 +155,8 @@ func New(w io.Writer, opts ...Option) *Observer {
 func (o *Observer) OnEvent(_ context.Context, e pipeline.Event) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+
+	o.warned(e)
 
 	switch e.Kind {
 	case pipeline.EventRunStarted, pipeline.EventPlanChanged:
@@ -174,6 +222,7 @@ func (o *Observer) runStarted(e pipeline.Event) {
 	o.steps = map[string]*stepState{}
 	o.failures = nil
 	o.cancelled = nil
+	o.warnings = warningList{}
 
 	lines := []string{o.r.NewStyle().Bold(true).Render("Pipeline: " + e.Path)}
 
@@ -206,8 +255,8 @@ func (o *Observer) runStarted(e pipeline.Event) {
 	o.box(lipgloss.Center, lines)
 }
 
-// runFinished writes the closing box: the outcome, what failed, and how
-// long the run took.
+// runFinished writes the closing box: the outcome, what failed, the
+// warnings recorded, and how long the run took.
 func (o *Observer) runFinished(e pipeline.Event) {
 	what := "Pipeline"
 	if o.rollback {
@@ -225,6 +274,9 @@ func (o *Observer) runFinished(e pipeline.Event) {
 		lines = append(lines, o.color(e.Error.Message, o.p.Error), "")
 	}
 
+	entries := o.warningEntries()
+	lines = append(lines, o.list(warnings(len(entries)), entries, "!", o.p.Warning)...)
+
 	if e.Outcome == pipeline.OutcomeStopped || e.Outcome == pipeline.OutcomeCancelled {
 		lines = append(lines, o.muted("Running it again resumes where it stopped."), "")
 	}
@@ -232,6 +284,122 @@ func (o *Observer) runFinished(e pipeline.Event) {
 	lines = append(lines, fmt.Sprintf("Total time: %s", time.Duration(e.DurationMs)*time.Millisecond))
 
 	o.box(lipgloss.Left, lines)
+}
+
+// warned applies an event to the warnings: it keeps a warning a step
+// recorded, and an item's latest result, and drops those that no longer
+// stand: of a step a rollback undid, or beneath a group its recovery
+// handler resets. A run's start, which starts them afresh, clears them in
+// runStarted.
+func (o *Observer) warned(e pipeline.Event) {
+	// Only a step records a warning.
+	if e.Path == "" {
+		return
+	}
+
+	ws := &o.warnings
+
+	switch e.Kind { //nolint:exhaustive // Only these change what stands.
+	case pipeline.EventWarning:
+		ws.list = append(ws.list, warning{path: e.Path, message: e.Message})
+	case pipeline.EventItem:
+		key := itemKey{e.Path, e.Item}
+
+		if i, ok := ws.items[key]; ok {
+			ws.list[i].gone = true
+			ws.gone++
+			delete(ws.items, key)
+		}
+
+		if e.ItemStatus == pipeline.ItemWarned {
+			if ws.items == nil {
+				ws.items = map[itemKey]int{}
+			}
+
+			ws.items[key] = len(ws.list)
+			ws.list = append(ws.list, warning{path: e.Path, item: e.Item, message: e.Message})
+		}
+
+		if ws.gone > len(ws.list)/2 {
+			ws.drop(nil)
+		}
+	case pipeline.EventUndoFinished:
+		if e.Outcome == pipeline.OutcomeUndone {
+			ws.drop(func(w warning) bool { return w.path == e.Path })
+		}
+	case pipeline.EventGroupReset:
+		ws.drop(func(w warning) bool { return strings.HasPrefix(w.path, e.Path+"/") })
+	}
+}
+
+// drop removes the warnings marked gone, and those gone says no longer
+// stand, if it is not nil, and finds the items' warnings again.
+func (ws *warningList) drop(gone func(warning) bool) {
+	ws.list = slices.DeleteFunc(ws.list, func(w warning) bool { return w.gone || gone != nil && gone(w) })
+	ws.gone = 0
+	clear(ws.items)
+
+	for i, w := range ws.list {
+		if w.item != "" {
+			ws.items[itemKey{w.path, w.item}] = i
+		}
+	}
+}
+
+// standing returns the warnings that stand, in the order they were
+// recorded.
+func (ws *warningList) standing() []warning {
+	if ws.gone > 0 {
+		ws.drop(nil)
+	}
+
+	return ws.list
+}
+
+// warningEntries is the closing box's entries for the warnings recorded.
+// A warned item's ID is kept on one line: an entry's lines after the first
+// are its message's.
+func (o *Observer) warningEntries() []string {
+	standing := o.warnings.standing()
+	entries := make([]string, 0, len(standing))
+
+	for _, w := range standing {
+		entry := o.layout.below(w.path)
+		if w.item != "" {
+			entry += ": " + oneLine(w.item)
+		}
+
+		entries = append(entries, entry+dash(w.message))
+	}
+
+	return entries
+}
+
+// oneLine joins the lines of s with "; ", leaving out empty ones, as the
+// core's plain observer does.
+func oneLine(s string) string {
+	if !strings.Contains(s, "\n") {
+		return s
+	}
+
+	var parts []string
+
+	for l := range strings.Lines(s) {
+		if l = strings.TrimSpace(l); l != "" {
+			parts = append(parts, l)
+		}
+	}
+
+	return strings.Join(parts, "; ")
+}
+
+// warnings is the heading of the closing box's warnings.
+func warnings(n int) string {
+	if n == 1 {
+		return "1 warning:"
+	}
+
+	return fmt.Sprintf("%d warnings:", n)
 }
 
 // list is a heading and its entries for the closing box, or nothing if

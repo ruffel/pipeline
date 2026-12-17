@@ -1,0 +1,53 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/pipelinetest"
+)
+
+// The README's "Testing" shows these two tests whole.
+
+func TestFile_WritesTheFile(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "index.html")
+
+	r := pipelinetest.RunStep(t, pipeline.Effect("index.html", file{path, "<h1>hello</h1>\n"}))
+	if r.Err != nil {
+		t.Fatal(r.Err)
+	}
+
+	if got := r.Messages(); !slices.Equal(got, []string{"writing " + path}) {
+		t.Errorf("messages %q", got)
+	}
+
+	if got, _ := os.ReadFile(path); string(got) != "<h1>hello</h1>\n" { //nolint:gosec // A file the test made.
+		t.Errorf("index.html holds %q", got)
+	}
+}
+
+func TestFile_SurvivesACrash(t *testing.T) {
+	t.Parallel()
+
+	pipelinetest.CheckIdempotent(t, func(t *testing.T) string {
+		t.Helper()
+
+		dir := t.TempDir()
+
+		// Once the resumed run has passed, the file is as it should be.
+		t.Cleanup(func() {
+			if got, _ := os.ReadFile(filepath.Join(dir, "index.html")); string(got) != "<h1>hello</h1>\n" { //nolint:gosec // A file the test made.
+				t.Errorf("index.html holds %q", got)
+			}
+		})
+
+		return dir
+	}, func(dir string) pipeline.StepNode {
+		return pipeline.Effect("index.html", file{filepath.Join(dir, "index.html"), "<h1>hello</h1>\n"})
+	})
+}

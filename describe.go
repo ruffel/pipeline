@@ -13,6 +13,7 @@ import (
 //	├── prechecks (parallel, limit 8, continue on error)
 //	│   └── ring (observe)
 //	├── backup (effect, check, undo) — Snapshot the data directory
+//	├── packages (effect, 3 tries, 10s apart, timeout 2m0s)
 //	└── node1
 //	    └── maintenance (ensure, until node1 passes)
 //
@@ -20,6 +21,9 @@ import (
 // applies it again only until its group has passed, because a group that
 // passed is skipped whole. An Ensure step at the root has no such mark, and
 // is applied on every attempt.
+//
+// A step's tries show with the wait between them, and its timeout is the
+// bound on each try and on Undo.
 //
 // Describe of a nil plan, or one not made by [NewPlan] or
 // [NewPlanFromGroup], is empty.
@@ -126,9 +130,7 @@ func describeNotes(n *node) []string {
 			notes = append(notes, "irreversible")
 		}
 
-		if n.tries > 1 {
-			notes = append(notes, fmt.Sprintf("%d tries", n.tries))
-		}
+		notes = append(notes, retryNotes(n)...)
 	case KindGate:
 		notes = append(notes, string(n.kind))
 
@@ -206,4 +208,25 @@ func nodeFromSpec(spec NodeSpec) *node {
 	}
 
 	return n
+}
+
+// retryNotes says how many tries a step has, how long it waits between
+// them, and how long each may take.
+func retryNotes(n *node) []string {
+	var notes []string
+
+	if n.tries > 1 {
+		tries := fmt.Sprintf("%d tries", n.tries)
+		if n.backoff > 0 {
+			tries += fmt.Sprintf(", %s apart", n.backoff)
+		}
+
+		notes = append(notes, tries)
+	}
+
+	if n.timeout > 0 {
+		notes = append(notes, fmt.Sprintf("timeout %s", n.timeout))
+	}
+
+	return notes
 }

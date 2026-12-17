@@ -451,3 +451,15 @@ func TestFollow_ResultWhenTheRunnerIsGoneOrTheViewerLeaves(t *testing.T) {
 	assert.Empty(t, empty.Attempts)
 	assert.Equal(t, pipeline.StatusNotReached, empty.Element("p/a").Status)
 }
+
+func TestFollow_WaitsForAnAsyncObserver(t *testing.T) {
+	t.Parallel()
+
+	path := journalPath(t)
+	written := runToFile(t, path, mustPlan(t, pipeline.Effect("a", chatty("hello"))))
+
+	view := &slow{}
+	require.NoError(t, followErr(pipeline.Follow(t.Context(), path, fast(pipeline.FollowOptions{}),
+		pipeline.NewAsyncObserver(view, 0))))
+	assert.Equal(t, written, view.all(), "everything is delivered before Follow returns")
+}

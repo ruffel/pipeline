@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -89,6 +90,20 @@ func (o *JSONObserver) Err() error {
 //
 //	✗ upgrade cancelled — upgrade/apply: context deadline exceeded; pipeline: the run was stopped (2s)
 //
+// The run's last line is followed by the warnings its steps recorded, with
+// [StepContext.RecordWarning] or as items with status [ItemWarned], if
+// there are any, so they aren't lost far above it. An item counts by its
+// latest result. They don't change the run's outcome:
+//
+//	✓ upgrade passed (2.3s)
+//	! 2 warnings
+//	  backup — the snapshot is larger than the last one
+//	  packages: node3 — held back at 2.3
+//
+// An observer sees only the attempt it watches, so these are the warnings
+// recorded in that attempt. [State.Warnings] lists every warning that still
+// stands, from earlier attempts as well.
+//
 // Write errors are ignored.
 type PlainObserver struct {
 	mu           sync.Mutex
@@ -99,6 +114,9 @@ type PlainObserver struct {
 	// names holds what to call each element that is not called by the last
 	// segment of its path.
 	names map[string]string
+	// warnings holds the warnings recorded in this attempt, in the order
+	// they were recorded.
+	warnings warnings
 }
 
 // NewPlainObserver returns a PlainObserver writing to w.
@@ -113,11 +131,14 @@ func (o *PlainObserver) OnEvent(_ context.Context, e Event) {
 
 	indent := strings.Repeat("  ", strings.Count(e.Path, "/"))
 
+	o.warnings.note(e)
+
 	switch e.Kind {
 	case EventRunStarted, EventPlanChanged:
 		o.started(e)
 	case EventRunFinished:
 		o.printf("%s %s %s%s%s\n", mark(e.Outcome), e.Path, o.ended(e.Outcome), errorText(e.Error), elapsed(e.DurationMs))
+		o.warned()
 	case EventGroupStarted:
 		o.printf("%s▶ %s%s\n", indent, o.name(e.Path), o.description(e.Path))
 	case EventGroupReset:
@@ -163,6 +184,7 @@ func (o *PlainObserver) started(e Event) {
 
 	o.root = e.Path
 	o.rollback = e.Rollback
+	o.warnings = warnings{}
 	o.capture(e.Plan)
 
 	rollback := ""
@@ -171,6 +193,125 @@ func (o *PlainObserver) started(e Event) {
 	}
 
 	o.printf("▶ %s%s%s\n", e.Path, rollback, o.description(e.Path))
+}
+
+// warned writes the warnings recorded in this attempt, after the run's last
+// line, one line each.
+func (o *PlainObserver) warned() {
+	standing := o.warnings.standing()
+	if len(standing) == 0 {
+		return
+	}
+
+	o.printf("! %s\n", count(len(standing), "warning"))
+
+	for _, w := range standing {
+		path := strings.TrimPrefix(w.path, o.root+"/")
+		if w.item != "" {
+			path += ": " + oneLine(w.item)
+		}
+
+		o.printf("  %s%s\n", path, dash(oneLine(w.message)))
+	}
+}
+
+// warnings is what an observer keeps of the warnings recorded in the attempt
+// it watches, in the order they were recorded, as [State] keeps them: a
+// step's warnings, and its items whose latest result is [ItemWarned].
+type warnings struct {
+	// list holds the warnings in the order they were recorded. An item's
+	// warning its next result replaced stays in it, marked gone, until
+	// enough are gone to compact it.
+	list []warning
+	// items finds an item's warning in list by its step's path and the
+	// item, so an item's result needs no search.
+	items map[itemKey]int
+	// gone counts the warnings in list that are marked gone.
+	gone int
+}
+
+type warning struct {
+	path, item, message string
+	gone                bool
+}
+
+type itemKey struct{ path, item string }
+
+// note applies an event to the warnings: it keeps a warning a step
+// recorded, and an item's latest result, and drops those that no longer
+// stand: of a step a rollback undid, or beneath a group its recovery
+// handler resets.
+func (ws *warnings) note(e Event) {
+	// Only a step records a warning.
+	if e.Path == "" {
+		return
+	}
+
+	switch e.Kind { //nolint:exhaustive // Only these change what stands.
+	case EventWarning:
+		ws.list = append(ws.list, warning{path: e.Path, message: e.Message})
+	case EventItem:
+		key := itemKey{e.Path, e.Item}
+
+		if i, ok := ws.items[key]; ok {
+			ws.list[i].gone = true
+			ws.gone++
+			delete(ws.items, key)
+		}
+
+		if e.ItemStatus == ItemWarned {
+			if ws.items == nil {
+				ws.items = map[itemKey]int{}
+			}
+
+			ws.items[key] = len(ws.list)
+			ws.list = append(ws.list, warning{path: e.Path, item: e.Item, message: e.Message})
+		}
+
+		if ws.gone > len(ws.list)/2 {
+			ws.drop(nil)
+		}
+	case EventUndoFinished:
+		if e.Outcome == OutcomeUndone {
+			ws.drop(func(w warning) bool { return w.path == e.Path })
+		}
+	case EventGroupReset:
+		ws.drop(func(w warning) bool { return strings.HasPrefix(w.path, e.Path+"/") })
+	}
+}
+
+// drop removes the warnings marked gone, and those gone says no longer
+// stand, if it is not nil, and finds the items' warnings again.
+func (ws *warnings) drop(gone func(warning) bool) {
+	ws.list = slices.DeleteFunc(ws.list, func(w warning) bool { return w.gone || gone != nil && gone(w) })
+	ws.gone = 0
+	clear(ws.items)
+
+	for i, w := range ws.list {
+		if w.item != "" {
+			ws.items[itemKey{w.path, w.item}] = i
+		}
+	}
+}
+
+// standing returns the warnings that stand, in the order they were
+// recorded.
+func (ws *warnings) standing() []warning {
+	if ws.gone > 0 {
+		ws.drop(nil)
+	}
+
+	return ws.list
+}
+
+// count says how many of something there are, such as "1 warning" or
+// "2 warnings".
+func count(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+
+	return fmt.Sprintf("%d %ss", n, what)
 }
 
 // listed names what a change of plan added or removed, if anything.

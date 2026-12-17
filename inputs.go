@@ -48,11 +48,17 @@ const minMaskedSecret = 4
 // event data. Output is recorded a line at a time, so each line of a secret
 // that spans several, such as a private key, is masked as well.
 //
+// A value given to [StepContext.Record], an item's ID, a label and a path
+// are stored as they are, never masked, so none of them may be secret.
+// Record and Item refuse a key, value or ID that holds the value of an
+// input Secret, one long enough to be masked, and Record refuses a value
+// that holds a Secret itself, which would come back empty. Both return an
+// error matching [ErrSecretRecorded].
+//
 // Only the secrets among the inputs are known to the run. One that a step
 // makes or reads while it runs, such as a generated password or a token in
 // a command's output, is masked only where a [WithRedactor] function
-// catches it. And nothing masks a value given to [StepContext.Record], an
-// item's ID, a label or a path: none of them may be secret.
+// catches it, and nothing stops a step recording it.
 //
 // Two Secrets made separately are not equal under ==, whatever they hold.
 // Compare what Reveal returns.
@@ -238,11 +244,22 @@ func secretsIn(v any) ([]string, error) {
 	return slices.Compact(masks), nil
 }
 
+// holdsSecretType reports whether a Secret is anywhere in v, set or not,
+// including as a map key and in fields that JSON leaves out.
+func holdsSecretType(v any) bool {
+	w := secretWalk{visited: map[visit]bool{}}
+	err := w.walk(reflect.ValueOf(v))
+
+	return err != nil || w.any
+}
+
 // secretWalk finds every Secret reachable from a value. It has no depth
 // limit, so nothing is left unchecked; it visits each pointer, map and slice
 // once, so inputs that point back at themselves end.
 type secretWalk struct {
-	found   []string
+	found []string
+	// any is set by any Secret, empty or not.
+	any     bool
 	visited map[visit]bool
 }
 
@@ -259,6 +276,8 @@ func (w *secretWalk) walk(v reflect.Value) error {
 	}
 
 	if v.Type() == reflect.TypeFor[Secret]() {
+		w.any = true
+
 		if p := v.Field(0); !p.IsNil() {
 			w.found = append(w.found, p.Elem().String())
 		}
@@ -311,7 +330,8 @@ func (w *secretWalk) seen(v reflect.Value) bool {
 }
 
 // valuesIn returns the values directly inside v: what a pointer or interface
-// holds, a struct's fields, and the elements of a slice, array or map.
+// holds, a struct's fields, the elements of a slice or array, and the keys
+// and values of a map.
 func valuesIn(v reflect.Value) []reflect.Value {
 	var inner []reflect.Value
 
@@ -330,7 +350,7 @@ func valuesIn(v reflect.Value) []reflect.Value {
 		}
 	case reflect.Map:
 		for _, k := range v.MapKeys() {
-			inner = append(inner, v.MapIndex(k))
+			inner = append(inner, k, v.MapIndex(k))
 		}
 	}
 

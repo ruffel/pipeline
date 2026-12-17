@@ -80,6 +80,9 @@ core change first, then point it at a released core with
     or none for a change across the repo.
   - Add `!` after the scope, as in `feat(core)!:`, for a change a working
     tool has to act on.
+    The API Compatibility check lists what a pull request changes in each
+    module's exported API in its job summary, and flags an incompatible
+    change, which needs the `!` too.
 - Add tests for behaviour changes; event-sequence assertions preferred.
 - The title is the changelog entry. A workflow labels each pull request
   from its title (`.github/pr-label.sh`), and the labels decide its section
