@@ -246,7 +246,13 @@ details are encoded as JSON, up to 4 KiB, and their strings redacted as a
 message is; details that can't be encoded, are too large, or hold an input
 secret in a key or a number are left out. A method that panics leaves the
 failure without what it would have given; the failure itself is always
-recorded. A group's and a run's error don't repeat their steps' codes: each
+recorded. Whatever is left out, a `warn` message at the same path, just
+before the event that records the failure, says why, such as
+`error code dropped: not a valid code (…)`,
+`error details dropped: 5120 bytes encoded, over the 4096 limit`,
+`error details dropped: would show an input secret` or
+`error details dropped: could not be encoded: …`. It never holds the code or
+the details, and one about a failed item names the item. A group's and a run's error don't repeat their steps' codes: each
 step's own event has them.
 
 `StepFunc` turns a plain function into a step with neither `Check` nor `Undo`,

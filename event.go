@@ -194,7 +194,10 @@ const (
 // closer to the outside wins over one it wraps. An empty code or nil details
 // count as none, and the search goes on; a code or details that can't be
 // recorded, or an ErrorCode or ErrorDetails that panics, leave the failure
-// recorded without one.
+// recorded without one. The run then says why, in a [LevelWarn] message at
+// the event's path just before it, such as "error code dropped: not a valid
+// code (...)" or "error details dropped: would show an input secret". The
+// message never holds the code or the details themselves.
 //
 // The search stops at a [*StepError]. A group's error and a run's join their
 // failed steps', which record their codes and details on their own events:
@@ -213,6 +216,10 @@ type ErrorInfo struct {
 	// Permanent marks an error that is or wraps a [*PermanentError]: the
 	// step was not tried again.
 	Permanent bool `json:"permanent,omitempty"`
+
+	// Why the error's code or details were left out, until the event is
+	// written and a message says so. Strings, so ErrorInfo stays comparable.
+	codeDropped, detailsDropped string
 }
 
 // Level is the severity of a message event.

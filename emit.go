@@ -34,12 +34,17 @@ func (r *runner) emitLocked(e Event) error {
 		return ErrStopped
 	}
 
-	e.Run, e.V = r.id, r.version
-	if e.TS.IsZero() {
-		e.TS = r.clock.Now().UTC()
+	redacted, err := r.noteDropped(r.redact.event(e))
+	if err != nil {
+		return err
 	}
 
-	stored, err := r.journal.append(r.redact.event(e))
+	redacted.Run, redacted.V = r.id, r.version
+	if redacted.TS.IsZero() {
+		redacted.TS = r.clock.Now().UTC()
+	}
+
+	stored, err := r.journal.append(redacted)
 	if err != nil {
 		r.fatal = err
 		r.cancel(r.fatal)
@@ -62,6 +67,27 @@ func (r *runner) emitLocked(e Event) error {
 	// Delivering may have written warnings about panicking observers; if one
 	// of those writes failed, the journal is broken and the caller must stop.
 	return r.fatal
+}
+
+// noteDropped writes, before e, a warning for each part of e's error that
+// was left out: its code or its details, which redaction may have dropped
+// too. It returns e without the notes.
+func (r *runner) noteDropped(e Event) (Event, error) {
+	var notes []string
+
+	e.Error, notes = e.Error.takeDropped()
+
+	for _, note := range notes {
+		if e.Kind == EventItem {
+			note = fmt.Sprintf("item %q: %s", e.Item, note)
+		}
+
+		if err := r.emitLocked(Event{Kind: EventMessage, Level: LevelWarn, Path: e.Path, Message: note}); err != nil {
+			return e, err
+		}
+	}
+
+	return e, nil
 }
 
 // deliver hands e to every observer, dropping any that panic and recording
