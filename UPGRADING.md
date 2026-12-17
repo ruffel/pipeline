@@ -3,6 +3,159 @@
 What each release changes for a tool built on the one before, newest first.
 [Stability](./README.md#stability) says what is kept between releases.
 
+## Upgrading from v0.7.0
+
+v0.8.0 adds to the API. It changes three things a working tool can see:
+
+- **`FollowOptions` is no longer comparable** (#217). It holds a slice now,
+  `HistoryInclude`, so code that compares two with `==`, or uses one as a map
+  key, no longer compiles. Compare the fields it needs instead.
+- **`DescribeState` and the plain observer say more** (#220, #227, #228). An
+  attempt that was interrupted says what it was in the middle of, as
+  `interrupted during upgrade/node1/packages`, where it said `interrupted`.
+  With nothing in flight it still says `interrupted`. An error with a code
+  shows it after the message, as `ssh: handshake failed [SSH_AUTH_FAILED]`, in
+  `DescribeState` and on the plain observer's lines. An error has a code if
+  anything in its chain has an `ErrorCode() string` method, and some
+  libraries' errors already do. An attempt that `WithStopAfter` stopped says
+  `asked to stop after upgrade/prechecks`, and the plain observer writes
+  `■ stop requested after upgrade/prechecks; running steps will finish`.
+  Update tests that compare that text.
+- **The journal has new values** (#222, #225, #227, #228). A tool that reads
+  the events, or switches over their values, must handle them all:
+  - the reason `condition`, `ReasonCondition`, on a `step.finished` or
+    `group.finished` that a `SkipWhen` condition skipped, with no started
+    event before it;
+  - `stop-after` as a `stop.requested` event's `by`, with the full path of the
+    element it stopped after as `who`;
+  - `noUndo` and `skipWhen` on a node of the plan, `NodeSpec.NoUndo` and
+    `NodeSpec.SkipWhen`;
+  - `code`, `details` and `permanent` in an `error`, `ErrorInfo.Code`,
+    `ErrorInfo.Details` and `ErrorInfo.Permanent`;
+  - `error` on an `item` event, for a failed item recorded with `Items.Add`,
+    which `ItemState.Error` has.
+
+  There is no new schema version, so v0.7.0 reads a journal v0.8.0 wrote. It
+  ignores the new fields, and reads a skip on a condition as a skip that
+  leaves the element as it was, which it is. But it doesn't know `NoUndo`, so
+  its `Rollback` with `WithStrictUndo` refuses a step marked with it. Upgrade
+  every tool that rolls back before marking a step `NoUndo`.
+
+And things worth adopting, for writing steps:
+
+- **`sc.Items()` collects a fan-out step's results** (#216).
+  `items.Add(id, err, msg)` records the target as passed, or as failed with
+  the error, and keeps the error as `"id: err"`, which `errors.Is` and
+  `errors.As` still see through. `Warn` and `Skip` don't fail the step, and
+  each method has a `…With` form that adds data. `return items.Err()` fails
+  the step if a target failed or a result couldn't be recorded. It is safe to
+  share between goroutines. Use it in place of a loop that records items and
+  joins their errors by hand.
+- **`sc.Heartbeat(key, interval, fn)` says a silent call is still running**
+  (#219). It calls `fn`, and until `fn` returns reports `still running (1m0s)`
+  as progress on `key` every interval, timed on the run's `Clock`. It returns
+  `fn`'s error unchanged. Wrap a call that can block for minutes with no
+  output, so it can be told from a hung one.
+- **`sc.Logger()` gives a library that logs a `*slog.Logger`** (#218). Its
+  records are the step's messages, redacted as `Info` and `Warn` are: Debug is
+  dropped, Info is an `info` message, and Warn and Error are `warn` messages.
+  An Error record doesn't fail the step.
+- **`Record[T]` declares a recorded value once** (#223), with its key, the
+  step that owns it and its type:
+  `pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}`.
+  `Store` and `StoreOnce` refuse any step but the owner with the new
+  `ErrNotOwner`, `Load` reads it from any step, and `FromState` from a
+  `State`, for a status command. With no `Step` it is private to the step
+  that uses it, as `sc.Load` is: the
+  [reference](./docs/reference.md#typed-recorded-values-and-inputs) uses a
+  `Record[bool]` as a latch, so a step does an irreversible part of its work
+  only once. `InputsOf[T](sc)` is `sc.Inputs().(T)` that also accepts inputs
+  given as a `*T`, and `DecodeInputsOf[T](st)` is `State.DecodeInputs` into a
+  new `T`.
+- **`WrapWith(inner, StepHooks{Run, Check, Undo})` wraps all three** (#221).
+  Each hook runs in place of `inner`'s method, with that method as `next`. The
+  result has a `Check` or an `Undo` only if `inner` has one, and a hook for a
+  method `inner` lacks is never called, so one `StepHooks` can wrap every step
+  of a plan. `Wrap(inner, run)` is `WrapWith(inner, StepHooks{Run: run})`.
+
+For plans and runs:
+
+- **`NoUndo(reason)` marks a step with nothing of its own to undo** (#222),
+  such as an edit inside a directory that an earlier step archived and its
+  `Undo` restores whole. `WithStrictUndo` lets it through, and a rollback
+  leaves it as it leaves a step with no `Undo`, after a message with the
+  reason. Use it in place of an `Undo` that does nothing, which records the
+  step undone before its work is. `NewPlan` refuses an empty reason, and the
+  mark on an `Observe` step, a step with an `Undo` and an `Irreversible` one.
+  `Describe` shows `no undo: <reason>`.
+- **`SkipWhen` keeps a precheck from blocking every resume** (#225). An
+  `Observe` step, or a group of nothing but those with no failure handler,
+  runs on every attempt, so a check that holds only before the work starts
+  fails every resume once the work has begun. `SkipWhen(cond)` skips it when
+  `cond` says so, asked each time an attempt reaches it. Its `SkipContext`
+  reads `Prior`, `Recorded`, `Inputs`, `Attempt`, `Labels` and `Path`, and
+  changes nothing. The skip is recorded with `ReasonCondition`, after a
+  message with the reason, and isn't a pass. `NewPlan` refuses it anywhere
+  else, and in or on a `DrainOnStop` group. It isn't part of the plan's
+  fingerprint, so a fixed build can add one to resume a journal stuck on its
+  checks. `Describe` marks such an element `conditional`.
+- **`WithStopAfter(path)` stops a run after an element** (#228), for a staged
+  `--stop-after prechecks`, or a test that stops after each element in turn.
+  Once the step or group at `path`, in full or from below the root, finishes
+  as passed or skipped, the run stops gracefully before its group goes on. A
+  run with the same option stops there again; one without it carries on.
+  `Run` refuses a path it can't stop after, such as an unknown one, the root,
+  a gate or a failure handler, with `ErrBadStopAfter` and a nil `Result`, and
+  writes nothing. `Rollback` refuses the option. Use it in place of an
+  observer that calls `Stopper.Stop` on `step.finished`, which races with what
+  starts next.
+- **`StoppedCleanly(res, err)` tells a clean stop from the rest** (#228). It
+  is true only for an attempt that was stopped with nothing else wrong: not
+  for a stop that also found a failure, a cancel, a failure or a pass. Use it
+  where `errors.Is(err, pipeline.ErrStopped)` was taken to mean the stop went
+  as asked.
+
+For errors:
+
+- **A failure records its error's code and details** (#227). An error with
+  an `ErrorCode() string` method, an `ErrorCoder`, has a stable code such as
+  `SSH_AUTH_FAILED` recorded in `ErrorInfo.Code`, and one with an
+  `ErrorDetails() any` method, an `ErrorDetailer`, its details as JSON in
+  `ErrorInfo.Details`. That is a `DetailsJSON`, read with `Decode(&v)` or
+  `Raw()`. Each is found through wrapping and joins, the outermost winning, on
+  a step's error, an `Undo`'s and a failed item's. A code is up to
+  `MaxErrorCodeBytes`, 64, of ASCII letters, digits and `_-.:/`, and details
+  are up to `MaxErrorDetailsBytes`, 4 KiB, with their strings redacted. One
+  that is invalid, or would show a secret, is left out. Give an operator's
+  tool a code to act on, not a message to parse.
+- **`ErrorInfo.Permanent` marks a failure wrapped with `Permanent`** (#227),
+  so a viewer can show that the step wasn't tried again.
+
+For watching a run:
+
+- **`FollowOptions.HistoryInclude` keeps chosen kinds in a late viewer's
+  history** (#217). With `HistoryLifecycle`, `Follow` replays the kinds it
+  lists too, such as `EventCustom` and `EventStepRetry`, and still passes
+  over old output without decoding it. Use it in place of `HistoryAll` for a
+  viewer that shows custom events or counts retries.
+- **`NewSlogObserver(logger, SlogOptions{})` logs a run through `log/slog`**
+  (#226). Each event is a record at the event's time, with attributes such as
+  `run`, `path`, `outcome` and `error`: failures at Error, and retries,
+  warnings and stopped runs at Warn. Output, progress and recorded values
+  are left out unless `SlogOptions` asks for them, and recorded values
+  aren't redacted. Use it in place of an `ObserverFunc` that switches over
+  every kind, and wrap it in `NewAsyncObserver` if the handler can block.
+- **A status or approve command has three new helpers** (#220).
+  `State.WaitingGates()` returns the gates the latest attempt waits at, in
+  plan order, so an approve command can release the only one without being
+  told which. `AttemptState.InFlight` lists the steps and gates an attempt
+  started and didn't finish, and an interrupted attempt keeps them; journals
+  written before have it too. `NodeSpec.Element(path)` finds an element
+  anywhere in a spec, failure handlers included, as `st.Plan.Element(path)`
+  or `p.Spec().Element(path)`.
+
+Journals written by v0.7.0 are read as before.
+
 ## Upgrading from v0.6.1
 
 v0.7.0 changes eight things a working tool can see:

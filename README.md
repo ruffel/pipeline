@@ -875,7 +875,8 @@ finish. `CancelOnError` cancels them too, and `ContinueOnError` runs every
 child and fails at the end.
 
 On a resume, a group that passed is skipped whole, with one exception: a group
-that holds nothing but `Observe` steps, like `prechecks`, always runs again.
+that holds nothing but `Observe` steps, like `prechecks`, runs again, unless a
+condition skips it, as the next section shows.
 
 ### Prechecks on a resume
 
@@ -1378,8 +1379,9 @@ Three of them are easy to misread:
   process that started the element died part-way, and the next `Run` picks it
   up. The same goes for an attempt whose `Outcome` is empty.
 - **`skipped` usually means done.** The reasons `done`, `earlier-attempt` and
-  `settled` say the work was already complete. Any other reason says the run or
-  the group ended before the element was reached. `ElementState.Done` gives the
+  `settled` say the work was already complete, and `condition` that a
+  `SkipWhen` condition skipped a check. Any other reason says the run or the
+  group ended before the element was reached. `ElementState.Done` gives the
   answer either way.
 - **`not-reached` after a rollback means undone.** A step that a rollback
   undoes goes back to `not-reached`, ready to run again. A step whose `Undo`
