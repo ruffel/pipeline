@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/muesli/termenv v0.16.0
-	github.com/ruffel/pipeline v0.8.0
+	github.com/ruffel/pipeline v0.9.0
 	github.com/stretchr/testify v1.12.1
 )
 
