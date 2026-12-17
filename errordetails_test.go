@@ -158,7 +158,7 @@ func TestErrorInfo_NotRepeatedOnTheGroupOrTheRun(t *testing.T) {
 		require.NotNil(t, e.Error, "%s", e.Kind)
 		assert.Contains(t, e.Error.Message, "ssh: handshake failed", "%s", e.Kind)
 		assert.Empty(t, e.Error.Code, "%s", e.Kind)
-		assert.Nil(t, e.Error.Details, "%s", e.Kind)
+		assert.Empty(t, e.Error.Details, "%s", e.Kind)
 		assert.False(t, e.Error.Permanent, "%s", e.Kind)
 	}
 }
@@ -234,7 +234,7 @@ func TestErrorInfo_AnInvalidCodeIsLeftOut(t *testing.T) {
 			info, _ := errDetailRun(t, codedError{code: code, err: &sshAuthError{host: "h"}})
 
 			assert.Empty(t, info.Code, "a code that can't be recorded decides: there is none")
-			assert.NotNil(t, info.Details)
+			assert.NotEmpty(t, info.Details)
 		})
 	}
 
@@ -259,7 +259,7 @@ func TestErrorInfo_DetailsThatCantBeRecorded(t *testing.T) {
 
 			assert.Equal(t, "boom", info.Message, "the failure is recorded")
 			assert.Equal(t, "C", info.Code)
-			assert.Nil(t, info.Details)
+			assert.Empty(t, info.Details)
 			assert.Equal(t, pipeline.StatusFailed, out.state.Element("p/a").Status)
 		})
 	}
@@ -279,13 +279,13 @@ func TestErrorInfo_PanickingMethods(t *testing.T) {
 
 	info, _ = errDetailRun(t, panickyError{inDetails: true})
 	assert.Equal(t, "PANICKY", info.Code)
-	assert.Nil(t, info.Details)
+	assert.Empty(t, info.Details)
 
 	// A panic decides: an inner error's code is not taken in its place.
 	info, _ = errDetailRun(t, fmt.Errorf("w: %w", errors.Join(panickyError{inCode: true, inDetails: true},
 		&sshAuthError{host: "h"})))
 	assert.Empty(t, info.Code)
-	assert.Nil(t, info.Details)
+	assert.Empty(t, info.Details)
 }
 
 func TestErrorInfo_DetailsAndCodeAreRedacted(t *testing.T) {
@@ -309,7 +309,7 @@ func TestErrorInfo_DetailsAndCodeAreRedacted(t *testing.T) {
 	}}, inputs)
 
 	assert.Empty(t, info.Code)
-	assert.Nil(t, info.Details)
+	assert.Empty(t, info.Details)
 
 	for _, e := range append(out.events, out2.events...) {
 		line, err := json.Marshal(e)
@@ -482,6 +482,53 @@ func TestErrorInfo_ShownWithTheMessage(t *testing.T) {
 	assert.Contains(t, b.String(), "✗ a — connect: ssh: handshake failed with node7 [SSH_AUTH_FAILED]")
 }
 
+// ErrorInfo stays comparable: a map key must be, as == needs.
+var _ = map[pipeline.ErrorInfo]bool{}
+
+// Details are written as the JSON value they hold, not as a string, and read
+// back as they were written.
+func TestDetailsJSON_IsWrittenAsItsValue(t *testing.T) {
+	t.Parallel()
+
+	info := pipeline.ErrorInfo{Kind: pipeline.ErrorPlain, Message: "m", Code: "C", Details: `{"a":[1,"<b>"]}`}
+
+	line, err := json.Marshal(info)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"kind":"error","message":"m","code":"C","details":{"a":[1,"<b>"]}}`, string(line))
+	assert.Contains(t, string(line), `"details":{"a":[1,"\u003cb\u003e"]}`, "the value, as json.RawMessage writes it")
+
+	var back pipeline.ErrorInfo
+
+	require.NoError(t, json.Unmarshal(line, &back))
+	assert.JSONEq(t, string(info.Details), string(back.Details))
+	assert.Equal(t, []byte(back.Details), []byte(back.Details.Raw()))
+
+	var got struct{ A []any }
+
+	require.NoError(t, back.Details.Decode(&got))
+	assert.Equal(t, []any{1.0, "<b>"}, got.A)
+
+	// No details: nothing is written, null reads as none, and Decode
+	// leaves its value alone.
+	line, err = json.Marshal(pipeline.ErrorInfo{Kind: pipeline.ErrorPlain, Message: "m"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"kind":"error","message":"m"}`, string(line))
+	assert.NotContains(t, string(line), "details")
+
+	var none pipeline.ErrorInfo
+
+	require.NoError(t, json.Unmarshal([]byte(`{"kind":"error","message":"m","details":null}`), &none))
+	assert.Empty(t, none.Details)
+	assert.Nil(t, none.Details.Raw())
+
+	untouched := map[string]int{"kept": 1}
+	require.NoError(t, none.Details.Decode(&untouched))
+	assert.Equal(t, map[string]int{"kept": 1}, untouched)
+
+	bad := pipeline.DetailsJSON("{not json")
+	assert.Error(t, bad.Decode(&got))
+}
+
 // JOURNAL.md names every field of an error.
 func TestErrorInfo_JournalDocNamesEveryField(t *testing.T) {
 	t.Parallel()
@@ -533,9 +580,19 @@ func ExampleErrorCoder() {
 
 	failure := st.Element("deploy/configure").Error
 	fmt.Println(failure.Code)
-	fmt.Println(string(failure.Details))
+	fmt.Println(failure.Details)
+
+	var details struct{ Fix string }
+	if err := failure.Details.Decode(&details); err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Println(details.Fix)
 
 	// Output:
 	// CONFIG_MISSING_KEY
 	// {"file":"app.toml","fix":"set region in app.toml","key":"region"}
+	// set region in app.toml
 }

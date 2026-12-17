@@ -5,6 +5,52 @@ import (
 	"encoding/json"
 )
 
+// DetailsJSON is an error's details as JSON text, as [ErrorInfo.Details]
+// holds them. It is a string, so that ErrorInfo can be compared with ==,
+// and it is written in the journal as the JSON value it holds, not as a
+// string: {"details":{"host":"node7"}}. The empty DetailsJSON is no
+// details.
+type DetailsJSON string
+
+// MarshalJSON returns the JSON value d holds, or null if d is empty.
+func (d DetailsJSON) MarshalJSON() ([]byte, error) {
+	if d == "" {
+		return []byte("null"), nil
+	}
+
+	return []byte(d), nil
+}
+
+// UnmarshalJSON keeps the JSON value data as d. Null leaves d as it is.
+func (d *DetailsJSON) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(data, []byte("null")) {
+		return nil
+	}
+
+	*d = DetailsJSON(data)
+
+	return nil
+}
+
+// Raw returns the JSON value d holds, or nil if d is empty.
+func (d DetailsJSON) Raw() json.RawMessage {
+	if d == "" {
+		return nil
+	}
+
+	return json.RawMessage(d)
+}
+
+// Decode decodes the details into v, as [json.Unmarshal] does. If d is
+// empty, there are no details: Decode leaves v as it is and returns nil.
+func (d DetailsJSON) Decode(v any) error {
+	if d == "" {
+		return nil
+	}
+
+	return json.Unmarshal([]byte(d), v)
+}
+
 // Limits on what a failure records of an error's code and details.
 const (
 	// MaxErrorCodeBytes is the longest code an [ErrorCoder] can give.
@@ -182,7 +228,7 @@ func validCode(code string) string {
 
 // encodeDetails encodes details, or returns nil if they can't be
 // recorded. A panic in a MarshalJSON method is a failure to encode.
-func encodeDetails(details any) json.RawMessage {
+func encodeDetails(details any) DetailsJSON {
 	var raw json.RawMessage
 
 	ok := recovered(func() bool {
@@ -196,10 +242,10 @@ func encodeDetails(details any) json.RawMessage {
 	// The size limit keeps the details far from JSON's depth limit, which
 	// they would otherwise have to be checked against inside an event.
 	if !ok || len(raw) > MaxErrorDetailsBytes || bytes.Equal(raw, []byte("null")) {
-		return nil
+		return ""
 	}
 
-	return raw
+	return DetailsJSON(raw)
 }
 
 // errorExtras redacts info's code and details, which are dropped if they
@@ -209,14 +255,16 @@ func (r *redactor) errorExtras(info *ErrorInfo) {
 		info.Code = ""
 	}
 
-	if len(info.Details) == 0 {
+	if info.Details == "" {
 		return
 	}
 
-	details := r.json(info.Details)
+	details := r.json(info.Details.Raw())
 	if bytes.Equal(details, failedJSON()) || r.holdsJSON(details) {
-		details = nil
+		info.Details = ""
+
+		return
 	}
 
-	info.Details = details
+	info.Details = DetailsJSON(details)
 }

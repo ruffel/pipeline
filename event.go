@@ -205,8 +205,8 @@ type ErrorInfo struct {
 	// Code is the error's own code, from an [ErrorCoder] it is or wraps.
 	Code string `json:"code,omitempty"`
 	// Details are the error's own details, as JSON, from an
-	// [ErrorDetailer] it is or wraps.
-	Details json.RawMessage `json:"details,omitempty"`
+	// [ErrorDetailer] it is or wraps, and empty if it has none.
+	Details DetailsJSON `json:"details,omitempty"`
 	// Permanent marks an error that is or wraps a [*PermanentError]: the
 	// step was not tried again.
 	Permanent bool `json:"permanent,omitempty"`

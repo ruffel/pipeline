@@ -202,7 +202,9 @@ gives a stable code such as `SSH_AUTH_FAILED`, and one with an
 such as what was checked and what to try next. They are in the journal's
 `error`, and in `ErrorInfo.Code` and `ErrorInfo.Details` on the step's
 `ElementState.Error` and `UndoError`, and `DescribeState` shows the code
-after the message. Each is found as `errors.As` finds an error, through
+after the message. `Details` is a `DetailsJSON`, the JSON as a string so
+that `ErrorInfo` stays comparable: `Decode(&v)` decodes it, and `Raw()`
+returns it as a `json.RawMessage`. Each is found as `errors.As` finds an error, through
 `fmt.Errorf("…: %w", err)` and `errors.Join`, and looked for on its own, so
 a wrapper can add a code to an error that has details. The one closest to
 the outside wins. A code is up to 64 ASCII letters, digits and `_-.:/`,
