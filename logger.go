@@ -5,6 +5,7 @@ import (
 	"encoding"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -167,8 +168,31 @@ func (h *stepHandler) redact(s string) string {
 	return h.s.r.redact.text(s)
 }
 
-// valueText is how v is written, before any quoting.
+// valueText is how v is written, before any quoting. A value's own Error,
+// MarshalText or String method that panics, as one on a nil pointer can,
+// never stops the step: a nil pointer is written "<nil>", as
+// [slog.TextHandler] writes it, and any other panic as "!PANIC: " and what
+// it panicked with.
 func valueText(v slog.Value) string {
+	text := "<nil>"
+
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if x := reflect.ValueOf(v.Any()); x.Kind() != reflect.Pointer || !x.IsNil() {
+					text = fmt.Sprintf("!PANIC: %v", r)
+				}
+			}
+		}()
+
+		text = formatValue(v)
+	}()
+
+	return text
+}
+
+// formatValue is valueText, without its guard against panics.
+func formatValue(v slog.Value) string {
 	switch v.Kind() { //nolint:exhaustive // The others are written by String.
 	case slog.KindTime:
 		return v.Time().Format(time.RFC3339Nano)

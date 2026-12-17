@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -445,4 +446,24 @@ func download(ctx context.Context, log *slog.Logger, url string) {
 	log.DebugContext(ctx, "resolving mirror")
 	log.InfoContext(ctx, "downloading")
 	log.WarnContext(ctx, "slow mirror", slog.Group("mirror", "region", "eu"), "took", 12*time.Second)
+}
+
+// panicky is a value whose String method panics.
+type panicky struct{}
+
+func (panicky) MarshalText() ([]byte, error) { panic("cannot marshal") }
+
+// A value whose own methods panic, such as a typed nil error, never fails
+// the step: a nil pointer is written <nil>, as slog.TextHandler writes it,
+// and any other panic is written in its place.
+func TestLogger_SurvivesValuesThatPanic(t *testing.T) {
+	t.Parallel()
+
+	var nilErr *fs.PathError
+
+	_, got := logged(t, func(sc *pipeline.StepContext) {
+		sc.Logger().Info("result", "err", nilErr, "v", panicky{})
+	})
+
+	assert.Equal(t, []string{`info: result err=<nil> v="!PANIC: cannot marshal"`}, got)
 }
