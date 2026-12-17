@@ -20,8 +20,15 @@ func (deploy) Run(context.Context, *pipeline.StepContext) error { return nil }
 // activate is the step the README shows.
 type activate struct{}
 
-// activateLicense is a stub of a call to a licence server.
-func activateLicense(context.Context, string, string) error { return nil }
+// activateLicense is a stub of a call to a licence server. It refuses the
+// password "wrong", so a test can fail an attempt and resume it.
+func activateLicense(_ context.Context, _, password string) error {
+	if password == "wrong" {
+		return errors.New("the licence server refused the password")
+	}
+
+	return nil
+}
 
 // inputs are what the plan is built from. WithInputs records them with the
 // attempt, all but the password: a Secret is never stored.

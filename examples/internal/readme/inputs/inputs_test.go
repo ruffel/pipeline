@@ -2,6 +2,7 @@ package inputs
 
 import (
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -34,6 +35,48 @@ func TestInstall_ResumeReadsTheInputsBack(t *testing.T) {
 	err = Install(t.Context(), journal, nil, "hunter22")
 	if !errors.Is(err, pipeline.ErrAlreadyComplete) {
 		t.Errorf("a second Install returned %v, want ErrAlreadyComplete", err)
+	}
+}
+
+// A resume carries on from where a failed attempt stopped, with the inputs
+// the journal recorded: it does only what is left, and passes.
+func TestInstall_ResumesAFailedAttempt(t *testing.T) {
+	t.Parallel()
+
+	journal := filepath.Join(t.TempDir(), "install.jsonl")
+
+	// The deploys pass, and activate fails on the wrong password.
+	if err := Install(t.Context(), journal, hosts, "wrong"); err == nil {
+		t.Fatal("the first Install passed; activate should have failed")
+	}
+
+	// The resume reads the hosts back, so it is given none, and a password
+	// the licence server takes.
+	if err := Install(t.Context(), journal, nil, "hunter22"); err != nil {
+		t.Fatalf("the resume failed: %v", err)
+	}
+
+	events, st, err := pipeline.ReadEvents(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if n := len(st.Attempts); n != 2 || st.Attempts[1].Outcome != pipeline.OutcomePassed {
+		t.Fatalf("%d attempts, last %+v; want 2, the second passed", n, st.Attempts[n-1])
+	}
+
+	// Each deploy ran once, in the first attempt, and activate in both.
+	ran := map[string]int{}
+
+	for _, e := range events {
+		if e.Kind == pipeline.EventStepRunning {
+			ran[e.Path]++
+		}
+	}
+
+	want := map[string]int{"install/node1": 1, "install/node2": 1, "install/activate": 2}
+	if !maps.Equal(ran, want) {
+		t.Errorf("Run was called %v times, want %v", ran, want)
 	}
 }
 
