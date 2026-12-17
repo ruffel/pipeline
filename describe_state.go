@@ -30,7 +30,9 @@ import (
 // approval, a group that a stop is waiting for and the point of no return
 // say so, and what comes next says when a rollback would be refused: for the
 // point of no return, or for a step that ran and that a change of plan
-// removed with its Undo. If no step's Run was called, it offers no
+// removed with its Undo. A gate is waiting only in the latest attempt, as
+// [State.WaitingGates] lists them: one that an earlier attempt left waiting
+// when its runner died is not, until an attempt reaches it again. If no step's Run was called, it offers no
 // rollback, which would have nothing to reach. A group's failure handler comes
 // after its children, as in Describe, and an OrderFrom group's children come
 // in the order it settled.
@@ -214,7 +216,7 @@ func (v stateView) line(n NodeSpec, prefix, role string) {
 		notes = append(notes, "undo failed: "+errorLine(el.UndoError))
 	}
 
-	if el.Waiting {
+	if v.st.waitingNow(n.Path) {
 		notes = append(notes, "waiting for approval")
 	}
 

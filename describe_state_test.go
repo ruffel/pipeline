@@ -306,6 +306,62 @@ next: wait, it is running now
 `, pipeline.DescribeState(st))
 }
 
+// A gate that a crashed attempt left waiting is not waiting in the attempt
+// after it, which has not reached the gate yet: DescribeState goes by the
+// rule WaitingGates does, so the two agree.
+func TestDescribeState_NotWaitingAtAGateAnEarlierAttemptLeft(t *testing.T) {
+	t.Parallel()
+
+	plan := namedPlan(t, "upgrade",
+		pipeline.Observe("health", pipeline.StepFunc(nothing)),
+		pipeline.Gate("approve", pipeline.GateOptions{Prompt: "Upgrade?", Approvers: []pipeline.Approver{always("ops")}}),
+		pipeline.Effect("switch", shownStep{}),
+	)
+	spec := plan.Spec()
+
+	st := replay(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Run: "r1", Attempt: 1, Path: "upgrade", Plan: &spec},
+		started("r1", "upgrade/health"),
+		running("upgrade/health"),
+		finished("r1", "upgrade/health", pipeline.OutcomePassed, ""),
+		started("r1", "upgrade/approve"),
+		pipeline.Event{Kind: pipeline.EventGateWaiting, Run: "r1", Path: "upgrade/approve"},
+		// Attempt 1's runner dies while the gate waits. Attempt 2 is in
+		// its health check, short of the gate.
+		pipeline.Event{Kind: pipeline.EventRunStarted, Run: "r2", Attempt: 2, Path: "upgrade", Plan: &spec},
+		started("r2", "upgrade/health"),
+		pipeline.Event{Kind: pipeline.EventStepRunning, Run: "r2", Path: "upgrade/health"},
+	)
+	require.True(t, st.Element("upgrade/approve").Waiting, "attempt 1 left it waiting")
+	require.Empty(t, st.WaitingGates())
+
+	st.Live = true
+
+	assert.Equal(t, `attempt 1  run       interrupted during upgrade/approve
+attempt 2  run       running
+
+started      upgrade
+started      ├── health
+started      ├── approve
+not-reached  └── switch
+
+next: wait, it is running now
+`, pipeline.DescribeState(st))
+
+	st.Live = false
+
+	assert.Equal(t, `attempt 1  run       interrupted during upgrade/approve
+attempt 2  run       interrupted during upgrade/health
+
+started      upgrade
+started      ├── health
+started      ├── approve
+not-reached  └── switch
+
+next: run resumes it; there is nothing to roll back
+`, pipeline.DescribeState(st))
+}
+
 // DescribeSpec draws from a plan's spec the tree that Describe draws from
 // the plan, also once the spec has been through a journal's JSON.
 func TestDescribeSpec_AgreesWithDescribe(t *testing.T) {
