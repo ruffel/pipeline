@@ -917,6 +917,11 @@ wait on a terminal. `Timeout` is optional. When it passes, `TimeoutStop` stops
 the run, `TimeoutDecline` fails the gate, and `TimeoutContinue` releases it as
 if approved. A gate released in an earlier attempt doesn't wait again.
 
+A gate needs something that can release it. On a `MemoryJournal`, which
+`Approve` can't reach, a gate with no `Approvers` and no `Timeout` could only
+wait until the run is stopped, so `Run` refuses the plan with
+`ErrGateUnreleasable`, naming the gate, before anything runs.
+
 ### Settings on a step
 
 - **`Tries(3, 10*time.Second)`** allows up to three tries within an attempt,

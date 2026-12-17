@@ -67,6 +67,10 @@ The journal belongs to one operation and one plan:
   To re-apply the settings and repeat the checks of a finished operation
   without redoing its work, don't force it: build a plan of only those
   `Ensure` and `Observe` steps and run it on a new journal.
+- **A gate that nothing can release is refused** with `ErrGateUnreleasable`,
+  before anything runs: on a `MemoryJournal`, which `Approve` can't reach, a
+  gate with no `Approvers` and no `Timeout` could only wait until the run is
+  stopped. The error names every such gate.
 - **If the journal can't be written, the run stops.**
 
 ## Rollback rules
