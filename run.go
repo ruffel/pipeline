@@ -70,6 +70,9 @@ type Result struct {
 // ([ErrAlreadyComplete]) unless [Force] is given. After a rollback passes,
 // Run runs what it undid again.
 //
+// Run returns an error for a nil plan or journal, or one not made by this
+// package's constructors. Nil options are ignored.
+//
 // A journal has one attempt in progress at a time. Run refuses a journal
 // that has one already, from another Run or a [Rollback], with an error that
 // matches [ErrJournalBusy], before it reads or writes anything.
@@ -85,6 +88,10 @@ func Run(ctx context.Context, plan *Plan, j *Journal, opts ...Option) (*Result, 
 // holds j for the attempt, however the attempt returns, and fails at once if
 // j is held already.
 func attempt(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollback bool) (*Result, error) {
+	if err := errors.Join(plan.usable(), j.usable()); err != nil {
+		return nil, err
+	}
+
 	if err := j.begin(); err != nil {
 		return nil, err
 	}
@@ -95,10 +102,7 @@ func attempt(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollbac
 
 // attemptHeld is attempt, once j is held for it.
 func attemptHeld(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollback bool) (*Result, error) {
-	cfg := config{clock: systemClock{}, outputBudget: MaxStepOutput}
-	for _, o := range opts {
-		o(&cfg)
-	}
+	cfg := newConfig(opts)
 
 	in, err := newInputs(cfg.inputs)
 	if err != nil {
@@ -137,10 +141,6 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, opts []Option, rol
 		if err := prepareControl(control); err != nil {
 			return nil, err
 		}
-	}
-
-	if cfg.controlPoll <= 0 {
-		cfg.controlPoll = DefaultControlPoll
 	}
 
 	runCtx, cancel := context.WithCancelCause(ctx)

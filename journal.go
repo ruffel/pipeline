@@ -23,6 +23,9 @@ var (
 	// errAttemptInProgress is what an attempt gets on a journal that has one
 	// in progress.
 	errAttemptInProgress = fmt.Errorf("%w: an attempt is already in progress on it", ErrJournalBusy)
+
+	// errNoStore is returned by a Journal that has nothing to read or write.
+	errNoStore = errors.New("pipeline: journal was not made by OpenJournal or MemoryJournal")
 )
 
 // JournalBusyError is returned by OpenJournal when another writer holds the
@@ -74,6 +77,9 @@ func writerPID(path string) int {
 // it before observers are told, and the state of a run is computed by
 // replaying it. Use [MemoryJournal] for tests and tools that don't need
 // anything to survive the process.
+//
+// Make one with [OpenJournal] or [MemoryJournal]. The zero Journal holds
+// nothing: Run and Rollback refuse it, and reading it returns an error.
 //
 // A journal has one attempt in progress at a time. [Run] or [Rollback] on a
 // journal that has one already fails at once with an error that matches
@@ -129,6 +135,10 @@ func (j *Journal) Events() ([]Event, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 
+	if j.store == nil {
+		return nil, errNoStore
+	}
+
 	var events []Event
 
 	err := j.store.scan(func(line []byte) error {
@@ -154,6 +164,10 @@ func (j *Journal) State() (*State, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 
+	if j.store == nil {
+		return nil, errNoStore
+	}
+
 	state := newState()
 
 	if err := j.store.scan(state.addLine); err != nil {
@@ -163,7 +177,8 @@ func (j *Journal) State() (*State, error) {
 	return state, nil
 }
 
-// Close closes the journal. Later writes fail with [ErrJournalClosed].
+// Close closes the journal. Later writes fail with [ErrJournalClosed]. On
+// the zero Journal, which holds nothing, it does nothing.
 func (j *Journal) Close() error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -173,6 +188,10 @@ func (j *Journal) Close() error {
 	}
 
 	j.closed = true
+
+	if j.store == nil {
+		return nil
+	}
 
 	return j.store.close()
 }
@@ -189,6 +208,19 @@ func (j *Journal) begin() error {
 
 func (j *Journal) end() {
 	j.busy.Store(false)
+}
+
+// usable returns an error if j is nil, or was not made by OpenJournal or
+// MemoryJournal.
+func (j *Journal) usable() error {
+	switch {
+	case j == nil:
+		return errors.New("pipeline: journal is nil")
+	case j.store == nil:
+		return errNoStore
+	default:
+		return nil
+	}
 }
 
 // append stamps e with the schema version and the next sequence number,

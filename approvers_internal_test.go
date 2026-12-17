@@ -66,6 +66,61 @@ func TestFileApprover_WithdrawsIfItCannotTakeTheFile(t *testing.T) {
 	})
 }
 
+// A symlink at the path doesn't approve, even to a regular file: the file
+// it names is neither read nor recorded as who approved.
+func TestFileApprover_RefusesASymlink(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(target, []byte("secret\n"), 0o600))
+
+	flag := filepath.Join(dir, "continue")
+	symlink(t, target, flag)
+
+	who, err := FileApprover(flag, time.Millisecond).Wait(t.Context(), GateInfo{})
+	require.ErrorContains(t, err, flag+" is not a regular file")
+	assert.Empty(t, who)
+
+	info, err := os.Lstat(flag)
+	require.NoError(t, err, "the symlink is left where it was")
+	assert.Equal(t, os.ModeSymlink, info.Mode().Type())
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 2, "nothing else is left behind")
+}
+
+// A file replaced by a symlink after the approver checked it, and before
+// it was taken, is not read.
+func TestReadTaken_RefusesASymlink(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(target, []byte("secret\n"), 0o600))
+
+	taken := filepath.Join(dir, ".continue.taken-x")
+	symlink(t, target, taken)
+
+	data, err := readTaken(taken)
+	require.ErrorIs(t, err, errNotRegular)
+	assert.Empty(t, data)
+
+	if runtime.GOOS != "windows" {
+		_, err := openTaken(taken)
+		require.Error(t, err, "a symlink isn't opened")
+	}
+}
+
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("can't create a symlink here: %v", err)
+	}
+}
+
 // A gate released some other way leaves the file for the next gate.
 func TestFileApprover_LeavesTheFileOnceTheGateIsReleased(t *testing.T) {
 	t.Parallel()

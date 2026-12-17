@@ -139,6 +139,19 @@ func (p *Plan) Spec() NodeSpec {
 	return p.root.spec()
 }
 
+// usable returns an error if p is nil, or was not made by NewPlan or
+// NewPlanFromGroup.
+func (p *Plan) usable() error {
+	switch {
+	case p == nil:
+		return errors.New("pipeline: plan is nil")
+	case p.root == nil:
+		return errors.New("pipeline: plan was not made by NewPlan or NewPlanFromGroup")
+	default:
+		return nil
+	}
+}
+
 // NodeSpec describes one element of a plan without its step function: its
 // identity, labels, description, and group or step settings. It is what the
 // journal stores, [Describe] prints, and viewers render.
