@@ -357,6 +357,15 @@ JSON escapes it, or if the value holds a
 shorter secret is neither masked nor refused. Record what names the secret,
 such as where it is kept, and not the secret.
 
+A `Secret` never shows its value however it is printed. fmt writes
+`[secret]` with every verb, and an address for `%p`. `log/slog` writes
+`[secret]` for a `Secret` or a `*Secret` with every handler, the JSON handler
+too, through its `LogValue` method, and so does a step's `Logger`. slog does
+not look inside a struct given to `slog.Any`: the JSON handler encodes it as
+JSON, where a `Secret` is `null`, as it is in the journal, and the text
+handler prints it with fmt. A nil `*Secret` is written as `<nil>` by a step's
+`Logger`, and as a "LogValue panicked" message by slog's own handlers.
+
 ## Typed recorded values and inputs
 
 A recorded value is read and written by its key, and a value of another step

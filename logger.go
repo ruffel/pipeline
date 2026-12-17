@@ -38,7 +38,8 @@ import (
 //
 // Each key and value is redacted before it is quoted, as the message is
 // afterwards, so quoting cannot hide an input [Secret] from the run's
-// redactor. A Secret given as a value is written as "[secret]".
+// redactor. A Secret given as a value, or a pointer to one, is written as
+// "[secret]", and a nil *Secret as "<nil>".
 //
 // The record's time, source and context are not used: the message is
 // stamped by the run's clock, as every event is. The logger and those made
@@ -135,7 +136,9 @@ func (h *stepHandler) WithGroup(name string) slog.Handler {
 // group is written as its attributes, with its name added to the prefix,
 // or inline if it has no name. An empty attribute writes nothing.
 func (h *stepHandler) writeAttr(b *strings.Builder, prefix string, a slog.Attr) {
-	a.Value = a.Value.Resolve()
+	if !nilValueLogValuer(a.Value) {
+		a.Value = a.Value.Resolve()
+	}
 
 	if a.Value.Kind() == slog.KindGroup {
 		if a.Key != "" {
@@ -157,6 +160,21 @@ func (h *stepHandler) writeAttr(b *strings.Builder, prefix string, a slog.Attr) 
 	b.WriteString(quoteIfNeeded(h.redact(prefix + a.Key)))
 	b.WriteByte('=')
 	b.WriteString(quoteIfNeeded(h.redact(valueText(a.Value))))
+}
+
+// nilValueLogValuer reports whether v is a nil pointer to a type whose
+// LogValue has a value receiver, such as a nil *[Secret]. Resolving one
+// panics, and slog writes the panic and a stack in its place; left as it
+// is, it is written "<nil>", as [slog.TextHandler] writes a nil pointer.
+func nilValueLogValuer(v slog.Value) bool {
+	if v.Kind() != slog.KindLogValuer {
+		return false
+	}
+
+	x := reflect.ValueOf(v.LogValuer())
+
+	return x.Kind() == reflect.Pointer && x.IsNil() &&
+		x.Type().Elem().Implements(reflect.TypeFor[slog.LogValuer]())
 }
 
 // redact applies the run's redactor to s.

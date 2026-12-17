@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -39,6 +40,13 @@ const minMaskedSecret = 4
 // value: not for %p, and not when the Secret is an unexported field of a
 // struct being printed. Tools that follow pointers themselves, such as deep
 // pretty-printers and debuggers, can still reach it.
+//
+// [log/slog] writes a Secret, or a pointer to one, as "[secret]" with every
+// handler, [slog.JSONHandler] among them. slog does not look inside a
+// struct given to [slog.Any]: the JSON handler encodes the struct as JSON,
+// where a Secret is null, and the text handler prints it with fmt. A nil
+// *Secret has no value to log, and slog writes "LogValue panicked" in its
+// place.
 //
 // A Secret must not be used as a map key. [WithInputs] refuses inputs that
 // do.
@@ -101,6 +109,13 @@ func (Secret) MarshalJSON() ([]byte, error) {
 // text.
 func (Secret) MarshalText() ([]byte, error) {
 	return []byte(secretMask), nil
+}
+
+// LogValue implements [slog.LogValuer], so that every [slog.Handler] writes
+// a Secret as "[secret]": [slog.JSONHandler] too, which would otherwise
+// write null, as the journal does.
+func (Secret) LogValue() slog.Value {
+	return slog.StringValue(secretMask)
 }
 
 // UnmarshalText sets the secret to text. JSON and YAML decoders use it for a
