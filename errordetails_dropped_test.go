@@ -125,6 +125,10 @@ func TestErrorInfo_SaysWhyACodeOrDetailsWereDropped(t *testing.T) {
 			err:  detailedError{details: panicJSON{}, err: boom},
 			want: "error details dropped: could not be encoded: panic: cannot encode",
 		},
+		"details whose encoding error panics": {
+			err:  detailedError{details: droppedFaultyJSON{}, err: boom},
+			want: "error details dropped: could not be encoded: panic: no message",
+		},
 		"ErrorDetails panics": {
 			err:  panickyError{inDetails: true},
 			want: "error details dropped: ErrorDetails panicked: no details",
@@ -282,3 +286,13 @@ func TestErrorInfo_SaysWhyOnEachTry(t *testing.T) {
 	assert.Equal(t, []string{want}, droppedNotesBefore(out.events, finished))
 	assert.Len(t, droppedWarnings(out.events), 2)
 }
+
+// droppedFaultyJSON fails to encode with an error whose Error method panics.
+type droppedFaultyJSON struct{}
+
+func (droppedFaultyJSON) MarshalJSON() ([]byte, error) { return nil, droppedPanickyError{} }
+
+// droppedPanickyError panics when it is formatted.
+type droppedPanickyError struct{}
+
+func (droppedPanickyError) Error() string { panic("no message") }

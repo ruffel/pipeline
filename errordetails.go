@@ -282,17 +282,24 @@ func codeProblem(code string) string {
 // as null are none, and no failure.
 func encodeDetails(details any) (DetailsJSON, string) {
 	var (
-		raw json.RawMessage
-		err error
+		raw    json.RawMessage
+		failed string
 	)
 
-	if v, panicked := catch(func() { raw, err = json.Marshal(details) }); panicked {
+	// The error is formatted inside catch too: it may wrap a MarshalJSON
+	// method's own error, whose Error method may panic.
+	if v, panicked := catch(func() {
+		var err error
+		if raw, err = json.Marshal(details); err != nil {
+			failed = "could not be encoded: " + err.Error()
+		}
+	}); panicked {
 		return "", fmt.Sprintf("could not be encoded: panic: %v", v)
 	}
 
 	switch {
-	case err != nil:
-		return "", "could not be encoded: " + err.Error()
+	case failed != "":
+		return "", failed
 	// The size limit keeps the details far from JSON's depth limit, which
 	// they would otherwise have to be checked against inside an event.
 	case len(raw) > MaxErrorDetailsBytes:
