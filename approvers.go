@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -281,7 +282,9 @@ func currentUser() string {
 
 // lineReader reads lines from r and hands each to the longest waiting of
 // those that joined, once the first of them joins. A line read while none
-// are waiting is dropped.
+// are waiting is dropped. A line longer than maxLine can't be an answer: it
+// is read to its end without being kept, and handed on as an empty line, so
+// it asks again.
 type lineReader struct {
 	r    io.Reader
 	once sync.Once
@@ -321,18 +324,50 @@ func (l *lineReader) join() (<-chan string, func()) {
 	}
 }
 
-func (l *lineReader) read() {
-	sc := bufio.NewScanner(l.r)
-	for sc.Scan() {
-		l.deliver(sc.Text())
-	}
+// maxLine is the longest line a [lineReader] keeps, ending included.
+const maxLine = 4 << 10
 
-	l.err = sc.Err()
-	if l.err == nil {
-		l.err = io.EOF
+func (l *lineReader) read() {
+	br := bufio.NewReaderSize(l.r, maxLine)
+
+	for {
+		line, err := readLine(br)
+		if err != nil {
+			l.err = err
+
+			break
+		}
+
+		l.deliver(line)
 	}
 
 	close(l.done)
+}
+
+// readLine reads the next line from br, without its ending. A line too long
+// for br's buffer is skipped to its end and read as an empty line. A last
+// line with no ending is read before io.EOF.
+func readLine(br *bufio.Reader) (string, error) {
+	line, err := br.ReadSlice('\n')
+
+	long := false
+	for errors.Is(err, bufio.ErrBufferFull) {
+		long = true
+		line, err = br.ReadSlice('\n')
+	}
+
+	if err != nil && (!errors.Is(err, io.EOF) || (len(line) == 0 && !long)) {
+		return "", err
+	}
+
+	if long {
+		return "", nil
+	}
+
+	line = bytes.TrimSuffix(line, []byte("\n"))
+	line = bytes.TrimSuffix(line, []byte("\r"))
+
+	return string(line), nil
 }
 
 // deliver hands line to the longest waiting waiter, or drops it.

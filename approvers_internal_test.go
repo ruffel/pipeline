@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"os"
@@ -394,3 +395,113 @@ func TestStdinApprover_TheFirstGateGetsInputAlreadyThere(t *testing.T) {
 		require.Equal(t, "alice", who)
 	}
 }
+
+// A line too long to be an answer asks again, and doesn't end the input.
+func TestStdinApprover_ALongLineAsksAgain(t *testing.T) {
+	t.Parallel()
+
+	for _, size := range []int64{70 << 10, 8 << 20} {
+		a, in, out := newLineTest(t)
+		done := waitIn(t.Context(), a, GateInfo{Path: "p/go"})
+
+		assert.Equal(t, "Type yes to approve p/go: ", <-out, size)
+
+		// A pipe's write returns once it has been read, so the long line is
+		// written alongside: the approver reads it while the test waits for
+		// the question it asks again. Only then is yes sent, so the answer
+		// cannot arrive before the question it answers.
+		wrote := make(chan error, 1)
+
+		go func() {
+			_, err := io.Copy(in, io.MultiReader(io.LimitReader(repeated('x'), size), strings.NewReader("\n")))
+			wrote <- err
+		}()
+
+		select {
+		case q := <-out:
+			assert.Equal(t, "Type yes to approve p/go: ", q, "asked again after the long line, size %d", size)
+		case got := <-done:
+			t.Fatalf("withdrew after a %d-byte line instead of asking again: %v", size, got.err)
+		}
+
+		require.NoError(t, <-wrote, size)
+
+		writeLine(t, in, "yes")
+
+		got := <-done
+		require.NoError(t, got.err, size)
+		assert.Equal(t, "alice", got.who, size)
+	}
+}
+
+// A line too long to be an answer never approves, whatever it starts with.
+func TestStdinApprover_ALongLineIsNotYes(t *testing.T) {
+	t.Parallel()
+
+	input := io.MultiReader(
+		strings.NewReader("yes"), io.LimitReader(repeated(' '), 70<<10), strings.NewReader("\n"),
+		strings.NewReader("yes"), io.LimitReader(repeated(' '), 70<<10),
+	)
+	a := &lineApprover{name: "stdin", in: newLineReader(input), out: make(writes, 16), who: func() string { return "alice" }}
+
+	_, err := a.Wait(t.Context(), GateInfo{Path: "p/go"})
+	require.ErrorIs(t, err, io.EOF)
+}
+
+// Lines end with "\n" or "\r\n", or with the input. A line too long for the
+// buffer is read as an empty line, without being kept.
+func TestReadLine(t *testing.T) {
+	t.Parallel()
+
+	input := io.MultiReader(
+		strings.NewReader("yes\r\nno\n\n"),
+		io.LimitReader(repeated('x'), 8<<20),
+		strings.NewReader("\n"+strings.Repeat("y", maxLine-1)+"\n"+strings.Repeat("y", maxLine)+"\nlast"),
+	)
+	br := bufio.NewReaderSize(input, maxLine)
+
+	var lines []string
+
+	for {
+		line, err := readLine(br)
+		if err != nil {
+			require.ErrorIs(t, err, io.EOF)
+
+			break
+		}
+
+		assert.LessOrEqual(t, len(line), maxLine)
+		lines = append(lines, line)
+	}
+
+	assert.Equal(t, []string{"yes", "no", "", "", strings.Repeat("y", maxLine-1), "", "last"}, lines)
+	assert.Equal(t, maxLine, br.Size(), "the buffer did not grow")
+}
+
+// A failed read ends the input with its error.
+func TestReadLine_ReadError(t *testing.T) {
+	t.Parallel()
+
+	for _, input := range []io.Reader{
+		io.MultiReader(strings.NewReader("ye"), failingReader{}),
+		io.MultiReader(io.LimitReader(repeated('x'), 70<<10), failingReader{}),
+	} {
+		_, err := readLine(bufio.NewReaderSize(input, maxLine))
+		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	}
+}
+
+// repeated is an endless reader of one byte.
+type repeated byte
+
+func (r repeated) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(r)
+	}
+
+	return len(p), nil
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
