@@ -117,6 +117,9 @@ type AttemptState struct {
 	// Rollback marks an attempt made by [Rollback], which undid steps
 	// instead of running them.
 	Rollback bool
+	// Forced marks an attempt made with [Force], which started the plan
+	// over.
+	Forced bool
 	// InputsChanged are the fields of the inputs that differ from the
 	// attempt before, as JSON pointers, when the attempt accepted a change:
 	// under [WithInputConsumers], [WithInputChange] or [WithNewInputs].
@@ -613,8 +616,8 @@ func (s *State) applyAttempt(e Event) {
 		s.Labels = e.Labels
 		s.Inputs, s.InputsDigest = e.Inputs, e.InputsDigest
 		s.Attempts = append(s.Attempts, AttemptState{
-			Run: e.Run, Attempt: e.Attempt, Started: e.TS, Rollback: e.Rollback, InputsChanged: e.InputsChanged,
-			Data: e.Data,
+			Run: e.Run, Attempt: e.Attempt, Started: e.TS, Rollback: e.Rollback, Forced: e.Forced,
+			InputsChanged: e.InputsChanged, Data: e.Data,
 		})
 
 		clear(s.kinds)

@@ -1,0 +1,511 @@
+package pipeline_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ruffel/pipeline"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// shownStep is a step for the status tests: its Run fails with runErr, and
+// records warn as a warning, and its Undo fails with undoErr.
+type shownStep struct {
+	runErr, undoErr error
+	warn            string
+}
+
+func (s shownStep) Run(_ context.Context, sc *pipeline.StepContext) error {
+	if s.warn != "" {
+		if err := sc.RecordWarning(s.warn); err != nil {
+			return err
+		}
+	}
+
+	return s.runErr
+}
+
+func (s shownStep) Undo(context.Context, *pipeline.StepContext) error { return s.undoErr }
+
+// shownState runs plan on a memory journal once for each entry of runs,
+// which says whether the attempt rolls back, and returns the journal's state.
+func shownState(t *testing.T, plan func(attempt int) *pipeline.Plan, attempts ...func(*pipeline.Plan, *pipeline.Journal)) *pipeline.State {
+	t.Helper()
+
+	j := pipeline.MemoryJournal()
+
+	for i, a := range attempts {
+		a(plan(i+1), j)
+	}
+
+	st, err := j.State()
+	require.NoError(t, err)
+
+	return st
+}
+
+func runIt(opts ...pipeline.Option) func(*pipeline.Plan, *pipeline.Journal) {
+	return func(p *pipeline.Plan, j *pipeline.Journal) {
+		_, _ = pipeline.Run(context.Background(), p, j, opts...)
+	}
+}
+
+func rollItBack(p *pipeline.Plan, j *pipeline.Journal) {
+	_, _ = pipeline.Rollback(context.Background(), p, j)
+}
+
+func namedPlan(t *testing.T, name string, elems ...pipeline.Element) *pipeline.Plan {
+	t.Helper()
+
+	p, err := pipeline.NewPlan(name, elems...)
+	require.NoError(t, err)
+
+	return p
+}
+
+func TestDescribeState_Empty(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "nothing has run yet\n", pipeline.DescribeState(replay(t)))
+	assert.Equal(t, "nothing has run yet\n", pipeline.DescribeState(nil))
+}
+
+func TestDescribeState_PassedAfterAFailure(t *testing.T) {
+	t.Parallel()
+
+	plan := func(attempt int) *pipeline.Plan {
+		var err error
+		if attempt == 1 {
+			err = errors.New("disk full")
+		}
+
+		return namedPlan(t, "publish",
+			pipeline.Effect("style.css", shownStep{}),
+			pipeline.Effect("index.html", shownStep{runErr: err}),
+		)
+	}
+
+	st := shownState(t, plan, runIt(), runIt())
+
+	//nolint:dupword // An attempt and the root can end alike.
+	assert.Equal(t, `attempt 1  run       failed
+attempt 2  run       passed
+
+passed       publish
+skipped      ├── style.css  (earlier-attempt, done)
+passed       └── index.html
+
+next: nothing to do; rollback undoes it
+`, pipeline.DescribeState(st))
+}
+
+func TestDescribeState_FailedWithANestedGroupAndItsHandler(t *testing.T) {
+	t.Parallel()
+
+	plan := func(int) *pipeline.Plan {
+		return namedPlan(t, "deploy",
+			pipeline.Effect("build", shownStep{}),
+			pipeline.Group("hosts",
+				pipeline.Effect("a", shownStep{}),
+				pipeline.Group("pair",
+					pipeline.Effect("b", shownStep{runErr: errors.Join(errors.New("connection refused"), errors.New("no route to host"))}),
+					pipeline.Effect("c", shownStep{}),
+				),
+			).OnFailure(pipeline.Effect("cleanup", shownStep{runErr: errors.New("cleanup failed")})),
+			pipeline.Effect("announce", shownStep{}),
+		)
+	}
+
+	st := shownState(t, plan, runIt())
+
+	//nolint:dupword // An attempt and the root can end alike.
+	assert.Equal(t, `attempt 1  run       failed
+
+failed       deploy
+passed       ├── build
+failed       ├── hosts
+passed       │   ├── a
+failed       │   ├── pair
+failed       │   │   ├── b  (connection refused; no route to host)
+not-reached  │   │   └── c
+failed       │   └── cleanup  (cleans up on failure; cleanup failed)
+not-reached  └── announce
+
+next: run resumes it, or rollback undoes it
+`, pipeline.DescribeState(st))
+}
+
+func TestDescribeState_RollbackWithAnUndoError(t *testing.T) {
+	t.Parallel()
+
+	plan := func(int) *pipeline.Plan {
+		return namedPlan(t, "release",
+			pipeline.Effect("config", shownStep{}),
+			pipeline.Effect("binary", shownStep{undoErr: errors.New("binary is in use")}),
+		)
+	}
+
+	st := shownState(t, plan, runIt(), rollItBack)
+
+	assert.Equal(t, `attempt 1  run       passed
+attempt 2  rollback  failed
+
+passed       release
+passed       ├── config
+passed       └── binary  (undo failed: binary is in use)
+
+next: rollback again; run is refused until it passes
+`, pipeline.DescribeState(st))
+}
+
+func TestDescribeState_Warnings(t *testing.T) {
+	t.Parallel()
+
+	items := func(_ context.Context, sc *pipeline.StepContext) error {
+		return errors.Join(
+			sc.Item("db1", pipeline.ItemPassed, ""),
+			sc.Item("db2", pipeline.ItemWarned, "replica lag 40s"),
+		)
+	}
+
+	plan := func(int) *pipeline.Plan {
+		return namedPlan(t, "check",
+			pipeline.Effect("disk", shownStep{warn: "disk 91% full"}),
+			pipeline.Observe("replicas", pipeline.StepFunc(items)),
+		)
+	}
+
+	st := shownState(t, plan, runIt())
+
+	//nolint:dupword // An attempt and the root can end alike.
+	assert.Equal(t, `attempt 1  run       passed
+
+passed       check
+passed       ├── disk
+passed       └── replicas
+
+warnings:
+  check/disk: disk 91% full
+  check/replicas [db2]: replica lag 40s
+
+next: nothing to do; rollback undoes it
+`, pipeline.DescribeState(st))
+}
+
+func TestDescribeState_PointOfNoReturn(t *testing.T) {
+	t.Parallel()
+
+	plan := func(int) *pipeline.Plan {
+		return namedPlan(t, "migrate",
+			pipeline.Effect("backup", shownStep{}),
+			pipeline.Effect("drop-columns", pipeline.StepFunc(nothing)).Irreversible(),
+			pipeline.Effect("reindex", shownStep{runErr: errors.New("timed out")}),
+		)
+	}
+
+	st := shownState(t, plan, runIt())
+
+	//nolint:dupword // An attempt and the root can end alike.
+	assert.Equal(t, `attempt 1  run       failed
+
+failed       migrate
+passed       ├── backup
+passed       ├── drop-columns  (point of no return)
+failed       └── reindex  (timed out)
+
+next: run resumes it, or rollback is refused: migrate/drop-columns can't be undone
+`, pipeline.DescribeState(st))
+}
+
+// A graceful stop waits for the DrainOnStop group that had started, and the
+// status says so while the run is still live.
+func TestDescribeState_StoppingWithADrainingGroup(t *testing.T) {
+	t.Parallel()
+
+	plan := namedPlan(t, "roll",
+		pipeline.Group("batch",
+			pipeline.Effect("a", shownStep{}).Timeout(time.Minute),
+			pipeline.Effect("b", shownStep{}).Timeout(time.Minute),
+		).DrainOnStop(),
+		pipeline.Effect("after", shownStep{}),
+	)
+	spec := plan.Spec()
+
+	st := replay(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Run: "r1", Attempt: 1, Path: "roll", Plan: &spec},
+		pipeline.Event{Kind: pipeline.EventGroupStarted, Run: "r1", Path: "roll/batch"},
+		started("r1", "roll/batch/a"),
+		running("roll/batch/a"),
+		finished("r1", "roll/batch/a", pipeline.OutcomePassed, ""),
+		started("r1", "roll/batch/b"),
+		running("roll/batch/b"),
+		pipeline.Event{Kind: pipeline.EventStopRequested, Run: "r1", Mode: pipeline.StopGraceful, By: "control", Who: "alice"},
+	)
+	st.Live = true
+
+	assert.Equal(t, `attempt 1  run       running  (asked to stop by alice)
+
+started      roll
+started      ├── batch  (finishing before the stop)
+passed       │   ├── a
+started      │   └── b
+not-reached  └── after
+
+next: wait, it is stopping
+`, pipeline.DescribeState(st))
+
+	// Once the process has gone, nothing is finishing the group.
+	st.Live = false
+
+	assert.Equal(t, `attempt 1  run       interrupted  (asked to stop by alice)
+
+started      roll
+started      ├── batch  (was finishing before the stop)
+passed       │   ├── a
+started      │   └── b
+not-reached  └── after
+
+next: run resumes it, or rollback undoes it
+`, pipeline.DescribeState(st))
+}
+
+func TestDescribeState_WaitingAtAGate(t *testing.T) {
+	t.Parallel()
+
+	plan := namedPlan(t, "upgrade",
+		pipeline.Effect("prepare", shownStep{}),
+		pipeline.Gate("approve", pipeline.GateOptions{Prompt: "Upgrade?", Approvers: []pipeline.Approver{always("ops")}}),
+		pipeline.Effect("switch", shownStep{}),
+	)
+	spec := plan.Spec()
+
+	st := replay(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Run: "r1", Attempt: 1, Path: "upgrade", Plan: &spec},
+		started("r1", "upgrade/prepare"),
+		running("upgrade/prepare"),
+		finished("r1", "upgrade/prepare", pipeline.OutcomePassed, ""),
+		started("r1", "upgrade/approve"),
+		pipeline.Event{Kind: pipeline.EventGateWaiting, Run: "r1", Path: "upgrade/approve"},
+	)
+	st.Live = true
+
+	assert.Equal(t, `attempt 1  run       running
+
+started      upgrade
+passed       ├── prepare
+started      ├── approve  (waiting for approval)
+not-reached  └── switch
+
+next: wait, it is running now
+`, pipeline.DescribeState(st))
+}
+
+// DescribeSpec draws from a plan's spec the tree that Describe draws from
+// the plan, also once the spec has been through a journal's JSON.
+func TestDescribeSpec_AgreesWithDescribe(t *testing.T) {
+	t.Parallel()
+
+	plan := namedPlan(t, "upgrade",
+		pipeline.Group("prechecks",
+			pipeline.Observe("ring", pipeline.StepFunc(nothing)),
+			pipeline.Observe("disk", pipeline.StepFunc(nothing)).Timeout(time.Minute),
+		).Parallel(8).ContinueOnError(),
+		pipeline.Effect("order", pipeline.StepFunc(nothing)),
+		pipeline.Group("nodes",
+			pipeline.Effect("node1", pipeline.StepFunc(nothing)),
+			pipeline.Effect("node2", pipeline.StepFunc(nothing)),
+		).OrderFrom("upgrade/order", "nodes"),
+		pipeline.Effect("backup", reversible{}).Description("Snapshot the data directory").Retry(3, time.Second),
+		pipeline.Group("batch",
+			pipeline.Ensure("maintenance", pipeline.StepFunc(nothing)).Timeout(time.Minute),
+			pipeline.Effect("drain", pipeline.StepFunc(nothing)).Timeout(time.Minute),
+		).DrainOnStop(),
+		pipeline.Group("hosts",
+			pipeline.Effect("host1", pipeline.StepFunc(nothing)),
+		).CancelOnError().OnFailure(pipeline.Effect("cleanup", pipeline.StepFunc(nothing))),
+		pipeline.Group("swap",
+			pipeline.Effect("cutover", pipeline.StepFunc(nothing)).Irreversible(),
+		).RecoverOnFailure(pipeline.Effect("revert", pipeline.StepFunc(nothing))),
+		pipeline.Gate("approve", pipeline.GateOptions{
+			Prompt: "Go on?", Approvers: []pipeline.Approver{always("ops")},
+			Timeout: time.Hour, OnTimeout: pipeline.TimeoutStop,
+		}).Description("Wait for the change window"),
+		pipeline.Ensure("monitoring", pipeline.StepFunc(nothing)),
+	)
+
+	want := pipeline.Describe(plan)
+	assert.Equal(t, want, pipeline.DescribeSpec(plan.Spec()))
+
+	encoded, err := json.Marshal(plan.Spec())
+	require.NoError(t, err)
+
+	var decoded pipeline.NodeSpec
+	require.NoError(t, json.Unmarshal(encoded, &decoded))
+	assert.Equal(t, want, pipeline.DescribeSpec(decoded))
+
+	assert.Contains(t, want, "until batch passes", "the tree has every kind of note")
+	assert.True(t, strings.HasPrefix(want, "upgrade\n"))
+
+	assert.Empty(t, pipeline.DescribeSpec(pipeline.NodeSpec{}))
+}
+
+// An attempt made with Force says so, and an element skipped without its
+// work done gives only the reason.
+func TestDescribeState_ForcedAndSkippedNotDone(t *testing.T) {
+	t.Parallel()
+
+	skipRun := func(context.Context, *pipeline.StepContext) error { return pipeline.ErrSkipRun }
+
+	plan := func(int) *pipeline.Plan {
+		return namedPlan(t, "tidy",
+			pipeline.Effect("look", pipeline.StepFunc(skipRun)),
+			pipeline.Effect("sweep", shownStep{}),
+		)
+	}
+
+	st := shownState(t, plan, runIt(), runIt(pipeline.Force()))
+
+	assert.Equal(t, `attempt 1  run       passed
+attempt 2  run       passed  (forced)
+
+passed       tidy
+passed       ├── look
+skipped      └── sweep  (run-skipped)
+
+next: nothing to do; rollback undoes it
+`, pipeline.DescribeState(st))
+}
+
+// DescribeState is a status command's output, from the journal alone.
+func ExampleDescribeState() {
+	upload := func(_ context.Context, sc *pipeline.StepContext) error {
+		if sc.Attempt() == 1 {
+			return errors.New("connection refused")
+		}
+
+		return nil
+	}
+
+	plan, err := pipeline.NewPlan("release",
+		pipeline.Effect("build", pipeline.StepFunc(nothing)),
+		pipeline.Group("publish",
+			pipeline.Effect("upload", pipeline.StepFunc(upload)),
+			pipeline.Effect("announce", pipeline.StepFunc(nothing)),
+		),
+	)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	journal := pipeline.MemoryJournal()
+	_, _ = pipeline.Run(context.Background(), plan, journal)
+
+	st, err := journal.State()
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Print(pipeline.DescribeState(st))
+
+	// Output:
+	// attempt 1  run       failed
+	//
+	// failed       release
+	// passed       ├── build
+	// failed       └── publish
+	// failed           ├── upload  (connection refused)
+	// not-reached      └── announce
+	//
+	// next: run resumes it, or rollback undoes it
+}
+
+// A tool that has the journal but not the steps can still print the plan:
+// the journal keeps its spec.
+func ExampleDescribeSpec() {
+	plan, err := pipeline.NewPlan("upgrade",
+		pipeline.Observe("ring", pipeline.StepFunc(nothing)),
+		pipeline.Group("node1",
+			pipeline.Ensure("maintenance", pipeline.StepFunc(nothing)),
+			pipeline.Effect("packages", pipeline.StepFunc(nothing)),
+		).RecoverOnFailure(pipeline.Effect("restore", pipeline.StepFunc(nothing))),
+	)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	journal := pipeline.MemoryJournal()
+	_, _ = pipeline.Run(context.Background(), plan, journal)
+
+	st, err := journal.State()
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Print(pipeline.DescribeSpec(*st.Plan))
+
+	// Output:
+	// upgrade
+	// ├── ring (observe)
+	// └── node1
+	//     ├── maintenance (ensure, until node1 passes)
+	//     ├── packages (effect)
+	//     └── restore (effect, recovers the group on failure)
+}
+
+// A step that a change of plan took out is listed after the plan, where it
+// stood, and an OrderFrom group's children come in the order it settled.
+func TestDescribeState_RemovedStepsAndASettledOrder(t *testing.T) {
+	t.Parallel()
+
+	order := func(_ context.Context, sc *pipeline.StepContext) error {
+		return sc.Record("nodes", []string{"node2", "node1"})
+	}
+
+	plan := func(attempt int) *pipeline.Plan {
+		elems := []pipeline.Element{
+			pipeline.Effect("order", pipeline.StepFunc(order)),
+			pipeline.Group("nodes",
+				pipeline.Effect("node1", shownStep{}),
+				pipeline.Effect("node2", shownStep{}),
+			).OrderFrom("site/order", "nodes"),
+		}
+
+		if attempt == 1 {
+			elems = append(elems, pipeline.Effect("old", shownStep{runErr: errors.New("gone")}))
+		}
+
+		return namedPlan(t, "site", elems...)
+	}
+
+	st := shownState(t, plan, runIt(), runIt(pipeline.WithPlanChange(pipeline.MatchByPath)))
+
+	//nolint:dupword // An attempt and the root can end alike.
+	assert.Equal(t, `attempt 1  run       failed
+attempt 2  run       passed
+
+passed       site
+skipped      ├── order  (earlier-attempt, done)
+skipped      └── nodes  (settled, done)
+passed           ├── node2
+passed           └── node1
+
+removed by a change of plan:
+  failed       site/old
+
+next: nothing to do; rollback undoes it
+`, pipeline.DescribeState(st))
+}

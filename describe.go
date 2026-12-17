@@ -139,3 +139,71 @@ func describeNotes(n *node) []string {
 
 	return notes
 }
+
+// DescribeSpec renders a plan from its spec, as [Describe] renders the plan:
+// the same tree, with the same notes. It is for a tool that has the journal
+// but not the steps, such as a status command: [State.Plan] is the spec of
+// the latest attempt's plan.
+//
+// DescribeSpec(p.Spec()) is Describe(p). A spec read from a journal shows
+// only what the version of the library that wrote it recorded. DescribeSpec
+// of a spec with no name is empty.
+func DescribeSpec(spec NodeSpec) string {
+	if spec.Name == "" {
+		return ""
+	}
+
+	root := nodeFromSpec(spec)
+
+	var b strings.Builder
+
+	b.WriteString(describeLine(root))
+	b.WriteByte('\n')
+	describeChildren(&b, root, "")
+
+	return b.String()
+}
+
+// nodeFromSpec rebuilds as much of a node as describing it needs: the step
+// functions and approvers are not in the spec.
+func nodeFromSpec(spec NodeSpec) *node {
+	n := &node{
+		name:         spec.Name,
+		path:         spec.Path,
+		kind:         spec.Kind,
+		description:  spec.Description,
+		parallel:     spec.Parallel,
+		limit:        spec.Limit,
+		failure:      spec.Failure,
+		recovers:     spec.Recovers,
+		drain:        spec.DrainOnStop,
+		hasCheck:     spec.Check,
+		hasUndo:      spec.Undo,
+		tries:        spec.Tries,
+		backoff:      spec.Backoff,
+		timeout:      spec.Timeout,
+		irreversible: spec.Irreversible,
+	}
+
+	if spec.OrderFrom != nil {
+		from := *spec.OrderFrom
+		n.order = &from
+	}
+
+	if spec.Kind == KindGate {
+		// A gate's timeout is its own, not a step's.
+		n.gate = &gateSettings{prompt: spec.Prompt, timeout: spec.Timeout, onTimeout: spec.OnTimeout}
+		n.timeout = 0
+	}
+
+	for _, c := range spec.Children {
+		n.children = append(n.children, nodeFromSpec(c))
+	}
+
+	if spec.OnFailure != nil {
+		n.handler = nodeFromSpec(*spec.OnFailure)
+		n.handler.handles = n
+	}
+
+	return n
+}

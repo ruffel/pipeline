@@ -32,7 +32,6 @@ import (
 	"os"
 	"os/signal"
 	"os/user"
-	"strings"
 	"syscall"
 	"time"
 
@@ -257,7 +256,8 @@ func stop(args []string) error {
 	return pipeline.RequestStop(ctx, *journal, mode, who())
 }
 
-// status shows where the run stands, from the journal alone.
+// status shows where the run stands, from the journal alone: every attempt,
+// each step, a stop being waited for, and what to do next.
 func status(args []string) error {
 	fs, journal := flags("status")
 	_ = fs.Parse(args)
@@ -267,43 +267,7 @@ func status(args []string) error {
 		return err
 	}
 
-	if len(st.Attempts) == 0 || st.Plan == nil {
-		fmt.Println("no run yet")
-
-		return nil
-	}
-
-	last := st.Attempts[len(st.Attempts)-1]
-
-	outcome := string(last.Outcome)
-
-	switch {
-	case outcome != "":
-	case st.Live:
-		outcome = "running"
-	default:
-		outcome = "interrupted; resume it with: detached run"
-	}
-
-	fmt.Printf("attempt %d: %s\n\n", last.Attempt, outcome)
-
-	var show func(n pipeline.NodeSpec)
-
-	show = func(n pipeline.NodeSpec) {
-		for _, c := range n.Children {
-			el := st.Element(c.Path)
-
-			why := ""
-			if el.Reason != "" {
-				why = " (" + string(el.Reason) + ")"
-			}
-
-			fmt.Printf("  %-12s %s%s%s\n", el.Status, strings.Repeat("  ", strings.Count(c.Path, "/")-1), c.Name, why)
-			show(c)
-		}
-	}
-
-	show(*st.Plan)
+	fmt.Print(pipeline.DescribeState(st))
 
 	return nil
 }

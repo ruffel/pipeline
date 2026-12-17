@@ -124,54 +124,7 @@ func status() error {
 		return err
 	}
 
-	if len(st.Attempts) == 0 {
-		fmt.Println("nothing started: run publishes the site")
-
-		return nil
-	}
-
-	last := len(st.Attempts) - 1
-
-	for i, a := range st.Attempts {
-		what := "run"
-		if a.Rollback {
-			what = "rollback"
-		}
-
-		// An attempt with no outcome is still running, or its process died.
-		outcome := string(a.Outcome)
-
-		switch {
-		case outcome != "":
-		case st.Live && i == last:
-			outcome = "running"
-		default:
-			outcome = "interrupted"
-		}
-
-		fmt.Printf("attempt %d  %-8s  %s\n", a.Attempt, what, outcome)
-	}
-
-	fmt.Println()
-
-	for _, step := range st.Plan.Children {
-		fmt.Printf("  %-11s  %s\n", st.Element(step.Path).Status, step.Name)
-	}
-
-	fmt.Println()
-
-	switch latest := st.Attempts[last]; {
-	case st.Live:
-		fmt.Println("running now")
-	case latest.Rollback && latest.Outcome == pipeline.OutcomePassed:
-		fmt.Println("rolled back: run publishes it again")
-	case latest.Rollback:
-		fmt.Println("the rollback did not finish: run rollback again")
-	case latest.Outcome == pipeline.OutcomePassed:
-		fmt.Println("published: rollback undoes it")
-	default:
-		fmt.Println("unfinished: run carries on, rollback undoes it")
-	}
+	fmt.Print(pipeline.DescribeState(st))
 
 	return nil
 }
