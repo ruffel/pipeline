@@ -17,6 +17,7 @@ examples build on the plan in [Bigger plans](../README.md#bigger-plans).
 - [Logging a run through slog](#logging-a-run-through-slog)
 - [Testing what a step reads](#testing-what-a-step-reads)
 - [Testing an Undo](#testing-an-undo)
+- [Golden files of a journal](#golden-files-of-a-journal)
 - [Answering a gate from a terminal](#answering-a-gate-from-a-terminal)
 
 ## Resume rules
@@ -821,6 +822,59 @@ rolls back again, which has to pass. It also crashes the run just after
 `step.running`, before rolling back, so the `Undo` has to cope with a `Run`
 that was cut off. As with `CheckIdempotent`, check the system's final state
 in a `t.Cleanup` that the first function registers.
+
+## Golden files of a journal
+
+An observer, a status command or a report is tested by what it makes of a
+journal recorded from a real run. Check the journal in under `testdata`,
+copied from a run or written by a test, and hold the text to a golden file:
+
+- **`pipelinetest.ReadJournal(t, path)`** returns the journal's events, read
+  with `ReadEvents`. It fails the test on what a run would refuse: no file,
+  something that is not a regular file, a damaged line, or a journal from a
+  newer release. It takes no lock, so it works on every platform.
+- **`pipelinetest.Attempts(events)`** splits the events by their `Run`, one
+  slice for each attempt, a rollback included, in the order they appear. A
+  run gives its observers one attempt's events, so give each attempt to a
+  fresh observer to see what that attempt showed.
+- **`pipelinetest.Play(t, events, observers...)`** gives each event to every
+  observer in turn, as a run does, then waits for a `Flusher` such as an
+  `AsyncObserver` to catch up. The journal holds the events a run's
+  observers were given, so an observer shows what it showed live. A panic in
+  an observer fails the test rather than being recovered.
+- **`pipelinetest.Golden(t, name, got)`** compares `got` with
+  `testdata/<name>.golden`, byte for byte, and fails the test with a line
+  diff, `-want +got`, if they differ or the file is missing. The name may
+  have slashes, but may not leave `testdata`.
+
+With `PIPELINETEST_UPDATE` set to a true value, `Golden` writes what the test
+got instead, making the directories it needs, and leaves a file that already
+holds it untouched:
+
+```sh
+PIPELINETEST_UPDATE=1 go test ./...
+```
+
+It is an environment variable rather than a flag. A flag registered by a
+library is defined in every test binary that imports it, and fails one that
+defines its own `-update`; `go test ./...` with a flag fails in the packages
+that don't define it, and an environment variable reaches them all. `go test`
+caches results by the variables a test reads, so a cached pass is not reused
+when it changes. A value that is not a boolean fails the test rather than
+being taken as no.
+
+Golden files and journals are compared byte for byte. Keep a checkout on
+Windows from changing their line ends with a `.gitattributes` beside them:
+
+```text
+*.golden -text
+*.jsonl -text
+```
+
+`DescribeState(Replay(events))` gives the same text for the same journal, and
+the plain observer's text has only the durations the journal recorded, so
+both make stable goldens. A view that shows the time now, or the time since
+an event, needs that time given to it.
 
 ## Answering a gate from a terminal
 

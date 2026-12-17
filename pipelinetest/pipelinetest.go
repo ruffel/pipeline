@@ -1,7 +1,8 @@
 // Package pipelinetest helps test plans and steps built with pipeline: it runs
 // one step on its own, and its Undo, checks that a step and its Undo survive
-// a crash, simulates a crash at any point of a run, controls the clock, and
-// renders a journal compactly for assertions.
+// a crash, simulates a crash at any point of a run, controls the clock,
+// renders a journal compactly for assertions, and compares what an observer
+// or a status view makes of a recorded journal with a golden file.
 //
 // [RunStep] tests one step without its plan. It runs the step as a real run
 // would, Check before Run, and returns what the step recorded:
@@ -70,6 +71,33 @@
 //
 // And a resumed run that passes has only passed. Whether it did its work
 // once or twice is for the test to check, on the system's final state.
+//
+// # Golden files
+//
+// An observer or a status view is tested against journals recorded from
+// real runs, checked in under testdata. [ReadJournal] reads one, [Attempts]
+// splits its events by attempt, [Play] gives them to an observer as a run
+// would, and [Golden] compares the text with testdata/<name>.golden:
+//
+//	events := pipelinetest.ReadJournal(t, "testdata/deploy.jsonl")
+//
+//	var out bytes.Buffer
+//	for _, attempt := range pipelinetest.Attempts(events) {
+//		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&out))
+//	}
+//	pipelinetest.Golden(t, "deploy-plain", out.Bytes())
+//
+//	st, err := pipeline.Replay(events)
+//	require.NoError(t, err)
+//	pipelinetest.Golden(t, "deploy-state", []byte(pipeline.DescribeState(st)))
+//
+// A golden file that differs fails the test with a line diff. Run the tests
+// with PIPELINETEST_UPDATE=1, [UpdateEnv], to write what they got instead:
+//
+//	PIPELINETEST_UPDATE=1 go test ./...
+//
+// Reading a journal takes no lock, so these work on every platform; only
+// recording one to a file needs a platform with file journals.
 package pipelinetest
 
 import (

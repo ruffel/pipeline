@@ -1,0 +1,14 @@
+attempt 1  run       failed
+attempt 2  run       passed
+
+passed       deploy
+skipped      ├── build  (earlier-attempt, done)
+skipped      ├── nodes  (settled, done)
+passed       │   ├── node1
+passed       │   └── node2
+passed       └── migrate
+
+warnings:
+  deploy/nodes/node2: disk 91% full
+
+next: nothing to do; rollback undoes it

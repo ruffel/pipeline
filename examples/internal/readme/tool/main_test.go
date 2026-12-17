@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,7 +11,7 @@ import (
 	"github.com/ruffel/pipeline/pipelinetest"
 )
 
-// The README's "Testing" shows these two tests whole.
+// The README's "Testing" shows these three tests whole.
 
 func TestFile_WritesTheFile(t *testing.T) {
 	t.Parallel()
@@ -50,4 +51,26 @@ func TestFile_SurvivesACrash(t *testing.T) {
 	}, func(dir string) pipeline.StepNode {
 		return pipeline.Effect("index.html", file{filepath.Join(dir, "index.html"), "<h1>hello</h1>\n"})
 	})
+}
+
+func TestPublish_ShowsARecordedJournal(t *testing.T) {
+	t.Parallel()
+
+	events := pipelinetest.ReadJournal(t, "testdata/site.jsonl")
+
+	// What the plain view showed of each attempt: a run, then a rollback.
+	var view bytes.Buffer
+	for _, attempt := range pipelinetest.Attempts(events) {
+		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&view))
+	}
+
+	pipelinetest.Golden(t, "view", view.Bytes())
+
+	// What the status command says of the journal.
+	st, err := pipeline.Replay(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pipelinetest.Golden(t, "status", []byte(pipeline.DescribeState(st)))
 }

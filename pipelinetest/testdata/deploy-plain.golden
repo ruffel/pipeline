@@ -1,0 +1,19 @@
+▶ deploy
+    │ build: [INFO] built v2.3.0
+  ✓ build (3s)
+  ▶ nodes
+    ✓ node1 (2s)
+      │ nodes/node2: [WARN] disk 91% full
+    ✓ node2 (2s)
+  ✓ nodes (4s)
+    │ migrate: applying 0042_add_index
+  ✗ migrate — lock timeout (1s)
+✗ deploy failed — deploy/migrate: lock timeout (8s)
+! 1 warning
+  nodes/node2 — disk 91% full
+▶ deploy
+  ⊘ build — earlier-attempt
+  ⊘ nodes — settled
+    │ migrate: applying 0042_add_index
+  ✓ migrate (1s)
+✓ deploy passed (1s)
