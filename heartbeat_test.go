@@ -297,3 +297,27 @@ func TestHeartbeat_ZeroStepContextOnlyCallsFn(t *testing.T) {
 
 	assert.Same(t, failed, sc.Heartbeat("apply", time.Minute, func() error { return failed }))
 }
+
+// Time fn spends before the reporting goroutine is scheduled still counts:
+// the start and the first wait are taken before fn is called, so fn can move
+// the clock on at once.
+func TestHeartbeat_CountsFromTheCall(t *testing.T) {
+	t.Parallel()
+
+	start := time.Unix(0, 0)
+	clock := pipelinetest.NewFakeClock(start)
+	b := newBeats()
+
+	done := heartbeatRun(t, clock, b, time.Minute, func() error {
+		clock.Advance(time.Minute)
+
+		return nil
+	}, func() {})
+
+	require.NoError(t, <-done)
+
+	got := b.all()
+	require.Len(t, got, 1)
+	assert.Equal(t, "still running (1m0s)", got[0].Message)
+	assert.True(t, got[0].Started.Equal(start), "started %s, want %s", got[0].Started, start)
+}

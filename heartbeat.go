@@ -41,13 +41,19 @@ func (s *StepContext) Heartbeat(key string, interval time.Duration, fn func() er
 		interval = defaultHeartbeat
 	}
 
+	// The start and the first wait are taken before fn runs, so time fn
+	// spends before the reporting goroutine is scheduled still counts.
+	clock := s.r.clock
+	start := clock.Now()
+	due := clock.After(interval)
+
 	done := make(chan struct{})
 	stopped := make(chan struct{})
 
 	go func() {
 		defer close(stopped)
 
-		s.beat(key, interval, done)
+		s.beat(key, interval, start, due, done)
 	}()
 
 	defer func() {
@@ -58,36 +64,43 @@ func (s *StepContext) Heartbeat(key string, interval time.Duration, fn func() er
 	return fn()
 }
 
-// beat reports that the task named key is still running every interval,
-// until done is closed. A report that fell due before done was closed is
-// still made, so a test that moves the clock on and then lets fn return sees
-// every report it moved the clock past.
-func (s *StepContext) beat(key string, interval time.Duration, done <-chan struct{}) {
+// beat reports that the task named key, started at start, is still running
+// each time due fires, waiting interval again after each, until done is
+// closed. A report that fell due before done was closed is still made, so a
+// test that moves the clock on and then lets fn return sees every report it
+// moved the clock past.
+func (s *StepContext) beat(key string, interval time.Duration, start time.Time, due <-chan time.Time, done <-chan struct{}) {
 	clock := s.r.clock
-	start := clock.Now()
 
 	for {
-		due := clock.After(interval)
-
 		select {
 		case <-due:
-		default:
+		case <-done:
+			// due may have fired as done closed: report it before stopping.
 			select {
 			case <-due:
-			case <-done:
+				s.report(key, start)
+			default:
 				// Nothing will receive from due: a test's clock can forget it.
 				if release := clockhook.Release; release != nil {
 					release(clock, due)
 				}
-
-				return
 			}
+
+			return
 		}
 
-		elapsed := clock.Now().Sub(start).Round(time.Second)
-		s.startTask(key, start)
-		s.Progress(key, fmt.Sprintf("still running (%s)", elapsed), 0, 0)
+		s.report(key, start)
+
+		due = clock.After(interval)
 	}
+}
+
+// report says the task named key, started at start, is still running.
+func (s *StepContext) report(key string, start time.Time) {
+	elapsed := s.r.clock.Now().Sub(start).Round(time.Second)
+	s.startTask(key, start)
+	s.Progress(key, fmt.Sprintf("still running (%s)", elapsed), 0, 0)
 }
 
 // startTask has the task named key start at, unless the step has reported
