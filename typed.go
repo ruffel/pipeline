@@ -20,7 +20,8 @@ var ErrNotOwner = errors.New("pipeline: only the record's step stores it")
 //
 // A Record with a Step is owned by the step at that path. The owner stores
 // it with Store or StoreOnce, and any step loads it with Load, as it would
-// with [StepContext.Recorded]; a tool reads it from a [State] with
+// with [StepContext.Recorded]; a condition given to [StepNode.SkipWhen]
+// reads it with FromSkipContext, and a tool reads it from a [State] with
 // FromState. A Record with no Step is private: it is the value of whichever
 // step uses it, at [StepContext.Path], as [StepContext.Load] is. It suits a
 // value only one step reads, such as how far its Run got, and steps of one
@@ -109,6 +110,43 @@ func (r Record[T]) StoreOnce(sc *StepContext, v T) (bool, error) {
 	}
 
 	return sc.RecordOnce(r.Key, v)
+}
+
+// FromSkipContext returns the latest value recorded for r, in this attempt or
+// an earlier one, and reports whether there was one, for a condition given
+// to [StepNode.SkipWhen] or [GroupNode.SkipWhen]. It is [SkipContext.Recorded]
+// at r's Step: a Step that is no step of the plan is an error matching
+// [ErrUnknownPath], and a value that does not decode into a T is an error.
+// On an error, or with no value, it returns T's zero value.
+//
+// A private Record is the value of the step the condition is for, at
+// [SkipContext.Path], as earlier attempts left it: the condition is asked
+// before the step starts, so the step has recorded nothing yet in this
+// attempt. A group records nothing, so a private Record read by a group's
+// condition is an error matching [ErrUnknownPath].
+func (r Record[T]) FromSkipContext(c *SkipContext) (T, bool, error) {
+	var v T
+
+	path := r.Step
+
+	switch {
+	case r.Key == "":
+		return v, false, errors.New("pipeline: record key is empty")
+	case path == "" && c.n != nil && c.n.kind == KindGroup:
+		return v, false, fmt.Errorf("%w: record %q has no step, and %s is a group, which records nothing",
+			ErrUnknownPath, r.Key, c.n.path)
+	case path == "":
+		path = c.Path()
+	}
+
+	found, err := c.Recorded(path, r.Key, &v)
+	if err != nil {
+		var zero T
+
+		return zero, found, err
+	}
+
+	return v, found, nil
 }
 
 // FromState returns the latest value recorded for r in a replayed journal,

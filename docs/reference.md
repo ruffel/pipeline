@@ -52,7 +52,8 @@ work.
 
 - **The condition reads, and writes nothing.** Its `SkipContext` has `Prior`,
   `Recorded` (as `StepContext.Recorded`, `ErrUnknownPath` and all), `Inputs`,
-  `Attempt`, `Labels` and `Path`. A condition that panics fails the element,
+  `Attempt`, `Labels` and `Path`, and it reads a `Record[T]` with
+  `FromSkipContext(c)`. A condition that panics fails the element,
   with a `PanicError`, without starting it.
 - **A skipped group is skipped whole**, as a settled one is: nothing beneath
   it starts or is recorded, and its children keep what earlier attempts
@@ -245,7 +246,13 @@ details are encoded as JSON, up to 4 KiB, and their strings redacted as a
 message is; details that can't be encoded, are too large, or hold an input
 secret in a key or a number are left out. A method that panics leaves the
 failure without what it would have given; the failure itself is always
-recorded. A group's and a run's error don't repeat their steps' codes: each
+recorded. Whatever is left out, a `warn` message at the same path, just
+before the event that records the failure, says why, such as
+`error code dropped: not a valid code (…)`,
+`error details dropped: 5120 bytes encoded, over the 4096 limit`,
+`error details dropped: would show an input secret` or
+`error details dropped: could not be encoded: …`. It never holds the code or
+the details, and one about a failed item names the item. A group's and a run's error don't repeat their steps' codes: each
 step's own event has them.
 
 `StepFunc` turns a plain function into a step with neither `Check` nor `Undo`,
@@ -357,6 +364,15 @@ JSON escapes it, or if the value holds a
 shorter secret is neither masked nor refused. Record what names the secret,
 such as where it is kept, and not the secret.
 
+A `Secret` never shows its value however it is printed. fmt writes
+`[secret]` with every verb, and an address for `%p`. `log/slog` writes
+`[secret]` for a `Secret` or a `*Secret` with every handler, the JSON handler
+too, through its `LogValue` method, and so does a step's `Logger`. slog does
+not look inside a struct given to `slog.Any`: the JSON handler encodes it as
+JSON, where a `Secret` is `null`, as it is in the journal, and the text
+handler prints it with fmt. A nil `*Secret` is written as `<nil>` by a step's
+`Logger`, and as a "LogValue panicked" message by slog's own handlers.
+
 ## Typed recorded values and inputs
 
 A recorded value is read and written by its key, and a value of another step
@@ -382,6 +398,12 @@ var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
 - **`Store(sc, v)` and `StoreOnce(sc, v)`** are `Record` and `RecordOnce`,
   with the same rules: the value is stored before they return, counts towards
   `MaxRecordBytes`, and is refused if it holds a secret.
+- **`FromSkipContext(c)`** reads the value for a `SkipWhen` condition, as
+  `Load` does for a step: it is `SkipContext.Recorded` at `Step`, with the
+  same errors. A private `Record` is the value of the step the condition is
+  for, as earlier attempts left it, since the condition is asked before the
+  step starts; read by a group's condition it is an error matching
+  `ErrUnknownPath`, as a group records nothing.
 - **`FromState(st)`** reads the value from a `State`, such as the one
   `Inspect` returns, for a status command or a test. It needs a `Step`. A
   `Step` that the latest attempt's plan does not have, and where nothing was
