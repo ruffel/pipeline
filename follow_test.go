@@ -442,12 +442,20 @@ func TestFollow_ResultWhenTheRunnerIsGoneOrTheViewerLeaves(t *testing.T) {
 	_, err = pipeline.Run(t.Context(), mustPlan(t, pipeline.Effect("a", ok())), j)
 	require.Error(t, err)
 
-	// The runner still holds the journal, and the viewer gives up waiting.
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	// The runner still holds the journal, and the viewer gives up waiting
+	// once it has seen the step start: a timeout instead could end Follow
+	// before it had read anything, on a slow machine.
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	live, err := pipeline.Follow(ctx, path, fast(pipeline.FollowOptions{}))
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+	leave := pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
+		if e.Kind == pipeline.EventStepStarted && e.Path == "p/a" {
+			cancel()
+		}
+	})
+
+	live, err := pipeline.Follow(ctx, path, fast(pipeline.FollowOptions{}), leave)
+	require.ErrorIs(t, err, context.Canceled)
 	assert.True(t, live.Live)
 	assert.Equal(t, pipeline.StatusStarted, live.Element("p/a").Status)
 
