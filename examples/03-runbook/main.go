@@ -83,7 +83,7 @@ func run(yes bool, format, journal, state, fail string) error {
 	release := pipeline.HandleSignals(stopper, pipeline.SignalOptions{})
 	defer release()
 
-	_, err = pipeline.Run(context.Background(), plan, j,
+	res, err := pipeline.Run(context.Background(), plan, j,
 		pipeline.WithObservers(view), pipeline.WithStopper(stopper), pipeline.WithRunData(map[string]string{"operator": who()}),
 		pipeline.WithInputs(inputs{Cluster: file}))
 
@@ -92,8 +92,8 @@ func run(yes bool, format, journal, state, fail string) error {
 		return fmt.Errorf("%s is a failover of another cluster; use its -state, or remove it to start again", journal)
 	case errors.Is(err, pipeline.ErrAlreadyComplete):
 		return fmt.Errorf("%s holds a finished failover; remove it and %s to start again", journal, state)
-	case errors.Is(err, pipeline.ErrStopped):
-		return errors.New("stopped; run again to resume")
+	case res != nil && (res.Outcome == pipeline.OutcomeStopped || res.Outcome == pipeline.OutcomeCancelled):
+		return fmt.Errorf("%s; run again to resume: %w", res.Outcome, err)
 	default:
 		return err
 	}

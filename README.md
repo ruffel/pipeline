@@ -400,20 +400,24 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error
 		return errors.New("already published: roll it back, or use a new journal to publish again")
 	case errors.Is(err, pipeline.ErrRollbackUnfinished):
 		return errors.New("a rollback has not finished: run rollback again")
-	case errors.Is(err, pipeline.ErrStopped):
-		return errors.New("stopped: run again to resume")
-	case res != nil:
-		return errors.New("failed: fix the cause and run again to resume, or roll back")
-	default:
+	case res == nil:
 		return err // refused before anything ran: a changed plan, or a busy journal
+	case res.Outcome == pipeline.OutcomeStopped, res.Outcome == pipeline.OutcomeCancelled:
+		return fmt.Errorf("%s: run again to resume: %w", res.Outcome, err)
+	default:
+		return fmt.Errorf("failed: fix the cause and run again to resume, or roll back: %w", err)
 	}
 }
 ```
 
-`Run` returns nil when everything passed. Otherwise it returns the failed
-steps' errors, each in a `StepError` with its path, and `res.Outcome` says how
-the attempt ended: `failed`, `stopped` or `cancelled`. `res` is nil when `Run`
-refuses the journal before starting an attempt.
+`Run` returns nil when everything passed. Otherwise its error is the cause:
+the failed steps' errors, each in a `StepError` with its path, or the
+journal's own error if it could not be written. `res.Outcome` says how the
+attempt ended: `failed`, `stopped` or `cancelled`. The error of a stop and
+of a cancel both match `ErrStopped`, joined with the errors of any steps that
+failed, so it is the outcome that tells them apart. `res` is nil when `Run`
+refuses the journal before starting an attempt. `run` wraps the error rather
+than replacing it, so the operator sees the cause as well as what to do next.
 
 ```go
 func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error {
