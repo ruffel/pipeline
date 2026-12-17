@@ -5,7 +5,7 @@ What each release changes for a tool built on the one before, newest first.
 
 ## Upgrading from v0.6.0
 
-v0.6.1 fixes five bugs. Two of them change what a working tool can see:
+v0.6.1 fixes five bugs. Three of them change what a working tool can see:
 
 - **A skip joined with a failure fails the step** (#182). A step whose `Run`
   returned `ErrSkipGroup` or `ErrSkipRun` together with another error, such
@@ -25,6 +25,13 @@ v0.6.1 fixes five bugs. Two of them change what a working tool can see:
   `Result` and an error that matches `ErrJournalBusy`. A tool that handles
   `ErrJournalBusy` from `OpenJournal` handles this too. Make the attempts
   one after another: once one returns, the journal takes the next.
+- **The plain observer keeps an error on one line** (#181). An error of
+  several lines, such as a joined error or a stopped run's, used to break
+  its element's line in two, leaving the duration on a line of its own. Its
+  lines are now joined with "; ". A message, warning, item or progress
+  report of several lines is written a line at a time, each marked and
+  named by its step. The journal and the terminal view are unchanged. Update anything
+  that compares the plain observer's text.
 
 Journals written by v0.6.0 are read as before.
 
