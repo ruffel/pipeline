@@ -312,7 +312,15 @@ func WithStrictUndo() Option {
 // pieces. A line of [MaxRedactLine] bytes or more is replaced by a notice.
 //
 // Names, paths, labels, item IDs and recorded values are not redacted: they
-// must simply never be secret.
+// must simply never be secret. The function is not used to check them:
+// [StepContext.Record] and [StepContext.Item] refuse only the values of
+// input secrets, which the run knows.
+//
+// The function is given text as it is written. A secret in another form,
+// such as URL-encoded or escaped inside a JSON string, is caught only if
+// the function looks for that form too. In the data of an event it is given
+// each string decoded, but not the keys of objects, which are kept as they
+// are.
 //
 // The function is called from several goroutines, and must be safe for
 // that. If it panics, the text it was given is replaced whole.

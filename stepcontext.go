@@ -39,6 +39,13 @@ const (
 	MaxStepOutput = 16 << 20
 )
 
+// ErrSecretRecorded is matched by the error [StepContext.Record],
+// [StepContext.RecordOnce], [StepContext.Item] and [StepContext.ItemWith]
+// return when what they would store holds a secret: the value of an input
+// [Secret], or a Secret itself. Nothing was recorded. The error names the
+// key or item, with the secret masked.
+var ErrSecretRecorded = errors.New("pipeline: refused to record a secret")
+
 // StepContext gives a running step access to the run: messages, progress,
 // output, per-target results, recorded values and custom events. A run makes
 // one for each step, shared by its Check and Run and all their tries.
@@ -197,6 +204,10 @@ func (s *StepContext) Progress(key, msg string, current, total int) {
 //
 // A target that passed with something wrong is [ItemWarned], with the
 // message saying what. [State.Warnings] lists such items.
+//
+// The id is stored as it is, not redacted. Item returns an error matching
+// [ErrSecretRecorded], and records nothing, if the id holds the value of an
+// input [Secret]: one that the run would mask in a message.
 func (s *StepContext) Item(id string, status ItemStatus, msg string) error {
 	return s.ItemWith(id, status, msg, nil)
 }
@@ -211,10 +222,15 @@ func (s *StepContext) Item(id string, status ItemStatus, msg string) error {
 // item in [ItemState], until the target's next result replaces both. Nil is
 // no data. ItemWith returns an error, and records nothing, if the data
 // can't be encoded or is larger than [MaxItemDataBytes]. Strings in it are
-// redacted, as a message is.
+// redacted, as a message is. Like Item, it refuses an id that holds the
+// value of an input [Secret].
 func (s *StepContext) ItemWith(id string, status ItemStatus, msg string, data any) error {
 	if id == "" {
 		return errors.New("pipeline: item id is empty")
+	}
+
+	if s.r != nil && s.r.redact.holds(id) {
+		return fmt.Errorf("%w: item %q holds an input secret", ErrSecretRecorded, s.r.redact.text(id))
 	}
 
 	switch status {
@@ -277,11 +293,19 @@ func (s *StepContext) Prior(path string) ElementState {
 
 // Record stores a small value, durably, before it returns: a later step, a
 // later attempt or a rollback can read it with Recorded, even if this step
-// never finishes. The value is encoded as JSON, and must not be secret.
+// never finishes. The value is encoded as JSON, and must not be secret: it
+// is stored as it is, not redacted.
 //
 // It returns an error, and records nothing, if the value can't be encoded or
 // would take the step past [MaxRecordBytes] in this attempt. Nothing is cut
 // short to fit: record where a large result is kept, not the result.
+//
+// It also refuses, with an error matching [ErrSecretRecorded], a key or
+// value that holds the value of an input [Secret], one that the run would
+// mask in a message, however JSON escapes it. And it refuses a value that
+// holds a Secret anywhere, set or not: a Secret encodes as null, so it would
+// come back empty. A secret the run does not know of, such as a password a
+// step generates, is not caught.
 func (s *StepContext) Record(key string, value any) error {
 	_, err := s.record(key, value, false)
 
@@ -292,7 +316,8 @@ func (s *StepContext) Record(key string, value any) error {
 // already has a value under it: one recorded earlier in this attempt, or by
 // an earlier attempt and not forgotten since. It reports whether it
 // recorded. The check and the record are one step, so if several goroutines
-// of a step call it with one key, exactly one of them records.
+// of a step call it with one key, exactly one of them records. It refuses
+// what Record refuses, even under a key that already has a value.
 //
 // It is for a value that has to be the first one seen, such as what a
 // setting was before the step changed it. A later attempt finds the setting
@@ -381,9 +406,22 @@ func (s *StepContext) record(key string, value any, once bool) (bool, error) {
 		return false, errors.New("pipeline: record key is empty")
 	}
 
+	if s.r != nil && s.r.redact.holds(key) {
+		return false, fmt.Errorf("%w: record key %q holds an input secret", ErrSecretRecorded, s.r.redact.text(key))
+	}
+
+	// A Secret encodes as null, so it would come back empty.
+	if holdsSecretType(value) {
+		return false, fmt.Errorf("%w: record %q holds a Secret, which is never stored", ErrSecretRecorded, key)
+	}
+
 	raw, err := encodeEmbeddable(value)
 	if err != nil {
 		return false, fmt.Errorf("pipeline: record %q: %w", key, err)
+	}
+
+	if s.r != nil && s.r.redact.holdsJSON(raw) {
+		return false, fmt.Errorf("%w: record %q holds an input secret", ErrSecretRecorded, key)
 	}
 
 	s.mu.Lock()
