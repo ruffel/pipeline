@@ -29,7 +29,8 @@ import (
 // approval, a group that a stop is waiting for and the point of no return
 // say so, and what comes next says when a rollback would be refused: for the
 // point of no return, or for a step that ran and that a change of plan
-// removed with its Undo. A group's failure handler comes
+// removed with its Undo. If no step's Run was called, it offers no
+// rollback, which would have nothing to reach. A group's failure handler comes
 // after its children, as in Describe, and an OrderFrom group's children come
 // in the order it settled.
 //
@@ -271,17 +272,7 @@ func childFailed(n NodeSpec, st *State) bool {
 // the latest attempt.
 func describeNext(st *State) string {
 	last := st.Attempts[len(st.Attempts)-1]
-
-	undo := "rollback undoes it"
-
-	switch p, gone := st.PointOfNoReturn(), removedWithUndo(st); {
-	case p != "":
-		undo = "rollback is refused: " + p + " can't be undone"
-	case len(gone) == 1:
-		undo = "rollback is refused: " + gone[0] + " ran and was removed from the plan, with its Undo"
-	case len(gone) > 1:
-		undo = "rollback is refused: " + strings.Join(gone, ", ") + " ran and were removed from the plan, with their Undo"
-	}
+	undo := rollbackNote(st)
 
 	switch {
 	case last.Outcome == "" && st.Live && last.Stop != nil:
@@ -292,11 +283,59 @@ func describeNext(st *State) string {
 		return "next: it is undone; run does the work again"
 	case last.Rollback:
 		return "next: rollback again; run is refused until it passes"
+	case last.Outcome == OutcomePassed && undo == "":
+		return "next: nothing to do, and nothing to roll back"
 	case last.Outcome == OutcomePassed:
 		return "next: nothing to do; " + undo
+	case undo == "":
+		return "next: run resumes it; there is nothing to roll back"
 	default:
 		return "next: run resumes it, or " + undo
 	}
+}
+
+// rollbackNote says what a rollback of the latest plan would do: undo it, be
+// refused, or, with nothing to reach, nothing, as "".
+func rollbackNote(st *State) string {
+	switch p, gone := st.PointOfNoReturn(), removedWithUndo(st); {
+	case p != "":
+		return "rollback is refused: " + p + " can't be undone"
+	case len(gone) == 1:
+		return "rollback is refused: " + gone[0] + " ran and was removed from the plan, with its Undo"
+	case len(gone) > 1:
+		return "rollback is refused: " + strings.Join(gone, ", ") + " ran and were removed from the plan, with their Undo"
+	case !ranSince(st):
+		return ""
+	default:
+		return "rollback undoes it"
+	}
+}
+
+// ranSince reports whether an Effect or Ensure step of the latest plan had
+// its Run called, and no rollback has undone it since: if none has, [Rollback]
+// has no step to reach, and refuses with [ErrNothingToRollBack].
+func ranSince(st *State) bool {
+	if st.Plan == nil {
+		return false
+	}
+
+	var ran func(n *NodeSpec) bool
+
+	ran = func(n *NodeSpec) bool {
+		if (n.Kind == KindEffect || n.Kind == KindEnsure) && st.Element(n.Path).RunCalled {
+			return true
+		}
+
+		for i := range n.Children {
+			if ran(&n.Children[i]) {
+				return true
+			}
+		}
+
+		return n.OnFailure != nil && ran(n.OnFailure)
+	}
+
+	return ran(st.Plan)
 }
 
 // removedWithUndo returns the Effect and Ensure steps that a change of plan

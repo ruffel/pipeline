@@ -1278,6 +1278,10 @@ What an operator can do next depends only on the latest attempt:
 | A rollback that passed     | It is undone. `Run` does the work again               |
 | A rollback that didn't     | `Rollback` again. `Run` is refused until it passes    |
 
+A run that called no step's `Run`, because `Check` found every step done or
+it failed before any ran, has nothing to roll back, and the status says so:
+`Rollback` would refuse it with `ErrNothingToRollBack`.
+
 ## Reference
 
 [docs/reference.md](./docs/reference.md) has the rules in full: what a
