@@ -539,3 +539,80 @@ func TestApproveRequester_TheGateFinishedUnreleased(t *testing.T) {
 	require.True(t, done)
 	require.ErrorIs(t, err, ErrGateNotWaiting)
 }
+
+// An attempt read as in progress may end, and remove its control directory,
+// before the request is written. The request is moot: the caller learns
+// the attempt finished, not that the directory is missing.
+func TestRequesters_AnAttemptThatEndedAsItWasAsked(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stop", func(t *testing.T) {
+		t.Parallel()
+
+		q := newRequester(t, StopGraceful)
+		require.NoError(t, os.Remove(q.dir))
+
+		var seq int64
+
+		journalLines(t, q.reader.path, &seq, Event{Kind: EventRunStarted, Run: "r1"})
+
+		done, err := q.step()
+		require.NoError(t, err)
+		require.False(t, done)
+
+		journalLines(t, q.reader.path, &seq, Event{Kind: EventRunFinished, Run: "r1", Outcome: OutcomePassed})
+
+		done, err = q.step()
+		require.True(t, done)
+		require.ErrorIs(t, err, ErrNotRunning)
+	})
+
+	t.Run("approve", func(t *testing.T) {
+		t.Parallel()
+
+		q := newApprover(t)
+		require.NoError(t, os.Remove(q.dir))
+
+		var seq int64
+
+		journalLines(t, q.reader.path, &seq,
+			Event{Kind: EventRunStarted, Run: "r1"},
+			Event{Kind: EventGateWaiting, Run: "r1", Path: "p/go"},
+		)
+
+		done, err := q.step()
+		require.NoError(t, err)
+		require.False(t, done)
+
+		journalLines(t, q.reader.path, &seq, Event{Kind: EventRunFinished, Run: "r1", Outcome: OutcomeStopped})
+
+		done, err = q.step()
+		require.True(t, done)
+		require.ErrorIs(t, err, ErrNotRunning)
+	})
+}
+
+// removeControl removes only an empty directory of the user's own.
+func TestRemoveControl(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+
+	empty := filepath.Join(base, "empty.control")
+	require.NoError(t, os.Mkdir(empty, controlDirMode))
+	removeControl(empty)
+	assert.NoDirExists(t, empty)
+
+	full := filepath.Join(base, "full.control")
+	require.NoError(t, os.Mkdir(full, controlDirMode))
+	require.NoError(t, os.WriteFile(filepath.Join(full, "stop.r1"), []byte(`{}`), 0o600))
+	removeControl(full)
+	assert.FileExists(t, filepath.Join(full, "stop.r1"))
+
+	file := filepath.Join(base, "file.control")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	removeControl(file)
+	assert.FileExists(t, file)
+
+	removeControl(filepath.Join(base, "missing.control"))
+}

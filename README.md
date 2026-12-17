@@ -1156,7 +1156,8 @@ themselves. [JOURNAL.md](./JOURNAL.md) lists every kind of event and its fields.
 
 `Approve` and `RequestStop` leave their requests in a directory that `Run`
 makes beside the journal, named after it with `.control` added, and return
-once the journal shows the run acted on them.
+once the journal shows the run acted on them. The run removes the directory as
+it ends, if nothing is left in it.
 
 The journal and that directory belong to the user who started the run, and
 only that user can read or write them. Viewers and approvers run as the same
