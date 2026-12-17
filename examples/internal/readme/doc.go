@@ -15,6 +15,8 @@
 //   - funcs: "Steps from functions": a step from StepFuncs, wrapped with
 //     Wrap and WrapWith.
 //   - command: "Running a command". examples/02-demo runs the same step.
+//   - invokerecipe: "Running a command with invoke": the step, run against
+//     invoke's fake in its tests, and a plan with a group for each host.
 //   - upgrade: "Bigger plans": its plan, recorded values and gate. Its test
 //     holds the Describe tree in testdata to what the plan prints.
 //   - prechecks: "Prechecks on a resume": a group of checks that a
