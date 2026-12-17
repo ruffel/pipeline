@@ -116,6 +116,18 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
 - With `WithStrictUndo()`, `Rollback` refuses instead, before it undoes
   anything, if a step it would reach has no `Undo`. The error matches
   `ErrNoUndo` and names every such step.
+- **Mark a step with nothing of its own to undo** with `NoUndo(reason)`, such
+  as an edit to files that an earlier step archived, whose `Undo` restores
+  them whole. `WithStrictUndo()` lets it through, and it is skipped and
+  reported like any step with no `Undo`, after a message that gives the
+  reason. `Describe` shows the reason. Don't give such a step an `Undo` that
+  does nothing instead: the journal would record the step as undone, and
+  forget it, before the `Undo` that really takes its work back has run.
+  `NewPlan` refuses an empty reason, and the marker on an `Observe` step, a
+  step with an `Undo` and an `Irreversible()` one. A step that a change of
+  plan removed is let through if the last plan that had it marked it. The
+  reason is a setting, not part of the plan's shape: rewording it doesn't
+  change the fingerprint.
 - A step marked `Irreversible()` is a point of no return. Once any attempt has
   called its `Run`, whether it passed, failed or was interrupted, `Rollback`
   refuses with `ErrIrreversible`, naming the step, and undoes nothing: undoing
@@ -372,8 +384,8 @@ type contracts struct {
   round all of this, so a tool that relies on it never gives that option to a
   resume.
 - **The approval does not outrank the journal.** A rollback past an
-  irreversible step, a step with no `Undo` under `WithStrictUndo` and a
-  changed kind are refused whatever the function says.
+  irreversible step, a step with no `Undo` and no `NoUndo` under
+  `WithStrictUndo` and a changed kind are refused whatever the function says.
 
 The function is asked only when the inputs differ. A check to make on every
 attempt is made by the tool, before it calls `Run`, from the journal it holds

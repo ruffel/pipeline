@@ -57,6 +57,9 @@ type node struct {
 	timeout  time.Duration
 	// irreversible marks a step that Rollback will not go back past.
 	irreversible bool
+	// noUndo is why a step marked NoUndo has nothing of its own to undo, or
+	// "" for a step that is not marked.
+	noUndo string
 
 	// Gate fields.
 	gate *gateSettings
@@ -70,13 +73,15 @@ type node struct {
 // at fault: an invalid or duplicate name, a nil step or one from [StepFuncs]
 // with no Run, a negative limit, retry count or timeout, an Observe step that
 // has Check or Undo, an irreversible step that has Undo or is an Observe step,
-// a gate with a nil approver or a timeout and policy that don't go together, a
-// group's failure handler that is not an Effect step, is named like one of the
-// group's children, or is one of two, a [GroupNode.DrainOnStop] group with
-// something in it that could keep a stop waiting or end the group early, a
-// failure handler without a timeout on a group around one, or a
-// [GroupNode.OrderFrom] group that is parallel, or whose order is to come from
-// a step that may not have run when it starts. Empty groups are allowed.
+// a step marked [StepNode.NoUndo] with no reason, or that has an Undo, is
+// irreversible or is an Observe step, a gate with a nil approver or a timeout
+// and policy that don't go together, a group's failure handler that is not an
+// Effect step, is named like one of the group's children, or is one of two, a
+// [GroupNode.DrainOnStop] group with something in it that could keep a stop
+// waiting or end the group early, a failure handler without a timeout on a
+// group around one, or a [GroupNode.OrderFrom] group that is parallel, or
+// whose order is to come from a step that may not have run when it starts.
+// Empty groups are allowed.
 func NewPlan(name string, elems ...Element) (*Plan, error) {
 	return NewPlanFromGroup(Group(name, elems...))
 }
@@ -197,6 +202,9 @@ type NodeSpec struct {
 	Tries        int           `json:"tries,omitempty"`
 	Backoff      time.Duration `json:"backoff,omitempty"`
 	Timeout      time.Duration `json:"timeout,omitempty"`
+	// NoUndo says why a step has nothing of its own to undo, for a step
+	// marked with [StepNode.NoUndo].
+	NoUndo string `json:"noUndo,omitempty"`
 
 	// Gate fields. Timeout above is the gate's.
 	Prompt    string        `json:"prompt,omitempty"`
@@ -215,6 +223,7 @@ func (n *node) spec() NodeSpec {
 		Check:        n.hasCheck,
 		Undo:         n.hasUndo,
 		Irreversible: n.irreversible,
+		NoUndo:       n.noUndo,
 		Tries:        n.tries,
 		Backoff:      n.backoff,
 		Timeout:      n.timeout,
@@ -627,6 +636,10 @@ func (b *builder) step(parent *node, s StepNode) *node {
 		b.failf(n.path, "an irreversible step may not have Undo")
 	}
 
+	if s.noUndo {
+		b.noUndo(n, s)
+	}
+
 	if s.tries < 1 {
 		b.failf(n.path, "Tries allows %d tries; it must allow at least 1", s.tries)
 	}
@@ -636,6 +649,25 @@ func (b *builder) step(parent *node, s StepNode) *node {
 	}
 
 	return n
+}
+
+// noUndo notes why a step marked NoUndo has nothing of its own to undo, and
+// reports a step that can't be marked.
+func (b *builder) noUndo(n *node, s StepNode) {
+	n.noUndo = s.noUndoReason
+
+	if strings.TrimSpace(s.noUndoReason) == "" {
+		b.failf(n.path, "NoUndo needs a reason: what undoes the step's work, or why it needs none")
+	}
+
+	switch {
+	case s.kind == KindObserve:
+		b.failf(n.path, "an observe step changes nothing, so it has nothing to undo")
+	case n.hasUndo:
+		b.failf(n.path, "a step with an Undo may not be marked NoUndo")
+	case s.irreversible:
+		b.failf(n.path, "an irreversible step may not be marked NoUndo: a rollback may not go back past it")
+	}
 }
 
 func (b *builder) gate(parent *node, g GateNode) *node {

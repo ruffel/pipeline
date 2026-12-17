@@ -23,7 +23,8 @@ import (
 // is applied on every attempt.
 //
 // A step's tries show with the wait between them, and its timeout is the
-// bound on each try and on Undo.
+// bound on each try and on Undo. A step marked [StepNode.NoUndo] shows why it
+// has nothing of its own to undo.
 //
 // Describe of a nil plan, or one not made by [NewPlan] or
 // [NewPlanFromGroup], is empty.
@@ -130,6 +131,10 @@ func describeNotes(n *node) []string {
 			notes = append(notes, "irreversible")
 		}
 
+		if n.noUndo != "" {
+			notes = append(notes, "no undo: "+n.noUndo)
+		}
+
 		notes = append(notes, retryNotes(n)...)
 	case KindGate:
 		notes = append(notes, string(n.kind))
@@ -185,6 +190,7 @@ func nodeFromSpec(spec NodeSpec) *node {
 		backoff:      spec.Backoff,
 		timeout:      spec.Timeout,
 		irreversible: spec.Irreversible,
+		noUndo:       spec.NoUndo,
 	}
 
 	if spec.OrderFrom != nil {
