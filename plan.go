@@ -18,6 +18,9 @@ type Plan struct {
 	root *node
 	// steps are the paths of the plan's steps, failure handlers among them.
 	steps map[string]bool
+	// nodes are all the plan's elements, failure handlers among them, by
+	// path.
+	nodes map[string]*node
 }
 
 // node is one validated element, with its path and effective labels resolved.
@@ -102,14 +105,17 @@ func NewPlanFromGroup(root GroupNode) (*Plan, error) {
 	}
 
 	steps := map[string]bool{}
+	nodes := map[string]*node{}
 
 	n.walk(func(n *node) {
 		if n.kind != KindGroup && n.kind != KindGate {
 			steps[n.path] = true
 		}
+
+		nodes[n.path] = n
 	})
 
-	return &Plan{root: n, steps: steps}, nil
+	return &Plan{root: n, steps: steps, nodes: nodes}, nil
 }
 
 // Name returns the plan's name, which is also the first segment of every path.

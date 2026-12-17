@@ -414,12 +414,6 @@ func (r *runner) skipRest(elems []*node, reason Reason) error {
 		if err := r.emit(Event{Kind: kind, Path: n.path, Outcome: OutcomeSkipped, Reason: reason}); err != nil {
 			return err
 		}
-
-		// Skipped with its group, the element WithStopAfter named has
-		// finished as much as it will.
-		if reason == ReasonGroupSkipped {
-			r.finishedElement(n, nil)
-		}
 	}
 
 	return nil

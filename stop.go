@@ -225,12 +225,25 @@ func (r *runner) stopperCancel() StopRequest {
 	return StopRequest{Mode: StopCancel, By: byStopper, Who: r.stopper.cancelRequester()}
 }
 
-// noteStop records the graceful stop request, once. A journal failure here
-// is seen by the run's next write.
+// noteStop records the graceful stop request, once. Call it only once the
+// stop has been asked for. A journal failure here is seen by the run's next
+// write.
 func (r *runner) noteStop() {
-	r.stopNoted.Do(func() {
-		_ = r.emit(stopEvent(r.plan.root.path, r.stop.req))
-	})
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.noteStopLocked()
+}
+
+// noteStopLocked is noteStop, with r.mu held.
+func (r *runner) noteStopLocked() {
+	if r.stopNoted {
+		return
+	}
+
+	r.stopNoted = true
+
+	_ = r.emitLocked(stopEvent(r.plan.root.path, r.stop.req))
 }
 
 // cancelRequested records a request to cancel the run, once, and cancels it.

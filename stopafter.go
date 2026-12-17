@@ -109,29 +109,63 @@ func stopAfterNode(plan *Plan, path *string, rollback bool) (*node, error) {
 	return n, nil
 }
 
-// finishedElement stops the run if n is the element WithStopAfter named, or
-// a group it is in, and n has finished as passed or skipped: err, what
-// running n returned, is nil or a step's signal to skip. The stop is
-// recorded before anything else starts. A run that a step is ending early
-// as passed is left to end so.
-func (r *runner) finishedElement(n *node, err error) {
-	if r.stopAfter == nil || (err != nil && skipOf(err) == "") || r.skipRun.Load() {
-		return
-	}
+// stopsAfter reports whether e, just written, is the end of the element
+// WithStopAfter named, so that the run stops now: its finished event, or that
+// of a group it is in, as passed or skipped. A run that a step is ending
+// early as passed, by a skip given now or replayed from an earlier attempt,
+// is left to end so.
+func (r *runner) stopsAfter(e Event) bool {
+	b := r.stopAfter
 
-	if n != r.stopAfter && !strings.HasPrefix(r.stopAfter.path, n.path+"/") {
-		return
-	}
+	switch {
+	case b == nil, e.Kind != EventStepFinished && e.Kind != EventGroupFinished:
+		return false
+	case e.Path != b.path && !strings.HasPrefix(b.path, e.Path+"/"):
+		return false
+	case e.Outcome != OutcomePassed && e.Outcome != OutcomeSkipped:
+		return false
+	case e.Reason == ReasonRunSkipped || e.Skip == SkipRun || r.skipRun.Load():
+		return false
+	case e.Reason == ReasonEarlierAttempt || e.Reason == ReasonSettled:
+		n := r.plan.nodes[e.Path]
 
-	r.stopAfterNow()
+		return n != nil && !r.skippedRun(n)
+	default:
+		return true
+	}
 }
 
-// stopAfterNow asks for the graceful stop WithStopAfter makes, and records
-// it at once, so that it follows the element's finished event in the
-// journal.
-func (r *runner) stopAfterNow() {
-	r.stop.fire(StopRequest{Mode: StopGraceful, By: byStopAfter, Who: r.stopAfter.path})
-	r.noteStop()
+// startRefused reports whether e is the start of a step or group that a
+// graceful stop keeps from starting, as the run's own checks do before they
+// start anything: one inside a DrainOnStop group carries on, and a failure
+// handler is started only when its group's handling has decided so. Called
+// with r.mu held, it is the last word, for a start admitted just before the
+// stop was made. A Stopper's stop that nothing has acted on yet counts too.
+func (r *runner) startRefused(e Event) bool {
+	if e.Kind != EventStepStarted && e.Kind != EventGroupStarted {
+		return false
+	}
+
+	if r.stopper != nil {
+		select {
+		case <-r.stopper.Done():
+			r.stop.fire(r.stopperRequest())
+		default:
+		}
+	}
+
+	select {
+	case <-r.stop.done:
+	default:
+		return false
+	}
+
+	// Whatever starts now starts after the stop, which is written first.
+	r.noteStopLocked()
+
+	n := r.plan.nodes[e.Path]
+
+	return n != nil && n.handles == nil && (n.boundary == nil || n.boundary == n)
 }
 
 // StoppedCleanly reports whether a run or a rollback was stopped and nothing

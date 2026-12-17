@@ -255,14 +255,15 @@ type runner struct {
 	skipRun atomic.Bool
 
 	// stop is the run's graceful stop, asked for by stopper, if set, or by
-	// a control file, or made by finishing stopAfter, the element
-	// WithStopAfter named, if any. stopNoted records the request once;
-	// halted records that the stop kept something from happening.
-	// cancelNoted records a control file's request to cancel.
+	// a control file, or made as stopAfter, the element WithStopAfter
+	// named, if any, finishes. stopNoted, guarded by mu, records that the
+	// request has been written; halted records that the stop kept something
+	// from happening. cancelNoted records a control file's request to
+	// cancel.
 	stopper     *Stopper
 	stopAfter   *node
 	stop        *stopSignal
-	stopNoted   sync.Once
+	stopNoted   bool
 	halted      atomic.Bool
 	cancelNoted sync.Once
 	// drainMu guards draining, the DrainOnStop groups that have carried on
@@ -433,19 +434,8 @@ func stoppedErr(err error) error {
 	}
 }
 
-// element runs one group or step and returns its failure, if any. If it
-// finished where WithStopAfter asked, the run stops before anything else
-// starts.
+// element runs one group or step and returns its failure, if any.
 func (r *runner) element(ctx context.Context, n *node) error {
-	err := r.runElement(ctx, n)
-
-	r.finishedElement(n, err)
-
-	return err
-}
-
-// runElement is element, short of the stop WithStopAfter asks for.
-func (r *runner) runElement(ctx context.Context, n *node) error {
 	switch n.kind { //nolint:exhaustive // Every other kind is a step.
 	case KindGroup:
 		return r.group(ctx, n)
