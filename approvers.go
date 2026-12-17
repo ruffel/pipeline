@@ -218,7 +218,8 @@ func StdinApprover() Approver {
 // fails to read, and it withdraws when it can't write its question.
 //
 // One LineApprover can answer any number of gates, and is safe to use from
-// several at once: a line goes to the gate that has waited longest. Give
+// several at once: their questions are written to w one at a time, and a
+// line goes to the gate that has waited longest. Give
 // every gate that reads r the same LineApprover. Two made for one r read it
 // on their own, so gates asking at once would split its lines between them.
 //
@@ -238,8 +239,9 @@ func StdinApprover() Approver {
 //   - Otherwise the read goes on after Wait returns, until r has a byte for
 //     it, and takes that byte: whoever reads r next misses it.
 //
-// A line read once no gate is asking for it is dropped, so an answer typed
-// for one gate never approves another. A line longer than 4 KiB can't be an
+// A line read once no gate is asking for it is dropped, and the rest of a
+// line begun for a gate that has gone asks again, so an answer typed for
+// one gate never approves another. A line longer than 4 KiB can't be an
 // answer: it is read to its end without being kept, and asks again.
 func LineApprover(r io.Reader, w io.Writer) Approver {
 	return &lineApprover{name: "line", in: newLineReader(r), out: w, who: func() string { return "" }}
@@ -263,7 +265,7 @@ func (a *lineApprover) Wait(ctx context.Context, gate GateInfo) (string, error) 
 	question := "Type yes to approve " + gate.Path + ": "
 
 	for {
-		if _, err := io.WriteString(a.out, question); err != nil {
+		if err := a.write(question); err != nil {
 			return "", fmt.Errorf("pipeline: %s: %w", a.name, err)
 		}
 
@@ -287,11 +289,23 @@ func (a *lineApprover) Wait(ctx context.Context, gate GateInfo) (string, error) 
 			return "", fmt.Errorf("pipeline: %s: %w", a.name, a.in.err)
 		case <-ctx.Done():
 			// End the unanswered question's line.
-			_, _ = io.WriteString(a.out, "\n")
+			_ = a.write("\n")
 
 			return "", ctx.Err()
 		}
 	}
+}
+
+// write writes s to the approver's writer. Gates asking at once write one
+// at a time, as do all the approvers reading one input, which share their
+// writer too.
+func (a *lineApprover) write(s string) error {
+	a.in.outMu.Lock()
+	defer a.in.outMu.Unlock()
+
+	_, err := io.WriteString(a.out, s)
+
+	return err
 }
 
 func yes(line string) bool {
@@ -327,6 +341,10 @@ type lineReader struct {
 	settled chan struct{} // Closed once an interrupted read has returned.
 	line    []byte        // What has been read of the next line.
 	long    bool          // The line is longer than maxLine.
+	stale   bool          // The line was begun for a gate that has gone.
+
+	// outMu serialises the questions of the approvers reading r.
+	outMu sync.Mutex
 
 	// done is closed when r is through, with err saying why.
 	done chan struct{}
@@ -437,7 +455,6 @@ func (l *lineReader) read() {
 		n, err := l.in.read(b[:], l.isWanted)
 
 		l.mu.Lock()
-		l.settle()
 
 		if n > 0 {
 			l.add(b[0])
@@ -445,29 +462,37 @@ func (l *lineReader) read() {
 
 		if err != nil && !errors.Is(err, errNotWanted) {
 			l.end(err)
+			l.settle()
 			l.mu.Unlock()
 
 			return
 		}
 
 		if !l.wanted() {
-			// The rest of a line begun for a gate that has gone isn't
-			// another's answer.
+			// A line begun for a gate that has gone is no other's answer:
+			// what is left of it, when its end is read, asks again.
+			if len(l.line) > 0 || l.long {
+				l.stale = true
+			}
+
 			l.line, l.long = l.line[:0], false
 			l.reading = false
 			l.in.disarm()
+			l.settle()
 			l.mu.Unlock()
 
 			return
 		}
 
 		l.in.arm()
+		l.settle()
 		l.mu.Unlock()
 	}
 }
 
-// settle tells those waiting for an interrupted read that it has returned.
-// l.mu must be held.
+// settle tells those waiting for an interrupted read that it has returned,
+// and that r is as it was found, once reading has stopped. l.mu must be
+// held.
 func (l *lineReader) settle() {
 	if l.settled != nil {
 		close(l.settled)
@@ -493,14 +518,15 @@ func (l *lineReader) add(b byte) {
 
 // deliver hands the line read to the longest waiting waiter, if it is
 // asking for one, or drops it. A line too long to be an answer is handed on
-// as an empty line, so it asks again. l.mu must be held.
+// as an empty line, so it asks again, as is the end of a line begun for a
+// gate that has gone: that is no answer to this one. l.mu must be held.
 func (l *lineReader) deliver() {
 	line := ""
-	if !l.long {
+	if !l.long && !l.stale {
 		line = string(bytes.TrimSuffix(l.line, []byte("\r")))
 	}
 
-	l.line, l.long = l.line[:0], false
+	l.line, l.long, l.stale = l.line[:0], false, false
 
 	if !l.wanted() {
 		return

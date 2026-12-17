@@ -456,6 +456,14 @@ func TestLineReader_Lines(t *testing.T) {
 		case <-l.done:
 		}
 
+		// The last line is handed on as the input ends, so it may be there
+		// still.
+		select {
+		case line := <-w.lines:
+			lines = append(lines, line)
+		default:
+		}
+
 		require.ErrorIs(t, l.err, io.EOF)
 
 		break
@@ -574,4 +582,128 @@ func TestLineApprover_APlainReaderLosesOnlyOneByte(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ext\n", string(got))
 	require.NoError(t, <-wrote)
+}
+
+// Gates sharing a LineApprover write their questions to its writer one at
+// a time.
+func TestLineApprover_GatesShareTheWriter(t *testing.T) {
+	t.Parallel()
+
+	r, w := io.Pipe()
+
+	t.Cleanup(func() { _ = w.Close() })
+
+	var out strings.Builder
+
+	a, ok := LineApprover(r, &out).(*lineApprover)
+	require.True(t, ok)
+
+	ctx, cancel := context.WithCancel(t.Context())
+
+	var wg sync.WaitGroup
+
+	for range 8 {
+		wg.Go(func() {
+			_, err := a.Wait(ctx, GateInfo{Path: "p/go"})
+			assert.ErrorIs(t, err, context.Canceled)
+		})
+	}
+
+	cancel()
+	wg.Wait()
+
+	assert.Equal(t, 8, strings.Count(out.String(), "Type yes to approve p/go: "))
+	assert.Equal(t, 8, strings.Count(out.String(), "\n"))
+}
+
+// The rest of a line begun for a gate released some other way is not an
+// answer for the next gate.
+func TestLineApprover_TheRestOfALineIsNotTheNextGatesAnswer(t *testing.T) {
+	t.Parallel()
+
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		_ = r.Close()
+		_ = w.Close()
+	})
+
+	testRestOfALine(t, r, w)
+}
+
+// testRestOfALine has a gate read part of a line from r, written to w,
+// releases it some other way, and checks that the line's rest doesn't
+// approve the next gate.
+func testRestOfALine(t *testing.T, r io.Reader, w io.Writer) {
+	t.Helper()
+
+	out := make(writes, 16)
+	a := &lineApprover{name: "line", in: newLineReader(r), out: out, who: func() string { return "alice" }}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	first := waitIn(ctx, a, GateInfo{Path: "p/first"})
+
+	assert.Equal(t, "Type yes to approve p/first: ", <-out)
+
+	_, err := io.WriteString(w, "no")
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		a.in.mu.Lock()
+		defer a.in.mu.Unlock()
+
+		return len(a.in.line) == 2
+	}, 5*time.Second, time.Millisecond)
+
+	cancel()
+	require.ErrorIs(t, (<-first).err, context.Canceled)
+	assert.Equal(t, "\n", <-out)
+
+	second := waitIn(t.Context(), a, GateInfo{Path: "p/second"})
+
+	assert.Equal(t, "Type yes to approve p/second: ", <-out)
+	writeLine(t, w, "yes")
+
+	select {
+	case q := <-out:
+		assert.Equal(t, "Type yes to approve p/second: ", q, "the rest of noyes asks again")
+	case got := <-second:
+		t.Fatalf("the rest of a line approved the next gate: %+v", got)
+	}
+
+	writeLine(t, w, "yes")
+	require.NoError(t, (<-second).err)
+}
+
+// Once Wait returns from a gate released some other way, the deadline that
+// ended its read is cleared: the caller can read the pipe at once.
+func TestLineApprover_ClearsTheDeadlineBeforeWaitReturns(t *testing.T) {
+	t.Parallel()
+
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+
+	t.Cleanup(func() {
+		_ = r.Close()
+		_ = w.Close()
+	})
+
+	a, ok := LineApprover(r, io.Discard).(*lineApprover)
+	require.True(t, ok)
+
+	for range 200 {
+		ctx, cancel := context.WithCancel(t.Context())
+		done := waitIn(ctx, a, GateInfo{Path: "p/go"})
+
+		require.Eventually(t, func() bool { return reading(a.in) }, 5*time.Second, 10*time.Microsecond)
+		cancel()
+		require.ErrorIs(t, (<-done).err, context.Canceled)
+
+		_, err := io.WriteString(w, "x")
+		require.NoError(t, err)
+
+		n, err := r.Read(make([]byte, 1))
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+	}
 }

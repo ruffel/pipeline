@@ -465,8 +465,9 @@ Any other line asks again.
   deadlines, as standard input on a terminal usually is, is read on Linux and
   macOS only once it is ready, so the approver stops waiting on it soon after.
   Any other reader keeps one read waiting, which takes the next byte.
-- **A line read after its gate has gone is dropped**, so an answer typed for
-  one gate never approves another.
+- **A line read after its gate has gone is dropped**, and the rest of a line
+  begun for a gate that has gone asks again, so an answer typed for one gate
+  never approves another.
 - **Gates asking at once share the input.** Each line goes to the gate that
   has waited longest. Every `StdinApprover` shares standard input. Give every
   gate that reads one reader the same `LineApprover`.

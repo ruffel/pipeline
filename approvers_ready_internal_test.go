@@ -56,3 +56,25 @@ func TestLineApprover_LetsGoOfAFileWithNoDeadlines(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "next\n", string(got))
 }
+
+// The rest of a line begun for a gate released some other way is not an
+// answer for the next gate, on a file with no deadlines either.
+func TestLineApprover_TheRestOfALineIsNotTheNextGatesAnswerOnAFile(t *testing.T) {
+	t.Parallel()
+
+	pr, w, err := os.Pipe()
+	require.NoError(t, err)
+
+	fd, err := syscall.Dup(int(pr.Fd()))
+	require.NoError(t, err)
+
+	r := os.NewFile(uintptr(fd), "stdin")
+
+	t.Cleanup(func() {
+		_ = pr.Close()
+		_ = r.Close()
+		_ = w.Close()
+	})
+
+	testRestOfALine(t, r, w)
+}
