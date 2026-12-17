@@ -263,3 +263,24 @@ func TestCheckUndoIdempotent_HelperProcess(t *testing.T) {
 
 	pipelinetest.CheckUndoIdempotent(t, newBox, steps[mode])
 }
+
+func TestRunUndo_AnUndoThatReturnsPastItsTimeoutTimesOut(t *testing.T) {
+	t.Parallel()
+
+	clock := pipelinetest.NewFakeClock(time.Unix(0, 0))
+
+	step := pipeline.Effect("drain", undoFunc{
+		run: func(context.Context, *pipeline.StepContext) error { return nil },
+		undo: func(context.Context, *pipeline.StepContext) error {
+			clock.Advance(2 * time.Hour)
+
+			return nil
+		},
+	}).Timeout(time.Hour)
+
+	r := pipelinetest.RunUndo(t, step, pipelinetest.WithRunOptions(pipeline.WithClock(clock)))
+
+	require.ErrorIs(t, r.Err, context.DeadlineExceeded)
+	assert.Equal(t, []string{"undo.finished test/drain failed"},
+		pipelinetest.Trace(r.Events(), pipeline.EventUndoFinished))
+}
