@@ -858,7 +858,8 @@ pipeline.Gate("continue", pipeline.GateOptions{
 })
 ```
 
-`StdinApprover` asks on the terminal and `FileApprover` waits for a flag file.
+`StdinApprover` asks on the terminal, `LineApprover` on any reader and writer,
+such as a socket, and `FileApprover` waits for a flag file.
 `Approve` releases a gate from another process, by its path, so nothing has to
 wait on a terminal. `Timeout` is optional. When it passes, `TimeoutStop` stops
 the run, `TimeoutDecline` fails the gate, and `TimeoutContinue` releases it as

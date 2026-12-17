@@ -9,6 +9,7 @@ examples build on the plan in [Bigger plans](../README.md#bigger-plans).
 - [An order decided during the run](#an-order-decided-during-the-run)
 - [A group that finishes before a stop](#a-group-that-finishes-before-a-stop)
 - [Keeping an incompatible build out](#keeping-an-incompatible-build-out)
+- [Answering a gate from a terminal](#answering-a-gate-from-a-terminal)
 
 ## Resume rules
 
@@ -308,3 +309,27 @@ resume enter that group again, where its `Ensure` steps run and its `Check`s
 are called. By the time `WithInputChange` is asked, the state it is given
 already has the group as unfinished, so only the tool's own look at
 `Journal.State()` shows that it had finished.
+
+## Answering a gate from a terminal
+
+`StdinApprover` asks on standard error and reads standard input.
+`LineApprover(r, w)` does the same with any reader and writer, such as a
+pseudo-terminal or a socket. A line of `yes` or `y`, in any case, approves.
+Any other line asks again.
+
+- **The input is read only while a gate asks**, a byte at a time. Nothing
+  past the answer's line is taken, so once `Run` returns the program can read
+  the rest itself.
+- **A gate released some other way stops the read**, as far as the reader
+  allows. A reader with a `SetReadDeadline` method, such as a `net.Conn` or a
+  pipe, is given a deadline in the past, which is then cleared. A file with no
+  deadlines, as standard input on a terminal usually is, is read on Linux and
+  macOS only once it is ready, so the approver stops waiting on it soon after.
+  Any other reader keeps one read waiting, which takes the next byte.
+- **A line read after its gate has gone is dropped**, so an answer typed for
+  one gate never approves another.
+- **Gates asking at once share the input.** Each line goes to the gate that
+  has waited longest. Every `StdinApprover` shares standard input. Give every
+  gate that reads one reader the same `LineApprover`.
+- **The end of the input withdraws the approver**, at the gate asking and at
+  every later one, as a lost terminal does.
