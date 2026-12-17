@@ -216,6 +216,17 @@ The `StepContext` is the step's way into the run:
   step's to decide. `ItemWith` adds small data of the step's own to a result,
   such as the host it is about, so that a viewer need not parse it out of the
   ID or the message.
+- `Items` returns a collector for a step that goes through all its targets
+  and fails at the end if any of them did, safe to share between goroutines.
+  `Add(id, err, msg)` records the target as passed with `msg` if `err` is nil,
+  and otherwise as failed with the error's text, keeping the error prefixed
+  with the ID, so that `errors.Is` and `errors.As` still find it. `Warn` and
+  `Skip` record `ItemWarned` and `ItemSkipped`, and don't fail the step; each
+  has a `…With` form that adds data, as `ItemWith` does. `Err` joins, in the
+  order they were kept, the failures and any error recording a result
+  returned, such as one matching `ErrSecretRecorded` or a journal that can't
+  be written, for the step to return. The items are records like any other:
+  what fails the step is that it returns `Err`.
 - `RecordWarning` records, durably, that something is wrong which does not
   fail the step, and an item can have the status `ItemWarned`. The run takes
   no notice of either. `State.Warnings()` lists those that stand, which is how
