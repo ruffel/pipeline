@@ -29,9 +29,9 @@ v0.6.1 fixes five bugs. Three of them change what a working tool can see:
   several lines, such as a joined error or a stopped run's, used to break
   its element's line in two, leaving the duration on a line of its own. Its
   lines are now joined with "; ". A message, warning, item or progress
-  report of several lines is written a line at a time, each marked and
-  named by its step. The journal and the terminal view are unchanged. Update anything
-  that compares the plain observer's text.
+  report of several lines is written a line at a time, each marked and named
+  by its step. The journal and the terminal view are unchanged. Update
+  anything that compares the plain observer's text.
 
 Journals written by v0.6.0 are read as before.
 
