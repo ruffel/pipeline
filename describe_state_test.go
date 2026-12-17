@@ -506,6 +506,134 @@ passed           └── node1
 removed by a change of plan:
   failed       site/old
 
-next: nothing to do; rollback undoes it
+next: nothing to do; rollback is refused: site/old ran and was removed from the plan, with its Undo
+`, pipeline.DescribeState(st))
+}
+
+// A step that ran and had an Undo, and that a change of plan removed, keeps
+// a rollback from starting, as Rollback says; one with no Undo, or one whose
+// Run was never called, does not.
+func TestDescribeState_RemovedStepsKeepARollbackFromStarting(t *testing.T) {
+	t.Parallel()
+
+	plan := func(removed ...pipeline.Element) *pipeline.Plan {
+		return namedPlan(t, "site", append([]pipeline.Element{pipeline.Effect("a", shownStep{})}, removed...)...)
+	}
+
+	before := func(undoable bool) *pipeline.Plan {
+		b := pipeline.Effect("b", pipeline.StepFunc(nothing))
+		if undoable {
+			b = pipeline.Effect("b", shownStep{})
+		}
+
+		return plan(
+			b,
+			pipeline.Effect("c", shownStep{}),
+			pipeline.Effect("d", shownStep{runErr: errors.New("gone")}),
+			pipeline.Effect("e", shownStep{}),
+		)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		undoable bool
+		next     string
+	}{
+		{"with their Undo", true, "rollback is refused: site/b, site/c, site/d ran and were removed from the plan, with their Undo"},
+		{"one without an Undo", false, "rollback is refused: site/c, site/d ran and were removed from the plan, with their Undo"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			j := pipeline.MemoryJournal()
+			after := plan()
+
+			_, err := pipeline.Run(context.Background(), before(tc.undoable), j)
+			require.Error(t, err)
+
+			_, err = pipeline.Run(context.Background(), after, j, pipeline.WithPlanChange(pipeline.MatchByPath))
+			require.NoError(t, err)
+
+			st, err := j.State()
+			require.NoError(t, err)
+
+			_, err = pipeline.Rollback(context.Background(), after, j, pipeline.WithPlanChange(pipeline.MatchByPath))
+			require.ErrorIs(t, err, pipeline.ErrPlanChanged)
+
+			//nolint:dupword // An attempt and the root can end alike.
+			assert.Equal(t, `attempt 1  run       failed
+attempt 2  run       passed
+
+passed       site
+skipped      └── a  (earlier-attempt, done)
+
+removed by a change of plan:
+  passed       site/b
+  passed       site/c
+  failed       site/d
+  not-reached  site/e
+
+next: nothing to do; `+tc.next+`
+`, pipeline.DescribeState(st))
+		})
+	}
+
+	// With only a step whose Run was never called, or that has no Undo, the
+	// rollback goes ahead.
+	j := pipeline.MemoryJournal()
+	after := plan()
+
+	fail := func(context.Context, *pipeline.StepContext) error { return errors.New("gone") }
+
+	_, err := pipeline.Run(context.Background(), plan(
+		pipeline.Effect("b", pipeline.StepFunc(nothing)),
+		pipeline.Effect("d", pipeline.StepFunc(fail)),
+		pipeline.Effect("e", shownStep{}),
+	), j)
+	require.Error(t, err)
+
+	_, err = pipeline.Run(context.Background(), after, j, pipeline.WithPlanChange(pipeline.MatchByPath))
+	require.NoError(t, err)
+
+	st, err := j.State()
+	require.NoError(t, err)
+	assert.Contains(t, pipeline.DescribeState(st), "next: nothing to do; rollback undoes it\n")
+
+	_, err = pipeline.Rollback(context.Background(), after, j, pipeline.WithPlanChange(pipeline.MatchByPath))
+	require.NoError(t, err)
+}
+
+// An OrderFrom group whose order names a step it doesn't have fails before
+// any child starts, so it gives its own error; a group that a child's
+// failure explains does not repeat it.
+func TestDescribeState_AGroupWithNoOrderToRunIn(t *testing.T) {
+	t.Parallel()
+
+	order := func(_ context.Context, sc *pipeline.StepContext) error {
+		return sc.Record("nodes", []string{"node2", "node3"})
+	}
+
+	plan := func(int) *pipeline.Plan {
+		return namedPlan(t, "site",
+			pipeline.Effect("order", pipeline.StepFunc(order)),
+			pipeline.Group("nodes",
+				pipeline.Effect("node1", shownStep{}),
+				pipeline.Effect("node2", shownStep{}),
+			).OrderFrom("site/order", "nodes"),
+		)
+	}
+
+	st := shownState(t, plan, runIt())
+
+	//nolint:dupword // An attempt and the root can end alike.
+	assert.Equal(t, `attempt 1  run       failed
+
+failed       site
+passed       ├── order
+failed       └── nodes  (pipeline: the order site/order recorded as "nodes" names "node3", which is not one of the group's children)
+not-reached      ├── node1
+not-reached      └── node2
+
+next: run resumes it, or rollback undoes it
 `, pipeline.DescribeState(st))
 }

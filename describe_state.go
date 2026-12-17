@@ -23,9 +23,13 @@ import (
 // An attempt with no outcome is running if a process holds the journal, as
 // [State.Live] says, and was interrupted if not; one made with [Force], or
 // asked to stop, says so. A skipped element says why, and whether its work
-// is done. A failed step gives its error, and a step whose Undo failed gives
-// that error. A gate waiting for approval, a group that a stop is waiting
-// for and the point of no return say so. A group's failure handler comes
+// is done. A failed step gives its error, as does a failed group that no
+// failed child explains, such as an OrderFrom group with no order to run in,
+// and a step whose Undo failed gives that error. A gate waiting for
+// approval, a group that a stop is waiting for and the point of no return
+// say so, and what comes next says when a rollback would be refused: for the
+// point of no return, or for a step that ran and that a change of plan
+// removed with its Undo. A group's failure handler comes
 // after its children, as in Describe, and an OrderFrom group's children come
 // in the order it settled.
 //
@@ -198,7 +202,7 @@ func (v stateView) line(n NodeSpec, prefix, role string) {
 		notes = append(notes, role)
 	}
 
-	if why := outcomeNote(n, el); why != "" {
+	if why := outcomeNote(n, el, v.st); why != "" {
 		notes = append(notes, why)
 	}
 
@@ -232,7 +236,7 @@ func (v stateView) line(n NodeSpec, prefix, role string) {
 
 // outcomeNote says why an element was skipped, and whether its work is
 // done, or why a step failed.
-func outcomeNote(n NodeSpec, el ElementState) string {
+func outcomeNote(n NodeSpec, el ElementState, st *State) string {
 	switch {
 	case el.Status == StatusSkipped && el.Reason == ReasonDone:
 		return "done"
@@ -240,12 +244,27 @@ func outcomeNote(n NodeSpec, el ElementState) string {
 		return string(el.Reason) + ", done"
 	case el.Status == StatusSkipped:
 		return string(el.Reason)
-	case el.Status == StatusFailed && el.Error != nil && n.Kind != KindGroup:
-		// A group's error is its children's, which say it themselves.
+	case el.Status == StatusFailed && el.Error != nil && (n.Kind != KindGroup || !childFailed(n, st)):
+		// A group's error is usually its children's, which say it
+		// themselves; one that failed before any child could, such as an
+		// OrderFrom group with no order to run in, says it here.
 		return oneLine(el.Error.Message)
 	}
 
 	return ""
+}
+
+// childFailed reports whether a child of the group, or its failure handler,
+// failed, and so explains the group's failure.
+func childFailed(n NodeSpec, st *State) bool {
+	children := n.Children
+	if n.OnFailure != nil {
+		children = append(slices.Clone(children), *n.OnFailure)
+	}
+
+	return slices.ContainsFunc(children, func(c NodeSpec) bool {
+		return st.Element(c.Path).Status == StatusFailed
+	})
 }
 
 // describeNext says what the operator can do next, which depends only on
@@ -254,8 +273,14 @@ func describeNext(st *State) string {
 	last := st.Attempts[len(st.Attempts)-1]
 
 	undo := "rollback undoes it"
-	if p := st.PointOfNoReturn(); p != "" {
+
+	switch p, gone := st.PointOfNoReturn(), removedWithUndo(st); {
+	case p != "":
 		undo = "rollback is refused: " + p + " can't be undone"
+	case len(gone) == 1:
+		undo = "rollback is refused: " + gone[0] + " ran and was removed from the plan, with its Undo"
+	case len(gone) > 1:
+		undo = "rollback is refused: " + strings.Join(gone, ", ") + " ran and were removed from the plan, with their Undo"
 	}
 
 	switch {
@@ -272,4 +297,19 @@ func describeNext(st *State) string {
 	default:
 		return "next: run resumes it, or " + undo
 	}
+}
+
+// removedWithUndo returns the Effect and Ensure steps that a change of plan
+// removed after their Run was called, and that had an Undo: [Rollback]
+// refuses while there are any, as it has no Undo to call for them.
+func removedWithUndo(st *State) []string {
+	var gone []string
+
+	for _, n := range st.Removed {
+		if (n.Kind == KindEffect || n.Kind == KindEnsure) && n.Undo && st.Element(n.Path).RunCalled {
+			gone = append(gone, n.Path)
+		}
+	}
+
+	return gone
 }
