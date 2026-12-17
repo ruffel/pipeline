@@ -1071,10 +1071,10 @@ func upgradeBegun(sc *pipeline.SkipContext) (string, bool) {
 
 The condition is asked each time an attempt reaches the group, before it
 starts. It reads what `StepContext` reads of the run, `Prior`, `Recorded`,
-`Inputs` and `Attempt`, and can change nothing. A group it skips is recorded
-as `skipped` with reason `condition`, after a message with the reason it gave,
-and nothing in it runs. The skip is not the group passing, and the next attempt
-asks again.
+`Inputs` and `Attempt`, and a `Record[T]` with `FromSkipContext`, and can
+change nothing. A group it skips is recorded as `skipped` with reason
+`condition`, after a message with the reason it gave, and nothing in it runs.
+The skip is not the group passing, and the next attempt asks again.
 
 Only an `Observe` step, or a group of nothing but those with no failure
 handler, can have a condition: a step that changes the system would be left
@@ -1160,7 +1160,8 @@ large result is kept, not the result.
 A key and a path written out at every `Record` and `Recorded` are easy to
 mistype, and the type is said again at each. A `Record[T]` names the value
 once, with its type: the step at its `Step` path stores it, any step loads
-it, and a status command reads it from the journal's state.
+it, a `SkipWhen` condition reads it with `FromSkipContext`, and a status
+command reads it from the journal's state.
 
 ```go
 // archive is where the backup step put its archive: declared once, with its
