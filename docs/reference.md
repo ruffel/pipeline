@@ -119,6 +119,24 @@ The journal belongs to one operation and one plan:
   journal, or with a `Timeout`, it waits on for `Approve` or the timeout.
 - **If the journal can't be written, the run stops.**
 
+An attempt that follows one that did not pass says so on its `run.started`,
+in `Event.Resumes`: that attempt's number and run, how it ended, and, if it
+was interrupted, what it was in the middle of, as `AttemptState.InFlight`
+lists it. An observer sees only the attempt it watches, and this is how it
+can tell that the attempt carries on from a crash during `upgrade/apply`,
+before any step finishes `recovered`. `PlainObserver` writes it under the
+run's first line, and `NewSlogObserver` adds it to the `run.started` record:
+
+```text
+▶ upgrade
+  ↻ resuming after attempt 1, interrupted during upgrade/apply
+```
+
+An attempt that follows one that passed has none, and nor does a forced one,
+which starts over. A rollback has one after a run that did not pass, whose
+work it undoes, and after a rollback that did not pass, which it finishes.
+`State` takes no notice of it: it has the attempts themselves.
+
 ## Rollback rules
 
 `Rollback` undoes what the journal says was done. It takes every `Effect` and
@@ -785,7 +803,9 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
 - **The attributes** are `run`, the attempt, and `path`, then the event's
   fields under their journal names in snake_case, left out when empty as the
   journal leaves them out: `attempt`, `pid`, `host`, `forced` and `rollback`
-  on `run.started`; `outcome`, `reason`, `skip` and `ms` on what finished;
+  on `run.started`, with the attempt it resumes as `resumes_run`,
+  `resumes_attempt`, `resumes_rollback`, `resumes_outcome`,
+  `resumes_interrupted` and `resumes_in_flight`; `outcome`, `reason`, `skip` and `ms` on what finished;
   `try` on a retry; `key` on a value; `item`, `item_status` and `message` on
   an item; `key`, `message`, `current`, `total` and `started` on progress; `stream` and
   `continued` on output; `type` and `data` on a custom event; `prompt` and

@@ -133,6 +133,7 @@ func ExampleRecord_private() {
 	// ✗ sync failed — sync/copy: disk full
 	// error: sync/copy: disk full
 	// ▶ sync
+	//   ↻ resuming after attempt 1, which failed
 	//     │ copy: [INFO] copying file 2
 	//   ✓ copy
 	// ✓ sync passed

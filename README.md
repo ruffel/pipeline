@@ -218,6 +218,7 @@ exit status 1
 
 $ go run .
 ▶ publish
+  ↻ resuming after attempt 1, which failed
   ⊘ style.css — earlier-attempt
     │ index.html: [INFO] writing index.html
   ✓ index.html (4ms)

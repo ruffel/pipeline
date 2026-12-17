@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -222,6 +223,52 @@ type ErrorInfo struct {
 	codeDropped, detailsDropped string
 }
 
+// ResumeInfo is the attempt that a run.started's attempt carries on from: the
+// one before it, which did not pass. A run resumes it, and a rollback undoes
+// what it left, or finishes it if it was a rollback too. It is on the event,
+// for an observer that sees only the new attempt, and is what [State] says of
+// that attempt as the attempt began: [AttemptState.Outcome] and
+// [AttemptState.InFlight]. Replay takes no notice of it, and a journal
+// written before it existed replays the same.
+type ResumeInfo struct {
+	// Run and Attempt identify the attempt before.
+	Run     string `json:"run"`
+	Attempt int    `json:"attempt"`
+	// Rollback marks an attempt made by [Rollback].
+	Rollback bool `json:"rollback,omitempty"`
+	// Outcome is how the attempt ended: [OutcomeFailed], [OutcomeStopped]
+	// or [OutcomeCancelled]. It is empty if the attempt was interrupted.
+	Outcome Outcome `json:"outcome,omitempty"`
+	// Interrupted means the attempt never finished: its process died, or
+	// could no longer write the journal, so it has no run.finished.
+	Interrupted bool `json:"interrupted,omitempty"`
+	// InFlight are the steps and gates an interrupted attempt had started
+	// and not finished, by path, in the order it started them, and for a
+	// rollback the steps whose Undo it had started: what it was in the
+	// middle of when it stopped. An attempt that ended has none.
+	InFlight []string `json:"inFlight,omitempty"`
+}
+
+// resumeInfo returns what an attempt made against a journal that stands at
+// prev carries on from: the attempt before it, if that one did not pass. A
+// forced attempt starts over, and carries on from nothing.
+func resumeInfo(prev *State, forced bool) *ResumeInfo {
+	n := len(prev.Attempts)
+	if forced || n == 0 {
+		return nil
+	}
+
+	last := prev.Attempts[n-1]
+	if last.Outcome == OutcomePassed {
+		return nil
+	}
+
+	return &ResumeInfo{
+		Run: last.Run, Attempt: last.Attempt, Rollback: last.Rollback,
+		Outcome: last.Outcome, Interrupted: last.Outcome == "", InFlight: slices.Clone(last.InFlight),
+	}
+}
+
 // Level is the severity of a message event.
 type Level string
 
@@ -274,6 +321,11 @@ type Event struct {
 	Forced bool `json:"forced,omitempty"`
 	// Rollback marks an attempt made by [Rollback].
 	Rollback bool `json:"rollback,omitempty"`
+	// Resumes is the attempt before this one, when that one did not pass:
+	// how it ended, and what it was in the middle of if it was interrupted.
+	// It is nil on a first attempt, after one that passed, and on a forced
+	// attempt, which starts over. See [ResumeInfo].
+	Resumes *ResumeInfo `json:"resumes,omitempty"`
 	// PID and Host say which process wrote the run.
 	PID  int    `json:"pid,omitempty"`
 	Host string `json:"host,omitempty"`

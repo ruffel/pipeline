@@ -38,7 +38,7 @@ one can't be written. The rest are best-effort: a crash can lose the last few.
 
 | `kind`           | Durable | About        | Its fields                                                                                                                         |
 | ---------------- | ------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `run.started`    | yes     | the root     | `attempt`, `plan`, `fingerprint`, `labels`, `inputs`, `inputsDigest`, `inputsChanged`, `forced`, `rollback`, `pid`, `host`, `data` |
+| `run.started`    | yes     | the root     | `attempt`, `plan`, `fingerprint`, `labels`, `inputs`, `inputsDigest`, `inputsChanged`, `forced`, `rollback`, `resumes`, `pid`, `host`, `data` |
 | `run.finished`   | yes     | the root     | `outcome`, `error`, `ms`                                                                                                           |
 | `group.started`  | yes     | a group      | `order`                                                                                                                            |
 | `group.finished` | yes     | a group      | `outcome`, `reason`, `error`, `ms`                                                                                                 |
@@ -71,7 +71,8 @@ What each one means:
   when a resume accepted a change. `data` is what `WithRunData` was given:
   JSON of the tool's own about this attempt, for a viewer to use before any
   step has reported. It is each attempt's own, and a later one need not
-  repeat it.
+  repeat it. `resumes` is the attempt before, when that one did not pass: see
+  [Resuming](#resuming).
 - **`run.finished`** closes it. An attempt with no `run.finished` is still
   running, or its process died.
 - **`group.started`** has an `order` for a group whose node has `orderFrom`:
@@ -187,6 +188,39 @@ An error can also carry what the step's own error said of itself:
 Each is left out when the error has none. A `run.finished` and a
 `group.finished` have them only from an error of their own, never from a
 failed step's: that step's `step.finished` has its own.
+
+## Resuming
+
+The `run.started` of an attempt that follows one that did not pass has
+`resumes`: that attempt, and how it ended. A viewer that sees only the new
+attempt, such as an observer, or `Follow` from the new attempt on, can say
+what it carries on from:
+
+```json
+{"run":"5a1ea7f06e2ffe00","attempt":1,"interrupted":true,"inFlight":["deploy/migrate"]}
+```
+
+In Go it is a `pipeline.ResumeInfo`.
+
+| Field            | Meaning                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------ |
+| `run`, `attempt` | The attempt before                                                                                     |
+| `rollback`       | It was a rollback                                                                                      |
+| `outcome`        | How it ended: `failed`, `stopped` or `cancelled`. Left out if it was interrupted                       |
+| `interrupted`    | It has no `run.finished`: its process died, or could no longer write the journal                       |
+| `inFlight`       | If it was interrupted, what it was in the middle of: the paths it started and did not finish, in order |
+
+The paths in `inFlight` are those of steps and gates with a `step.started` and
+no `step.finished`, and for a rollback those of steps with an `undo.started`
+and no `undo.finished`. An attempt that ended has none.
+
+There is no `resumes` after an attempt that passed, nor on a `forced` attempt,
+which starts over. A rollback has it after a run that did not pass, whose work
+it undoes, and after a rollback that did not pass, which it finishes.
+
+It says what the events before it say already, so a reader that has them can
+pass over it, and an attempt written before it existed reads the same without
+it. It raises no `v`.
 
 ## The plan
 

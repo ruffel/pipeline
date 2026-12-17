@@ -80,6 +80,7 @@ func ExamplePlay() {
 	// Output:
 	// 2 attempts
 	// ▶ deploy
+	//   ↻ resuming after attempt 1, which failed
 	//   ⊘ build — earlier-attempt
 	//   ⊘ nodes — settled
 	//     │ migrate: applying 0042_add_index

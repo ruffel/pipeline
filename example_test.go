@@ -92,6 +92,7 @@ func ExampleRun_resume() {
 	// ✗ release failed — release/upload: connection refused
 	// first attempt: release/upload: connection refused
 	// ▶ release
+	//   ↻ resuming after attempt 1, which failed
 	//   ⊘ build — earlier-attempt
 	//   ✓ upload
 	// ✓ release passed
@@ -326,6 +327,7 @@ func ExampleGroupNode_RecoverOnFailure() {
 	//   ✗ node1 — upgrade/node1/packages: dpkg was interrupted
 	// ✗ upgrade failed — upgrade/node1/packages: dpkg was interrupted
 	// ▶ upgrade
+	//   ↻ resuming after attempt 1, which failed
 	//   ▶ node1
 	//     ✓ drain
 	//     ✓ packages
@@ -545,6 +547,7 @@ func ExampleStepContext_Load() {
 	// ✗ sync failed — sync/copy: disk full
 	// error: sync/copy: disk full
 	// ▶ sync
+	//   ↻ resuming after attempt 1, which failed
 	//     │ copy: [INFO] copying file 2
 	//   ✓ copy
 	// ✓ sync passed

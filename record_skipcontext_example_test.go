@@ -70,6 +70,7 @@ func ExampleRecord_FromSkipContext() {
 	// ✗ upgrade failed — upgrade/node7/packages: mirror unreachable
 	// first attempt: upgrade/node7/packages: mirror unreachable
 	// ▶ upgrade
+	//   ↻ resuming after attempt 1, which failed
 	//     │ ring: [INFO] node7 was stopped by an earlier attempt
 	//   ⊘ ring — condition
 	//   ▶ node7

@@ -321,7 +321,8 @@ func (r *runner) run(ctx context.Context, labels L, given any) (*Result, error) 
 		Kind: EventRunStarted, Path: r.plan.root.path, Attempt: r.attempt,
 		Plan: &spec, Fingerprint: r.plan.Fingerprint(), Labels: labels,
 		Inputs: r.inputs.encoded, InputsDigest: r.inputs.digest, InputsChanged: r.inputsChanged,
-		Forced: r.forced, Rollback: r.rollingBack, PID: os.Getpid(), Host: hostname(), Data: data,
+		Forced: r.forced, Rollback: r.rollingBack, Resumes: resumeInfo(r.prev, r.forced),
+		PID: os.Getpid(), Host: hostname(), Data: data,
 	})
 	if err == nil && r.changed != nil {
 		err = r.emit(Event{
