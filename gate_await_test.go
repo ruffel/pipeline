@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -235,4 +236,74 @@ func TestGate_GoesOnWithoutAnApproverThatDoesNotStop(t *testing.T) {
 		"step.running p/after",
 		"step.finished p/after passed",
 	}, trace(out.events, pipeline.EventMessage))
+}
+
+// A gate whose timeout stops the run asks for the stop as soon as it times
+// out, not once its approvers have stopped, so a parallel group starts
+// nothing more while it waits for them.
+func TestGate_ATimeoutThatStopsAsksAtOnce(t *testing.T) {
+	t.Parallel()
+
+	unblock := make(chan struct{})
+
+	t.Cleanup(func() { close(unblock) })
+
+	clock := pipelinetest.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	waiting := make(chan struct{})
+	advance := pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
+		if e.Kind == pipeline.EventGateWaiting {
+			clock.Advance(time.Hour)
+			close(waiting)
+		}
+	})
+
+	// "a" finishes while the gate waits for its deaf approver, freeing a
+	// slot that "c" must not take.
+	finishesDuringTheWait := pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
+		<-waiting
+		time.Sleep(200 * time.Millisecond)
+
+		return nil
+	})
+
+	var started atomic.Bool
+
+	c := pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
+		started.Store(true)
+
+		return nil
+	})
+
+	out := runPlan(t, t.Context(), mustPlan(t,
+		pipeline.Group("g",
+			pipeline.Gate("go", pipeline.GateOptions{
+				Approvers: []pipeline.Approver{awaitApproversDeaf("deaf", unblock)},
+				Timeout:   time.Minute, OnTimeout: pipeline.TimeoutStop,
+			}),
+			pipeline.Effect("a", finishesDuringTheWait),
+			pipeline.Effect("c", c),
+		).Parallel(2),
+	), pipeline.WithClock(clock), pipeline.WithObservers(advance))
+
+	require.ErrorIs(t, out.err, pipeline.ErrStopped)
+	assert.False(t, started.Load(), "c started while the gate waited for its approver")
+
+	var order []string
+
+	for _, e := range out.events {
+		switch {
+		case e.Kind == pipeline.EventStopRequested:
+			order = append(order, "stop "+e.By+" "+e.Who)
+		case e.Kind == pipeline.EventMessage && e.Path == "p/g/go":
+			order = append(order, "warn "+e.Message)
+		case e.Kind == pipeline.EventStepFinished && e.Path == "p/g/go":
+			order = append(order, "finished "+string(e.Outcome))
+		}
+	}
+
+	assert.Equal(t, []string{
+		"stop timeout p/g/go",
+		"warn approver deaf did not stop within 1s",
+		"finished stopped",
+	}, order)
 }

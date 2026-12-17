@@ -313,6 +313,14 @@ func (r *runner) await(
 
 	stopApprovers()
 
+	// A timeout that stops the run asks for the stop now, not once the
+	// approvers have stopped: until it does, a group may start more steps.
+	if err == nil && rel.end == gateTimedOut && n.gate.onTimeout == TimeoutStop &&
+		r.prevailing(ctx, rel).end == gateTimedOut {
+		r.stop.fire(StopRequest{Mode: StopGraceful, By: byTimeout, Who: n.path})
+		r.noteStop()
+	}
+
 	for _, name := range asked.settle(approverGrace) {
 		if err != nil {
 			break
@@ -490,6 +498,7 @@ func (r *runner) released(ctx context.Context, n *node, rel gateRelease, start t
 		}
 	case rel.end == gateTimedOut && n.gate.onTimeout == TimeoutStop:
 		// The gate stays unreleased: the run stops before it, as if asked.
+		// await has already asked, so this only makes sure of it.
 		r.stop.fire(StopRequest{Mode: StopGraceful, By: byTimeout, Who: n.path})
 		r.noteStop()
 
