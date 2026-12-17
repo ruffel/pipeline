@@ -146,14 +146,14 @@ func TestOpenJournal_OnlyAHeldLockIsBusy(t *testing.T) {
 	held, err := OpenJournal(path)
 	require.NoError(t, err)
 
-	f, err := openJournalFile(path)
+	f, err := openJournalFile(path, true)
 	require.NoError(t, err)
 	require.ErrorIs(t, lockJournal(f), syscall.EWOULDBLOCK, "held by another open file")
 	require.NoError(t, f.Close())
 	require.NoError(t, held.Close())
 
 	// flock on a closed file fails with EBADF, at once and not as "busy".
-	closed, err := openJournalFile(path)
+	closed, err := openJournalFile(path, true)
 	require.NoError(t, err)
 	require.NoError(t, closed.Close())
 

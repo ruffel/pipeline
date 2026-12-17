@@ -42,8 +42,9 @@ var (
 	ErrNothingToRollBack = errors.New("pipeline: there is nothing to roll back")
 
 	// ErrNoJournal is matched by the error [Inspect], [ReadEvents] and
-	// [Follow] return when there is no journal file at the path, and by the
-	// error [RequestStop] and [Approve] return then, with [ErrNotRunning].
+	// [Follow] return when there is no journal file at the path, by the error
+	// [OpenExistingJournal] returns then, and by the error [RequestStop] and
+	// [Approve] return then, with [ErrNotRunning].
 	// The error matches [io/fs.ErrNotExist] too. A journal file that exists
 	// and is empty, as [OpenJournal] leaves one, is no error: it has no
 	// attempts yet.

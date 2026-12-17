@@ -444,10 +444,15 @@ than replacing it, so the operator sees the cause as well as what to do next.
 
 ```go
 func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error {
-	j, err := pipeline.OpenJournal(journal)
-	if err != nil {
+	j, err := pipeline.OpenExistingJournal(journal)
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return fmt.Errorf("no journal at %s: nothing has been published from here", journal)
+	case err != nil:
 		return err
 	}
+
 	defer j.Close()
 
 	_, err = pipeline.Rollback(ctx, plan, j, pipeline.WithObservers(view))
@@ -458,6 +463,12 @@ func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) 
 	return err // if an Undo failed, rollback again carries on from it
 }
 ```
+
+`rollback` opens the journal with `OpenExistingJournal`, not `OpenJournal`:
+a rollback has nothing to work from without a journal, and `OpenJournal`
+would create an empty one at a mistyped path. `OpenExistingJournal` creates
+nothing, and with no journal at the path its error matches `ErrNoJournal`.
+Otherwise it opens the journal as `OpenJournal` does, lock and all.
 
 `rollback` tells the operator when there is nothing to undo. `Rollback`
 refuses, with `ErrNothingToRollBack`, a journal with no attempts, or one
@@ -1168,7 +1179,9 @@ Any process can read the journal while a run writes it:
 When there is no journal file at the path, `Inspect`, `ReadEvents` and
 `Follow` return an error that matches `ErrNoJournal`, and `fs.ErrNotExist`
 too, while a journal that exists and is empty, as `OpenJournal` leaves one,
-is an empty `State` with no attempts. `Follow` with `KeepFollowing` waits
+is an empty `State` with no attempts. `OpenExistingJournal`, for a writer
+that has nothing to do without a journal, returns such an error too, and
+creates nothing. `Follow` with `KeepFollowing` waits
 for the journal to appear instead. `Approve` and `RequestStop` return
 `ErrNotRunning` either way, matching `ErrNoJournal` too when there is no
 journal.

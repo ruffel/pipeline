@@ -60,6 +60,29 @@ const (
 // progress and messages are not. If a write or sync fails, every later write
 // fails too, until the journal is opened again.
 func OpenJournal(journal string) (*Journal, error) {
+	return openJournal(journal, true)
+}
+
+// OpenExistingJournal opens the journal file named by journal as [OpenJournal]
+// does, but only if it is there: it creates nothing. With no file at the
+// path, or no directory for it, the error matches [ErrNoJournal] and
+// [io/fs.ErrNotExist], and nothing is written. A journal file that exists and
+// is empty is opened: it has no attempts yet.
+//
+// Use it where a command has nothing to do without a journal, such as a
+// rollback: OpenJournal at a mistyped path would create an empty journal
+// there, and the rollback would find nothing to roll back. A run, which
+// starts a journal, uses OpenJournal.
+//
+// Everything else is as OpenJournal: the lock, and [ErrJournalBusy] while
+// another writer holds it; the refusal of a symlink, a named pipe, anything
+// but a regular file and another user's file; making the journal private;
+// and the repair of a half-written last line.
+func OpenExistingJournal(journal string) (*Journal, error) {
+	return openJournal(journal, false)
+}
+
+func openJournal(journal string, create bool) (*Journal, error) {
 	// The journal is read back by its path, so make it absolute now: a later
 	// change of working directory must not point reads somewhere else.
 	journal, err := filepath.Abs(journal)
@@ -67,8 +90,12 @@ func OpenJournal(journal string) (*Journal, error) {
 		return nil, fmt.Errorf("pipeline: open journal: %w", err)
 	}
 
-	f, err := openJournalFile(journal)
+	f, err := openJournalFile(journal, create)
 	if err != nil {
+		if !create {
+			err = noJournal(err)
+		}
+
 		return nil, fmt.Errorf("pipeline: open journal: %w", err)
 	}
 
@@ -102,13 +129,16 @@ func OpenJournal(journal string) (*Journal, error) {
 	return &Journal{store: &fileStore{path: journal, f: f, sync: f.Sync}, seq: seq, path: journal}, nil
 }
 
-// openJournalFile opens path for appending, creating it if need be. It
-// refuses what is not a journal of this user's before anything reads or
-// changes it, and makes an existing journal private.
-func openJournalFile(path string) (*os.File, error) {
+// openJournalFile opens path for appending, creating it if need be and
+// create is set. It refuses what is not a journal of this user's before
+// anything reads or changes it, and makes an existing journal private.
+func openJournalFile(path string, create bool) (*os.File, error) {
 	// Not following a symlink, and not waiting for a named pipe's reader.
 	// O_NONBLOCK changes nothing for a regular file.
-	flags := os.O_WRONLY | os.O_APPEND | os.O_CREATE | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	flags := os.O_WRONLY | os.O_APPEND | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	if create {
+		flags |= os.O_CREATE
+	}
 
 	f, err := os.OpenFile(path, flags, journalFileMode) //nolint:gosec // The journal path is the caller's to choose.
 	if err != nil {

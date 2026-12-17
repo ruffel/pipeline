@@ -115,7 +115,7 @@ func run(args []string) error {
 	pace := fs.Duration("pace", 400*time.Millisecond, "how long each migration takes")
 	_ = fs.Parse(args)
 
-	res, err := attempt(o, faults{fail: *fail, pace: *pace}, pipeline.Run)
+	res, err := attempt(o, faults{fail: *fail, pace: *pace}, pipeline.OpenJournal, pipeline.Run)
 
 	switch {
 	case err == nil:
@@ -142,9 +142,13 @@ func rollback(args []string) error {
 	fs, o := flags("rollback")
 	_ = fs.Parse(args)
 
-	res, err := attempt(o, faults{}, pipeline.Rollback)
+	// A rollback has nothing to work from without a journal, so it opens
+	// one only if it is there: a mistyped -journal is reported, not created.
+	res, err := attempt(o, faults{}, pipeline.OpenExistingJournal, pipeline.Rollback)
 
 	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return fmt.Errorf("no journal at %s: no migration has run from here", o.journal)
 	case errors.Is(err, pipeline.ErrNothingToRollBack):
 		return fmt.Errorf("%s has nothing to roll back: no migration has run, or it has been rolled back", o.journal)
 	case err != nil && res != nil:
@@ -154,12 +158,24 @@ func rollback(args []string) error {
 	return err
 }
 
-// attempt makes one attempt on the journal: do is pipeline.Run or
-// pipeline.Rollback, which take the same plan, journal and options.
+// attempt makes one attempt on the journal: open is pipeline.OpenJournal or
+// pipeline.OpenExistingJournal, and do is pipeline.Run or pipeline.Rollback,
+// which take the same plan, journal and options.
 func attempt(
 	o *options, f faults,
+	open func(string) (*pipeline.Journal, error),
 	do func(context.Context, *pipeline.Plan, *pipeline.Journal, ...pipeline.Option) (*pipeline.Result, error),
 ) (*pipeline.Result, error) {
+	// One writer at a time: a second migrate on this journal fails here,
+	// with an error that names the process holding it. The journal is
+	// opened first, so a rollback with no journal changes nothing.
+	j, err := open(o.journal)
+	if err != nil {
+		return nil, err
+	}
+
+	defer func() { _ = j.Close() }()
+
 	if err := os.MkdirAll(o.state, 0o700); err != nil {
 		return nil, err
 	}
@@ -168,15 +184,6 @@ func attempt(
 	if err != nil {
 		return nil, err
 	}
-
-	// One writer at a time: a second migrate on this journal fails here,
-	// with an error that names the process holding it.
-	j, err := pipeline.OpenJournal(o.journal)
-	if err != nil {
-		return nil, err
-	}
-
-	defer func() { _ = j.Close() }()
 
 	// Ctrl-C lets the running step finish and starts nothing new; a second
 	// Ctrl-C cancels the running step.
