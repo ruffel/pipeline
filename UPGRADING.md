@@ -20,7 +20,9 @@ v0.8.0 adds to the API. It changes three things a working tool can see:
   libraries' errors already do. An attempt that `WithStopAfter` stopped says
   `asked to stop after upgrade/prechecks`, and the plain observer writes
   `■ stop requested after upgrade/prechecks; running steps will finish`.
-  Update tests that compare that text.
+  A gate that an earlier, interrupted attempt left waiting is no longer shown
+  as `waiting for approval` until an attempt reaches it again, as
+  `State.WaitingGates` has it (#230). Update tests that compare that text.
 - **The journal has new values** (#222, #225, #227, #228). A tool that reads
   the events, or switches over their values, must handle them all:
   - the reason `condition`, `ReasonCondition`, on a `step.finished` or
@@ -141,7 +143,9 @@ For watching a run:
 - **`NewSlogObserver(logger, SlogOptions{})` logs a run through `log/slog`**
   (#226). Each event is a record at the event's time, with attributes such as
   `run`, `path`, `outcome` and `error`: failures at Error, and retries,
-  warnings and stopped runs at Warn. Output, progress and recorded values
+  warnings and stopped runs at Warn. An error's code, details and permanent
+  flag are `error_code`, `error_details` and `error_permanent` (#229).
+  Output, progress and recorded values
   are left out unless `SlogOptions` asks for them, and recorded values
   aren't redacted. Use it in place of an `ObserverFunc` that switches over
   every kind, and wrap it in `NewAsyncObserver` if the handler can block.
