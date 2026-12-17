@@ -115,7 +115,7 @@ func run(args []string) error {
 	pace := fs.Duration("pace", 400*time.Millisecond, "how long each migration takes")
 	_ = fs.Parse(args)
 
-	res, err := attempt(o, faults{fail: *fail, pace: *pace}, pipeline.OpenJournal, pipeline.Run)
+	res, err := attempt(o, faults{fail: *fail, pace: *pace}, false, pipeline.Run)
 
 	switch {
 	case err == nil:
@@ -144,7 +144,7 @@ func rollback(args []string) error {
 
 	// A rollback has nothing to work from without a journal, so it opens
 	// one only if it is there: a mistyped -journal is reported, not created.
-	res, err := attempt(o, faults{}, pipeline.OpenExistingJournal, pipeline.Rollback)
+	res, err := attempt(o, faults{}, true, pipeline.Rollback)
 
 	switch {
 	case errors.Is(err, pipeline.ErrNoJournal):
@@ -158,17 +158,24 @@ func rollback(args []string) error {
 	return err
 }
 
-// attempt makes one attempt on the journal: open is pipeline.OpenJournal or
-// pipeline.OpenExistingJournal, and do is pipeline.Run or pipeline.Rollback,
-// which take the same plan, journal and options.
+// attempt makes one attempt on the journal: do is pipeline.Run or
+// pipeline.Rollback, which take the same plan, journal and options. A run
+// creates the journal, and the state directory first, since the journal may
+// be inside it. A rollback opens the journal only if it is there, before
+// anything else, so a rollback with no journal changes nothing.
 func attempt(
-	o *options, f faults,
-	open func(string) (*pipeline.Journal, error),
+	o *options, f faults, existing bool,
 	do func(context.Context, *pipeline.Plan, *pipeline.Journal, ...pipeline.Option) (*pipeline.Result, error),
 ) (*pipeline.Result, error) {
+	open := pipeline.OpenJournal
+	if existing {
+		open = pipeline.OpenExistingJournal
+	} else if err := os.MkdirAll(o.state, 0o700); err != nil {
+		return nil, err
+	}
+
 	// One writer at a time: a second migrate on this journal fails here,
-	// with an error that names the process holding it. The journal is
-	// opened first, so a rollback with no journal changes nothing.
+	// with an error that names the process holding it.
 	j, err := open(o.journal)
 	if err != nil {
 		return nil, err
