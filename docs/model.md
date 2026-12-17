@@ -27,8 +27,8 @@ stateDiagram-v2
     started --> failed: group, a child failed
     started --> stopped: group, a stop held a child back, none failed
     RU --> passed: Run returns nil, ErrSkipGroup or ErrSkipRun
-    RU --> started: a try failed, tries left
-    RU --> failed: last try failed, Permanent, panic, timeout, cancel
+    RU --> started: a try failed (error, panic or timeout), tries left
+    RU --> failed: last try failed, a Permanent error, or a cancel
     WA --> passed: an approver, Approve or TimeoutContinue
     WA --> failed: TimeoutDecline, cancel, no approver left
     WA --> stopped: stop, or TimeoutStop
@@ -36,8 +36,12 @@ stateDiagram-v2
     failed --> NR: Rollback, Undo passed
 ```
 
-- **Every arrow is a journal event**, written before the run goes on. A crash
-  leaves the element where it stood: `started` with no finish is *interrupted*.
+- **Every arrow into `started`, `running`, `waiting` or a final state is a
+  durable journal event**, written before the run goes on, except a retry's:
+  `running` is written once per attempt, and the return to `started` for
+  another try is recorded only by `step.retry`, which is best-effort and can be
+  lost in a crash. A crash leaves the element where it stood: `started` with no
+  finish is *interrupted*.
 - **Skipped without starting**, by reason: `settled` and `earlier-attempt`
   (the resume table), `condition` (`SkipWhen`), `group-skipped` and
   `run-skipped` (an earlier step returned `ErrSkipGroup` or `ErrSkipRun`).
