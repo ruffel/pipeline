@@ -1699,7 +1699,45 @@ func TestFile_SurvivesACrash(t *testing.T) {
 }
 ```
 
-Both tests are in
+An observer or a status command is tested against journals recorded from
+real runs and checked in under `testdata`. `ReadJournal` reads one, `Attempts`
+splits its events by attempt, `Play` gives each attempt's events to an
+observer as the run did, and `Golden` compares the text with
+`testdata/<name>.golden`. Here a run of the tool and its rollback are held to
+what the plain view showed and what `status` says:
+
+```go
+func TestPublish_ShowsARecordedJournal(t *testing.T) {
+	t.Parallel()
+
+	events := pipelinetest.ReadJournal(t, "testdata/site.jsonl")
+
+	// What the plain view showed of each attempt: a run, then a rollback.
+	var view bytes.Buffer
+	for _, attempt := range pipelinetest.Attempts(events) {
+		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&view))
+	}
+
+	pipelinetest.Golden(t, "view", view.Bytes())
+
+	// What the status command says of the journal.
+	st, err := pipeline.Replay(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pipelinetest.Golden(t, "status", []byte(pipeline.DescribeState(st)))
+}
+```
+
+A golden file that differs fails the test with a line diff.
+`PIPELINETEST_UPDATE=1 go test ./...` writes what the tests got instead, for
+review before it is committed. It is an environment variable, not a flag, so
+it can't clash with a test's own `-update`. Reading a journal takes no lock,
+so these tests run on every platform; see [Golden files of a
+journal](docs/reference.md#golden-files-of-a-journal).
+
+The three tests are in
 [examples/internal/readme/tool](./examples/internal/readme/tool/main_test.go).
 [examples/05-migrate](./examples/05-migrate/steps_test.go) tests a whole
 tool's steps the same way. The package has more helpers:

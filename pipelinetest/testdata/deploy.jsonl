@@ -1,0 +1,27 @@
+{"v":1,"seq":1,"ts":"2026-12-01T09:00:00Z","kind":"run.started","run":"5a1ea7f06e2ffe00","path":"deploy","attempt":1,"plan":{"name":"deploy","path":"deploy","kind":"group","failure":"stop","children":[{"name":"build","path":"deploy/build","kind":"effect","tries":1},{"name":"nodes","path":"deploy/nodes","kind":"group","failure":"stop","children":[{"name":"node1","path":"deploy/nodes/node1","kind":"effect","tries":1},{"name":"node2","path":"deploy/nodes/node2","kind":"effect","tries":1}]},{"name":"migrate","path":"deploy/migrate","kind":"effect","tries":1}]},"fingerprint":"sha256:e9e868546fe661d5bca1d0e7eb09df4eab7cbcae7c1cd03fbe3e3cf176bc993a","pid":12985,"host":"vm"}
+{"v":1,"seq":2,"ts":"2026-12-01T09:00:00Z","kind":"step.started","run":"5a1ea7f06e2ffe00","path":"deploy/build"}
+{"v":1,"seq":3,"ts":"2026-12-01T09:00:00Z","kind":"step.running","run":"5a1ea7f06e2ffe00","path":"deploy/build"}
+{"v":1,"seq":4,"ts":"2026-12-01T09:00:03Z","kind":"message","run":"5a1ea7f06e2ffe00","path":"deploy/build","level":"info","message":"built v2.3.0"}
+{"v":1,"seq":5,"ts":"2026-12-01T09:00:03Z","kind":"step.finished","run":"5a1ea7f06e2ffe00","path":"deploy/build","outcome":"passed","ms":3000}
+{"v":1,"seq":6,"ts":"2026-12-01T09:00:03Z","kind":"group.started","run":"5a1ea7f06e2ffe00","path":"deploy/nodes"}
+{"v":1,"seq":7,"ts":"2026-12-01T09:00:03Z","kind":"step.started","run":"5a1ea7f06e2ffe00","path":"deploy/nodes/node1"}
+{"v":1,"seq":8,"ts":"2026-12-01T09:00:03Z","kind":"step.running","run":"5a1ea7f06e2ffe00","path":"deploy/nodes/node1"}
+{"v":1,"seq":9,"ts":"2026-12-01T09:00:05Z","kind":"step.finished","run":"5a1ea7f06e2ffe00","path":"deploy/nodes/node1","outcome":"passed","ms":2000}
+{"v":1,"seq":10,"ts":"2026-12-01T09:00:05Z","kind":"step.started","run":"5a1ea7f06e2ffe00","path":"deploy/nodes/node2"}
+{"v":1,"seq":11,"ts":"2026-12-01T09:00:05Z","kind":"step.running","run":"5a1ea7f06e2ffe00","path":"deploy/nodes/node2"}
+{"v":1,"seq":12,"ts":"2026-12-01T09:00:07Z","kind":"warning","run":"5a1ea7f06e2ffe00","path":"deploy/nodes/node2","message":"disk 91% full"}
+{"v":1,"seq":13,"ts":"2026-12-01T09:00:07Z","kind":"step.finished","run":"5a1ea7f06e2ffe00","path":"deploy/nodes/node2","outcome":"passed","ms":2000}
+{"v":1,"seq":14,"ts":"2026-12-01T09:00:07Z","kind":"group.finished","run":"5a1ea7f06e2ffe00","path":"deploy/nodes","outcome":"passed","ms":4000}
+{"v":1,"seq":15,"ts":"2026-12-01T09:00:07Z","kind":"step.started","run":"5a1ea7f06e2ffe00","path":"deploy/migrate"}
+{"v":1,"seq":16,"ts":"2026-12-01T09:00:07Z","kind":"step.running","run":"5a1ea7f06e2ffe00","path":"deploy/migrate"}
+{"v":1,"seq":17,"ts":"2026-12-01T09:00:08Z","kind":"output","run":"5a1ea7f06e2ffe00","path":"deploy/migrate","stream":"stdout","line":"applying 0042_add_index"}
+{"v":1,"seq":18,"ts":"2026-12-01T09:00:08Z","kind":"step.finished","run":"5a1ea7f06e2ffe00","path":"deploy/migrate","outcome":"failed","error":{"kind":"error","message":"lock timeout"},"ms":1000}
+{"v":1,"seq":19,"ts":"2026-12-01T09:00:08Z","kind":"run.finished","run":"5a1ea7f06e2ffe00","path":"deploy","outcome":"failed","error":{"kind":"error","message":"deploy/migrate: lock timeout"},"ms":8000}
+{"v":1,"seq":20,"ts":"2026-12-01T09:00:08Z","kind":"run.started","run":"56db7123a17a2747","path":"deploy","attempt":2,"plan":{"name":"deploy","path":"deploy","kind":"group","failure":"stop","children":[{"name":"build","path":"deploy/build","kind":"effect","tries":1},{"name":"nodes","path":"deploy/nodes","kind":"group","failure":"stop","children":[{"name":"node1","path":"deploy/nodes/node1","kind":"effect","tries":1},{"name":"node2","path":"deploy/nodes/node2","kind":"effect","tries":1}]},{"name":"migrate","path":"deploy/migrate","kind":"effect","tries":1}]},"fingerprint":"sha256:e9e868546fe661d5bca1d0e7eb09df4eab7cbcae7c1cd03fbe3e3cf176bc993a","pid":12985,"host":"vm"}
+{"v":1,"seq":21,"ts":"2026-12-01T09:00:08Z","kind":"step.finished","run":"56db7123a17a2747","path":"deploy/build","outcome":"skipped","reason":"earlier-attempt"}
+{"v":1,"seq":22,"ts":"2026-12-01T09:00:08Z","kind":"group.finished","run":"56db7123a17a2747","path":"deploy/nodes","outcome":"skipped","reason":"settled"}
+{"v":1,"seq":23,"ts":"2026-12-01T09:00:08Z","kind":"step.started","run":"56db7123a17a2747","path":"deploy/migrate"}
+{"v":1,"seq":24,"ts":"2026-12-01T09:00:08Z","kind":"step.running","run":"56db7123a17a2747","path":"deploy/migrate"}
+{"v":1,"seq":25,"ts":"2026-12-01T09:00:09Z","kind":"output","run":"56db7123a17a2747","path":"deploy/migrate","stream":"stdout","line":"applying 0042_add_index"}
+{"v":1,"seq":26,"ts":"2026-12-01T09:00:09Z","kind":"step.finished","run":"56db7123a17a2747","path":"deploy/migrate","outcome":"passed","ms":1000}
+{"v":1,"seq":27,"ts":"2026-12-01T09:00:09Z","kind":"run.finished","run":"56db7123a17a2747","path":"deploy","outcome":"passed","ms":1000}

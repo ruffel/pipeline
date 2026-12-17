@@ -1,0 +1,8 @@
+attempt 1  run       passed
+attempt 2  rollback  passed
+
+not-reached  publish
+not-reached  ├── style.css
+not-reached  └── index.html
+
+next: it is undone; run does the work again

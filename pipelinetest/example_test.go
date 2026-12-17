@@ -3,6 +3,7 @@ package pipelinetest_test
 import (
 	"context"
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/ruffel/pipeline"
@@ -63,4 +64,25 @@ func ExampleRan() {
 	// <nil> [no archive: installing clean]
 	// <nil> [restoring /var/backup.tar]
 	// failed
+}
+
+// A recording of a deploy that failed and was resumed replays through the
+// plain observer, one attempt at a time, as each attempt showed it. In a
+// test, Golden would compare the text with a file under testdata.
+func ExamplePlay() {
+	var t exampleT // In a test, the test's *testing.T.
+
+	events := pipelinetest.ReadJournal(t, "testdata/deploy.jsonl")
+	attempts := pipelinetest.Attempts(events)
+	fmt.Println(len(attempts), "attempts")
+
+	pipelinetest.Play(t, attempts[1], pipeline.NewPlainObserver(os.Stdout))
+	// Output:
+	// 2 attempts
+	// ▶ deploy
+	//   ⊘ build — earlier-attempt
+	//   ⊘ nodes — settled
+	//     │ migrate: applying 0042_add_index
+	//   ✓ migrate (1s)
+	// ✓ deploy passed (1s)
 }
