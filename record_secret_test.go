@@ -188,8 +188,9 @@ func TestRecord_RefusesASecret(t *testing.T) {
 	}
 
 	type keyed struct {
-		Name string
 		pipeline.Secret
+
+		Name string
 	}
 
 	token := pipeline.NewSecret("tok-1234")
