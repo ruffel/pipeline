@@ -57,9 +57,28 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          labels=$(.github/pr-label.sh "$PR_TITLE")
+          want=$(.github/pr-label.sh "$PR_TITLE")
 
-          if [ -z "$labels" ]; then
+          # The labels a title gives follow the title: each run takes off
+          # those the current title no longer implies, so a pull request
+          # retitled from "feat!:" to "fix:" no longer drafts as breaking.
+          # Labels no title gives, such as security or skip-changelog, are
+          # left alone.
+          have=$(gh pr view "$PR_NUMBER" --json labels --jq '.labels[].name')
+          stale=()
+
+          while IFS= read -r label; do
+            if grep -qxF "$label" <<<"$have" && ! grep -qxF "$label" <<<"$want"; then
+              stale+=("$label")
+            fi
+          done < <(.github/pr-label.sh --all)
+
+          if [ ${#stale[@]} -gt 0 ]; then
+            echo "unlabelling #$PR_NUMBER: $(IFS=,; echo "${stale[*]}")"
+            gh pr edit "$PR_NUMBER" --remove-label "$(IFS=,; echo "${stale[*]}")"
+          fi
+
+          if [ -z "$want" ]; then
             echo "\"$PR_TITLE\" names no Conventional Commit type; nothing to label" >&2
             exit 0
           fi
@@ -67,6 +86,8 @@ jobs:
           # A label the repository has never used yet is created rather
           # than reported: the set is decided by the drafting categories,
           # and a release should not be miscategorized over a colour.
+          # --force, because another pull request's job may create the
+          # same label between the look and the create.
           while IFS= read -r label; do
             case "$label" in
               breaking) colour=b60205 ;;
@@ -79,13 +100,13 @@ jobs:
             esac
 
             if ! gh label list --limit 200 --json name --jq '.[].name' | grep -qxF "$label"; then
-              gh label create "$label" --color "$colour" \
+              gh label create "$label" --force --color "$colour" \
                 --description "Groups this change in the release notes."
             fi
-          done <<<"$labels"
+          done <<<"$want"
 
-          echo "labelling #$PR_NUMBER: $(echo "$labels" | paste -sd, -)"
-          gh pr edit "$PR_NUMBER" --add-label "$(echo "$labels" | paste -sd, -)"
+          echo "labelling #$PR_NUMBER: $(echo "$want" | paste -sd, -)"
+          gh pr edit "$PR_NUMBER" --add-label "$(echo "$want" | paste -sd, -)"
 
   # Drafting runs on main rather than on a tag. This repository tags two
   # modules together, vX.Y.Z and observers/terminal/vX.Y.Z, and drafting

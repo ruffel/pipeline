@@ -7,6 +7,7 @@
 # This lives outside the workflow so it can be exercised directly:
 #
 #     .github/pr-label.sh 'fix(core)!: Keep a real failure that is joined with a skip'
+#     .github/pr-label.sh --all
 #
 # Labelling was release drafter's own job until its v7 release, which
 # forces dry-run mode whenever the ref is a pull request's ephemeral
@@ -16,7 +17,15 @@
 # third-party action holding a write token on pull request events.
 set -euo pipefail
 
-title=${1?usage: pr-label.sh <pull request title>}
+# Every label a title can give, so the workflow can take off those a
+# retitled pull request no longer earns. Keep it in step with the rules
+# below.
+if [[ ${1-} == --all ]]; then
+	printf '%s\n' breaking feature fix test documentation chore
+	exit 0
+fi
+
+title=${1?usage: pr-label.sh <pull request title> | pr-label.sh --all}
 
 # The breaking marker raises the minor: before v1.0 a minor release is
 # where a change callers have to act on goes, as the README's Stability
