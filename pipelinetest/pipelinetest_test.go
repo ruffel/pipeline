@@ -129,7 +129,7 @@ func TestFakeClock_DrivesBackoffAndTimestamps(t *testing.T) {
 			}
 
 			return nil
-		})).Retry(2, time.Hour))
+		})).Tries(2, time.Hour))
 	require.NoError(t, err)
 
 	j := pipeline.MemoryJournal()

@@ -57,7 +57,7 @@ func TestRecordOnce_KeepsTheFirstValue(t *testing.T) {
 	var recorded []bool
 
 	version, fails := "1.0", true
-	plan := mustPlan(t, pipeline.Effect("a", prior{version: &version, fails: &fails, recorded: &recorded}).Retry(2, 0))
+	plan := mustPlan(t, pipeline.Effect("a", prior{version: &version, fails: &fails, recorded: &recorded}).Tries(2, 0))
 	j := pipeline.MemoryJournal()
 
 	out := resumeOn(t, j, plan)

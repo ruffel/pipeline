@@ -165,7 +165,7 @@ func TestResume_ChangedWordingAndSettingsAreNotAChangedPlan(t *testing.T) {
 	// A hotfix build: reworded, with a lower limit and a retry.
 	require.NoError(t, resumeOn(t, j, mustPlan(t,
 		pipeline.Group("g",
-			pipeline.Effect("a", counted(c, "a", &failing)).Description("reworded").Retry(3, time.Millisecond),
+			pipeline.Effect("a", counted(c, "a", &failing)).Description("reworded").Tries(3, time.Millisecond),
 		).Parallel(2).Description("slower"),
 	)).err)
 }

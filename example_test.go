@@ -213,7 +213,7 @@ func ExampleDescribe() {
 	node := func(name string) pipeline.GroupNode {
 		return pipeline.Group(name,
 			pipeline.Effect("drain", pipeline.StepFunc(nothing)),
-			pipeline.Effect("packages", pipeline.StepFunc(nothing)).Retry(3, 10*time.Second),
+			pipeline.Effect("packages", pipeline.StepFunc(nothing)).Tries(3, 10*time.Second),
 		).RecoverOnFailure(pipeline.Effect("restore", pipeline.StepFunc(nothing)))
 	}
 
@@ -373,6 +373,94 @@ func (a always) Name() string { return "example" }
 
 func (a always) Wait(context.Context, pipeline.GateInfo) (string, error) {
 	return string(a), nil
+}
+
+// Tries gives a step up to three tries, the first and two retries, ten
+// seconds apart. Here the second try passes.
+func ExampleStepNode_Tries() {
+	tries := 0
+	fetch := func(context.Context, *pipeline.StepContext) error {
+		tries++
+		if tries == 1 {
+			return errors.New("connection reset")
+		}
+
+		return nil
+	}
+
+	plan, err := pipeline.NewPlan("fetch",
+		pipeline.Effect("download", pipeline.StepFunc(fetch)).Tries(3, 10*time.Second),
+	)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	fmt.Print(pipeline.Describe(plan))
+
+	// The backoff is timed on the run's clock, and this one's waits end at
+	// once.
+	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(),
+		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)), pipeline.WithClock(readyNow{}))
+	fmt.Println("tries:", tries, "error:", err)
+
+	// Output:
+	// fetch
+	// └── download (effect, 3 tries, 10s apart)
+	// ▶ fetch
+	//     │ download: try 1 failed — connection reset, retrying
+	//   ✓ download
+	// ✓ fetch passed
+	// tries: 2 error: <nil>
+}
+
+// Permanent says another try won't help: the step fails at once, with
+// tries left.
+func ExamplePermanent() {
+	tries := 0
+	apply := func(context.Context, *pipeline.StepContext) error {
+		tries++
+
+		return pipeline.Permanent(errors.New("config: unknown key \"replcas\""))
+	}
+
+	plan, err := pipeline.NewPlan("deploy",
+		pipeline.Effect("apply", pipeline.StepFunc(apply)).Tries(3, 10*time.Second),
+	)
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+
+	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(), shown()...)
+
+	fmt.Println("tries:", tries)
+	fmt.Println("error:", err)
+
+	var p *pipeline.PermanentError
+	fmt.Println("permanent:", errors.As(err, &p))
+
+	// Output:
+	// ▶ deploy
+	//   ✗ apply — config: unknown key "replcas"
+	// ✗ deploy failed — deploy/apply: config: unknown key "replcas"
+	// tries: 1
+	// error: deploy/apply: config: unknown key "replcas"
+	// permanent: true
+}
+
+// readyNow is a clock that stands still, and whose waits end at once.
+type readyNow struct{}
+
+func (readyNow) Now() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+
+func (c readyNow) After(time.Duration) <-chan time.Time {
+	ch := make(chan time.Time, 1)
+	ch <- c.Now()
+
+	return ch
 }
 
 // EffectFunc writes a step from a function: it is Effect with [StepFunc].
