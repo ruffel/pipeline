@@ -63,6 +63,11 @@ vet-windows:
 build-examples:
     cd examples && go build ./... && go test ./...
 
+# Compile the examples and their tests for Windows, as vet-windows does the
+# packages: what people copy from them must build there too.
+vet-windows-examples:
+    cd examples && GOOS=windows go vet ./...
+
 # Tags the commit checked out, builds both modules from those tags the way
 # a consumer would, and removes the tags again. Uncommitted changes are not
 # part of it. The release itself is cut by the Release workflow, which runs

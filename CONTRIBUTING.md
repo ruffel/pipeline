@@ -33,12 +33,13 @@ The documentation has five parts, each with its own job:
 ## Workflow
 
 ```bash
-just                   # test and lint the core and observers/terminal
-just build-examples    # build the examples and run their tests
-just check-clean       # fmt + tidy must leave no diff (enforced in CI)
-just vet-windows       # compile for Windows: the package must build there
-just build-standalone  # build observers/terminal against the core it requires
-just example 1         # run an example by its number
+just                       # test and lint the core and observers/terminal
+just build-examples        # build the examples and run their tests
+just check-clean           # fmt + tidy must leave no diff (enforced in CI)
+just vet-windows           # compile for Windows: the package must build there
+just vet-windows-examples  # compile the examples for Windows too
+just build-standalone      # build observers/terminal against the core it requires
+just example 1             # run an example by its number
 ```
 
 ## Changing behaviour

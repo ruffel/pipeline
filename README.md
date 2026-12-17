@@ -845,14 +845,25 @@ func (c command) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	// Run the program in a process group of its own, and kill the whole group
 	// when the step is cancelled: killing only the program would leave what it
 	// started still changing things after the run has moved on.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	ownProcessGroup(cmd)
 
 	// Something the program leaves running, such as a process it started in
 	// the background, can hold its output open. Stop waiting for it after this.
 	cmd.WaitDelay = 10 * time.Second
 
 	return cmd.Run()
+}
+```
+
+Process groups are Unix, so `ownProcessGroup` goes in a file built only there,
+with `//go:build unix`:
+
+```go
+// ownProcessGroup runs cmd in a process group of its own, and has a cancel
+// kill the whole group, not only the program.
+func ownProcessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 }
 ```
 
@@ -863,14 +874,15 @@ pipeline.Effect("restart", command{"systemctl", []string{"restart", "app"}}).
 
 - **`exec.CommandContext`** kills the program when the step's context is
   cancelled: by its `Timeout`, a cancel or a second Ctrl-C.
-- **`Setpgid` and `Cancel`** make that kill reach everything the program
-  started as well, so nothing it started keeps running after a timeout, a
-  cancel or a second Ctrl-C. `CommandContext` alone kills only the program, and
-  a process it started goes on changing the system while the run retries the
-  step, rolls back or exits. In a group of its own, the program also no longer
-  gets the terminal's first Ctrl-C, so a stop lets the step finish, as it says.
-  Process groups are Unix, as the file journal is: this code doesn't build for
-  Windows.
+- **`Setpgid` and `Cancel`**, set by `ownProcessGroup`, make that kill reach
+  everything the program started as well, so nothing it started keeps running
+  after a timeout, a cancel or a second Ctrl-C. `CommandContext` alone kills
+  only the program, and a process it started goes on changing the system while
+  the run retries the step, rolls back or exits. In a group of its own, the
+  program also no longer gets the terminal's first Ctrl-C, so a stop lets the
+  step finish, as it says. On Windows, a file with `//go:build !unix` gives
+  `ownProcessGroup` an empty body: the step builds, but a cancel kills only the
+  program, and what it started may keep running.
 - **`sc.Stdout()` and `sc.Stderr()`** record each line in the journal, where
   observers and `Follow` show it and secrets are masked. A program that fails
   fails the step with `exit status 1`, and what it printed is in the lines
