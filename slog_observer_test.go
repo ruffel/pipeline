@@ -248,6 +248,105 @@ func TestSlogObserver_LogsAFailureAtError(t *testing.T) {
 	assert.Contains(t, run["error"], "exit status 1")
 }
 
+// slogRejectedError is an error with a code and details of its own.
+type slogRejectedError struct {
+	host string
+}
+
+func (e *slogRejectedError) Error() string     { return "release rejected by " + e.host }
+func (e *slogRejectedError) ErrorCode() string { return "RELEASE_REJECTED" }
+func (e *slogRejectedError) ErrorDetails() any { return map[string]string{"host": e.host} }
+
+func TestSlogObserver_LogsAnErrorsCodeAndDetails(t *testing.T) {
+	t.Parallel()
+
+	plan := slogObsPlan(t, "deploy", pipeline.EffectFunc("apply", func(_ context.Context, sc *pipeline.StepContext) error {
+		items := sc.Items()
+		items.Add("node1", &slogRejectedError{host: "node1"}, "")
+
+		return pipeline.Permanent(&slogRejectedError{host: "registry"})
+	}))
+
+	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
+	require.Error(t, err)
+
+	apply := slogObsFind(t, records, "step.finished", "deploy/apply")
+	assert.Equal(t, []string{
+		"error", "error_code", "error_details", "error_kind", "error_permanent", "ms", "outcome", "path", "run",
+	}, apply.keys())
+	assert.Equal(t, "RELEASE_REJECTED", apply["error_code"])
+	assert.Equal(t, true, apply["error_permanent"])
+	assert.JSONEq(t, `{"host":"registry"}`, fmt.Sprint(apply["error_details"]), "details are JSON text")
+
+	// A failed item's error is logged as a step's is.
+	item := slogObsFind(t, records, "item", "deploy/apply")
+	assert.Equal(t, "ERROR", item.level())
+	assert.Equal(t, []string{
+		"error", "error_code", "error_details", "error_kind", "item", "item_status", "message", "path", "run",
+	}, item.keys())
+	assert.Equal(t, "RELEASE_REJECTED", item["error_code"])
+	assert.JSONEq(t, `{"host":"node1"}`, fmt.Sprint(item["error_details"]))
+
+	// The run's error joins its steps', whose codes are on their own events.
+	run := slogObsFind(t, records, "run.finished", "")
+	assert.NotContains(t, run, "error_code")
+	assert.NotContains(t, run, "error_details")
+	assert.NotContains(t, run, "error_permanent")
+}
+
+func TestSlogObserver_CutsAnErrorsDetails(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Repeat("é", 400) // 800 bytes, two to a character.
+	plan := slogObsPlan(t, "deploy", pipeline.EffectFunc("apply", func(context.Context, *pipeline.StepContext) error {
+		return &slogRejectedError{host: long}
+	}))
+
+	tests := []struct {
+		name string
+		opts pipeline.SlogOptions
+		want func(t *testing.T, v string)
+	}{
+		{
+			name: "cut to the default limit",
+			opts: pipeline.SlogOptions{},
+			want: func(t *testing.T, v string) {
+				t.Helper()
+
+				assert.True(t, utf8.ValidString(v), "a character is never split")
+				assert.True(t, strings.HasSuffix(v, "…"), v)
+				assert.LessOrEqual(t, len(strings.TrimSuffix(v, "…")), pipeline.DefaultSlogValueLimit)
+			},
+		},
+		{
+			name: "cut to a limit given",
+			opts: pipeline.SlogOptions{ValueLimit: 12},
+			want: func(t *testing.T, v string) {
+				t.Helper()
+				assert.Equal(t, "é…", strings.TrimPrefix(v, `{"host":"`), v)
+			},
+		},
+		{
+			name: "uncut",
+			opts: pipeline.SlogOptions{ValueLimit: -1},
+			want: func(t *testing.T, v string) { t.Helper(); assert.JSONEq(t, `{"host":"`+long+`"}`, v) },
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			records, err := slogObsRun(t, plan, tt.opts)
+			require.Error(t, err)
+
+			apply := slogObsFind(t, records, "step.finished", "deploy/apply")
+			assert.NotContains(t, apply, "error_permanent", "left out when false")
+			tt.want(t, fmt.Sprint(apply["error_details"]))
+		})
+	}
+}
+
 func TestSlogObserver_LogsAPanicsStack(t *testing.T) {
 	t.Parallel()
 

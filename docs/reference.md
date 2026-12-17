@@ -687,11 +687,17 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
   `continued` on output; `type` and `data` on a custom event; `prompt` and
   `deadline` on `gate.waiting`; `by`, `who`, `uid` and `policy` on
   `gate.released`; `mode`, `by`, `who` and `uid` on `stop.requested`; `added`
-  and `removed` on `plan.changed`; `order` on `group.started`. An error is
-  `error`, its message, `error_kind`, and `error_stack` for a panic.
+  and `removed` on `plan.changed`; `order` on `group.started`. An error, a
+  failed item's included, is `error`, its message, `error_kind`,
+  `error_stack` for a panic, `error_code` from an `ErrorCoder`,
+  `error_permanent` for a `Permanent` error, and `error_details`, an
+  `ErrorDetailer`'s details as JSON, cut to `ValueLimit` bytes. Details are
+  logged by default: they are recorded redacted, and the limit keeps a
+  record small.
 - **`SlogOptions`** turns on `Output` and `Progress`, logged at Debug, and
   `Values`, which adds a recorded value as JSON, cut to `ValueLimit` bytes:
-  300 unless it says otherwise, and no limit if it is negative.
+  300 unless it says otherwise, and no limit if it is negative. The same
+  limit cuts a custom event's data and an error's details.
 - **It never logs what redaction passes over:** the plan, the inputs, labels,
   run data, an item's data, or a recorded value unless `Values` is on.
   Recorded values are not redacted, so turn `Values` on only where every one
