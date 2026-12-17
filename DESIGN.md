@@ -215,6 +215,20 @@ Every `run.started` already carried its plan, so this needed no new field and
 no new schema version, and journals written before it are read the same way.
 A step the latest plan marks, that ran before it was marked, still counts.
 
+`WithStrictUndo` refuses a rollback that would leave a step's work in place.
+Some steps have no work of their own to take back: an edit inside a directory
+that an earlier step archived, and whose `Undo` restores whole. An `Undo` that
+does nothing would get them past the check, but the journal would then record
+them as undone, and forget them, before the archive's `Undo` had run, so a
+rollback that failed in between would leave a journal that says the edits are
+gone when they are not. `NoUndo(reason)` says it instead: the step is skipped
+and reported as any step without an `Undo` is, and strict rollback lets it
+through. Unlike the irreversible marker, it is read from the latest plan, as
+the `Undo` it stands in for is; for a step that plan no longer has, from the
+last plan that had it. Older programs ignore the field, and the worst they do
+with it is refuse a strict rollback, so it needed no new schema version. The
+reason is a setting, so it is not part of the fingerprint.
+
 ## Gates Wait Through the Journal
 
 **Decision:** A gate records that it is waiting, with its deadline, and what

@@ -58,9 +58,10 @@ var (
 	ErrIrreversible = errors.New("pipeline: an irreversible step has run")
 
 	// ErrNoUndo is matched by the error [Rollback] returns under
-	// [WithStrictUndo] when a step it would have to undo has no Undo. The
-	// error is a [*NoUndoError], which names every such step. Nothing was
-	// undone, and nothing was written to the journal.
+	// [WithStrictUndo] when a step it would have to undo has no Undo, and is
+	// not marked [StepNode.NoUndo]. The error is a [*NoUndoError], which
+	// names every such step. Nothing was undone, and nothing was written to
+	// the journal.
 	ErrNoUndo = errors.New("pipeline: a step that ran has no Undo")
 
 	// ErrStopped is matched by the error [Run] and [Rollback] return when
@@ -292,8 +293,9 @@ func (e *IrreversibleError) Unwrap() error {
 // NoUndoError is why a [Rollback] under [WithStrictUndo] refused a journal.
 // It matches [ErrNoUndo].
 type NoUndoError struct {
-	// Paths are the steps whose Run was called and that have no Undo, in
-	// the order a rollback would have reached them.
+	// Paths are the steps whose Run was called and that have no Undo, and
+	// are not marked [StepNode.NoUndo], in the order a rollback would have
+	// reached them.
 	Paths []string
 }
 

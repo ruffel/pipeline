@@ -18,7 +18,8 @@ import (
 // the step's Timeout and not retried. The steps of a [GroupNode.OrderFrom]
 // group are undone in the reverse of the order they ran in. A step without an
 // Undo is recorded as skipped, with reason [ReasonNoUndo], and keeps its
-// outcome.
+// outcome. One marked [StepNode.NoUndo] is recorded the same way, after a
+// message that gives its reason.
 //
 // An Undo can read what the step's Run recorded, with
 // [StepContext.Recorded], even if that Run was interrupted. A step undone
@@ -40,8 +41,9 @@ import (
 // the step was when it ran, which the journal has: a plan that no longer
 // marks the step, or no longer has it, is refused all the same. With
 // [WithStrictUndo] it also refuses, with [ErrNoUndo], when a step it would
-// reach has no Undo. Either way it refuses before it undoes anything, and
-// records nothing, so Run still resumes the journal.
+// reach has no Undo and is not marked [StepNode.NoUndo]. Either way it
+// refuses before it undoes anything, and records nothing, so Run still
+// resumes the journal.
 //
 // Rollback refuses, with [ErrNothingToRollBack], a journal in which it
 // would reach no step: one with no attempts, or whose attempts called the
@@ -51,9 +53,9 @@ import (
 // would let Run start over a journal whose latest attempt passed. A step
 // that ran and has no Undo is still reached, and recorded as skipped, as
 // above, so a journal whose steps that ran have no Undo is rolled back all
-// the same; [WithStrictUndo] refuses it, with [ErrNoUndo]. A rollback that
-// has not finished is carried on with, whatever is left, so that it can
-// pass.
+// the same; [WithStrictUndo] refuses it, with [ErrNoUndo], unless those
+// steps are marked [StepNode.NoUndo]. A rollback that has not finished is
+// carried on with, whatever is left, so that it can pass.
 //
 // Rollback takes the options Run does, and refuses a journal whose attempts
 // used a plan of a different shape ([ErrPlanChanged]) or other inputs
@@ -125,9 +127,10 @@ func toUndo(prior *State, plan *Plan) []*node {
 // canUndo reports why a rollback of plan may not start against a journal
 // that stands at prev, which has attempts: an irreversible step has run, a
 // step that ran was removed from the plan with its Undo, if strict, a step
-// the rollback would reach has no Undo, or it would reach no step at all. It is decided before the attempt is recorded,
-// because a rollback that was recorded and then refused would leave the
-// journal with an unfinished rollback, which Run refuses.
+// the rollback would reach has no Undo and is not marked NoUndo, or it would
+// reach no step at all. It is decided before the attempt is recorded, because
+// a rollback that was recorded and then refused would leave the journal with
+// an unfinished rollback, which Run refuses.
 func canUndo(prev *State, plan *Plan, strict bool) error {
 	if err := irreversibleRan(prev, plan); err != nil {
 		return err
@@ -146,7 +149,7 @@ func canUndo(prev *State, plan *Plan, strict bool) error {
 		slices.Reverse(noUndo)
 
 		for _, n := range steps {
-			if !n.hasUndo {
+			if !n.hasUndo && n.noUndo == "" {
 				noUndo = append(noUndo, n.path)
 			}
 		}
@@ -186,7 +189,8 @@ func irreversibleRan(prev *State, plan *Plan) error {
 
 // removedRan returns the Effect and Ensure steps that a change of plan
 // removed after their Run was called: gone are those that had an Undo, which
-// went with them, come first, and those that had none second.
+// went with them, come first, and those that had none, and were not marked
+// NoUndo, second.
 func removedRan(prev *State) ([]string, []string) {
 	var gone, noUndo []string
 
@@ -195,6 +199,7 @@ func removedRan(prev *State) ([]string, []string) {
 		case !prev.Element(n.Path).RunCalled || (n.Kind != KindEffect && n.Kind != KindEnsure):
 		case n.Undo:
 			gone = append(gone, n.Path)
+		case n.NoUndo != "":
 		default:
 			noUndo = append(noUndo, n.Path)
 		}
@@ -207,6 +212,11 @@ func removedRan(prev *State) ([]string, []string) {
 func (r *runner) undo(ctx context.Context, n *node) error {
 	undoer, ok := n.step.(Undoer)
 	if !ok {
+		// Whoever follows the rollback sees why the step is left as it is.
+		if n.noUndo != "" {
+			_ = r.emit(Event{Kind: EventMessage, Path: n.path, Level: LevelInfo, Message: "no undo: " + n.noUndo})
+		}
+
 		return r.emit(Event{Kind: EventUndoFinished, Path: n.path, Outcome: OutcomeSkipped, Reason: ReasonNoUndo})
 	}
 

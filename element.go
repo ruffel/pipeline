@@ -319,6 +319,10 @@ type StepNode struct {
 	timeout     time.Duration
 	// irreversible marks a step whose effect can't be undone.
 	irreversible bool
+	// noUndo marks a step that has nothing of its own to undo, and
+	// noUndoReason says why.
+	noUndo       bool
+	noUndoReason string
 }
 
 // Effect returns a step that changes the system once. Once it has passed,
@@ -413,6 +417,31 @@ func (s StepNode) Timeout(d time.Duration) StepNode {
 // An irreversible step may not have an Undo, and may not be an Observe step.
 func (s StepNode) Irreversible() StepNode {
 	s.irreversible = true
+
+	return s
+}
+
+// NoUndo marks a step that has nothing of its own to undo, saying why: its
+// work is undone with another step's, such as an edit to files that an
+// earlier step archived and whose Undo restores the archive whole.
+//
+// A rollback treats it as it does any step without an Undo: it is recorded
+// as skipped, with reason [ReasonNoUndo], and keeps its outcome. The
+// difference is under [WithStrictUndo], which refuses a rollback that would
+// reach a step with no Undo unless the step is marked. The reason is shown by
+// [Describe], and in a message when a rollback reaches the step.
+//
+// Give the step no Undo of its own instead of marking it: an Undo that does
+// nothing is recorded as having undone the step, and the journal then says
+// the step's work is gone before the Undo that takes it away has run.
+//
+// [NewPlan] refuses an empty reason, and the marker on an Observe step, which
+// changes nothing, on a step that has an Undo, and on an [StepNode.Irreversible]
+// step. The reason is not part of the plan's shape: rewording it does not
+// change [Plan.Fingerprint].
+func (s StepNode) NoUndo(reason string) StepNode {
+	s.noUndo = true
+	s.noUndoReason = reason
 
 	return s
 }

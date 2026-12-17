@@ -112,7 +112,9 @@ What each one means:
   `WithPlanChange` and a plan of a different shape. `added` and `removed` are
   the paths the new plan has and the old one had, in plan order. It is there to
   be shown: the two plans in the `run.started` events say the same.
-- **`undo.finished`** is a rollback's result for one step.
+- **`undo.finished`** is a rollback's result for one step. A step without
+  `undo` is `skipped` with `no-undo` and keeps its outcome; one with `noUndo`
+  has a `message` with the reason before it.
 
 A step that is skipped without being started has a `step.finished` and no
 `step.started`: one an earlier attempt finished, or one its group or the run
@@ -166,6 +168,7 @@ with an error of kind `cancelled`.
 | `orderFrom`              | groups | Where the group's order comes from: a step's `path` and its `key`  |
 | `check`, `undo`          | steps  | Whether the step has a `Check` and an `Undo`                       |
 | `irreversible`           | steps  | Whether the step is marked `Irreversible`: no rollback once it ran |
+| `noUndo`                 | steps  | Why a step marked `NoUndo` has nothing of its own to undo          |
 | `tries`, `backoff`       | steps  | How many tries, and the wait between them, in nanoseconds          |
 | `timeout`                | steps  | The limit on each try, or on a gate's wait, in nanoseconds         |
 | `prompt`, `onTimeout`    | gates  | What the gate asks, and its timeout policy                         |

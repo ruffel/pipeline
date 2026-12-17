@@ -381,7 +381,10 @@ Nobody wrote a reverse plan. `Rollback` reads the journal, and:
   nothing to roll back, and nothing is written to the journal.
 - **A step with no `Undo` is reported and stays done.** The rollback carries
   on, and still passes. Mark a step `Irreversible()` if a rollback must not
-  go back past it.
+  go back past it. With `WithStrictUndo()` the rollback is refused instead,
+  before it undoes anything, unless the step is marked `NoUndo(reason)`:
+  one whose work another step's `Undo` takes back, such as an edit inside a
+  directory that an earlier step archived and restores whole.
 - **It is an attempt like any other.** If an `Undo` fails, call `Rollback`
   again and it carries on from that step. Like `Run`, an `Undo` must be safe
   to call again.
