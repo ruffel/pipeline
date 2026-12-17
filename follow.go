@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 )
 
@@ -27,6 +28,7 @@ const (
 	// HistoryLifecycle replays only lifecycle events: runs, groups, steps,
 	// values, items and recorded warnings. A viewer attaching late gets the
 	// plan and where everything stands, without hours of old output.
+	// [FollowOptions.HistoryInclude] adds other kinds to it.
 	HistoryLifecycle
 )
 
@@ -38,6 +40,14 @@ type FollowOptions struct {
 	// History chooses what is replayed of the events already in the journal
 	// when Follow is called. Events written later are always delivered.
 	History History
+	// HistoryInclude lists kinds that [HistoryLifecycle] replays as well,
+	// such as [EventCustom] and [EventStepRetry] for a viewer that shows
+	// custom events or counts retries. Old events of the best-effort kinds
+	// it does not list are still passed over without being decoded. Listing
+	// [EventOutput] replays all the old output, decoding every line of it.
+	// It is ignored with [HistoryAll], which replays every kind, and has no
+	// effect on events written after Follow is called.
+	HistoryInclude []EventKind
 	// KeepFollowing makes Follow wait for further attempts instead of
 	// returning when the run has ended, or its runner has gone. It then
 	// returns only when its context is done.
@@ -237,7 +247,7 @@ func (f *follower) read(ctx context.Context) error {
 		// The reader's offset is still where this line starts.
 		old := f.reader.offset < f.history
 
-		if e.Seq <= f.opts.After || (old && f.opts.History == HistoryLifecycle && !e.Kind.Durable()) {
+		if e.Seq <= f.opts.After || (old && f.skipsOld(e.Kind)) {
 			return nil
 		}
 
@@ -268,13 +278,19 @@ func (f *follower) passOver(line []byte) bool {
 	}
 
 	env, ok := peekEvent(line)
-	if !ok || !env.chatter || env.v > SchemaVersion || env.seq <= f.seq {
+	if !ok || !env.chatter || !f.skipsOld(env.kind) || env.v > SchemaVersion || env.seq <= f.seq {
 		return false
 	}
 
 	f.seq = env.seq
 
 	return true
+}
+
+// skipsOld reports whether the History options leave events of a kind out of
+// the history.
+func (f *follower) skipsOld(kind EventKind) bool {
+	return f.opts.History == HistoryLifecycle && !kind.Durable() && !slices.Contains(f.opts.HistoryInclude, kind)
 }
 
 func (f *follower) deliver(ctx context.Context, e Event) error {

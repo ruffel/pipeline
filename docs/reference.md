@@ -10,6 +10,7 @@ examples build on the plan in [Bigger plans](../README.md#bigger-plans).
 - [A group that finishes before a stop](#a-group-that-finishes-before-a-stop)
 - [Keeping an incompatible build out](#keeping-an-incompatible-build-out)
 - [A status command](#a-status-command)
+- [Following a run](#following-a-run)
 - [Observers that deliver later](#observers-that-deliver-later)
 - [Testing what a step reads](#testing-what-a-step-reads)
 - [Testing an Undo](#testing-an-undo)
@@ -423,6 +424,33 @@ test can compare it. A state with no attempts gives `nothing has run yet`.
 `DescribeSpec(*st.Plan)` draws the plan alone, from the spec the journal
 keeps, for a tool that has the journal but not the steps.
 `DescribeSpec(p.Spec())` is `Describe(p)`.
+
+## Following a run
+
+`Follow` replays the events already in the journal, then delivers new ones as
+they are written. `FollowOptions` chooses what of that history a viewer gets:
+
+- **`After`** skips everything up to a sequence number, for a viewer that
+  already has a `State` and follows on from its `LastSeq`.
+- **`History: HistoryAll`,** the default, replays every event.
+- **`History: HistoryLifecycle`** replays the lifecycle events alone: runs,
+  groups, steps, values, items and warnings. A viewer that joins late gets
+  the plan and where everything stands without hours of old output, which is
+  passed over without being decoded, so it is quick on a long journal.
+- **`HistoryInclude`** adds kinds to `HistoryLifecycle`'s history, such as
+  `EventCustom` for a viewer that shows custom events, or `EventStepRetry`
+  for one that counts retries. The best-effort kinds it does not list are
+  still passed over unread. It may list `EventOutput`, and every old output
+  line is then decoded and delivered. `HistoryAll` ignores it.
+- **Events written after `Follow` is called are always delivered,** whatever
+  `History` and `HistoryInclude` say.
+
+```go
+opts := pipeline.FollowOptions{
+	History:        pipeline.HistoryLifecycle,
+	HistoryInclude: []pipeline.EventKind{pipeline.EventCustom, pipeline.EventStepRetry},
+}
+```
 
 ## Observers that deliver later
 
