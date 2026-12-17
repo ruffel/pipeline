@@ -6,8 +6,9 @@ import (
 	"unicode/utf8"
 )
 
-// DefaultSlogValueLimit is how many bytes of a recorded value, or of a custom
-// event's data, a [SlogObserver] logs before it cuts the rest.
+// DefaultSlogValueLimit is how many bytes of a recorded value, of a custom
+// event's data, or of an error's details a [SlogObserver] logs before it
+// cuts the rest.
 const DefaultSlogValueLimit = 300
 
 // SlogOptions chooses what a [SlogObserver] logs beyond the run's lifecycle.
@@ -24,8 +25,8 @@ type SlogOptions struct {
 	// not redacted: they are the step's own data, which [WithRedactor] does
 	// not see. Turn it on only where every recorded value may be logged.
 	Values bool
-	// ValueLimit is how many bytes of a recorded value, or of a custom
-	// event's data, are logged. Zero means [DefaultSlogValueLimit]; less than
+	// ValueLimit is how many bytes of a recorded value, of a custom event's
+	// data, or of an error's details are logged. Zero means [DefaultSlogValueLimit]; less than
 	// zero means no limit.
 	ValueLimit int
 }
@@ -74,8 +75,13 @@ type SlogOptions struct {
 //   - gate.released: by, who, uid, policy.
 //   - stop.requested: mode, by, who, uid.
 //
-// An error is three attributes: "error", its message; "error_kind", such as
-// "timeout"; and "error_stack", a panic's stack.
+// An error, on whatever event has one, failed items included, is "error",
+// its message; "error_kind", such as "timeout"; "error_stack", a panic's
+// stack; "error_code", from an [ErrorCoder]; "error_permanent", true for a
+// [PermanentError]; and "error_details", the [ErrorDetailer]'s details as
+// JSON, cut to [SlogOptions.ValueLimit] bytes as custom data is. Details
+// are logged by default because they are recorded redacted, and the limit
+// keeps a record small: they can be up to [MaxErrorDetailsBytes].
 //
 // It never logs what redaction passes over: an attempt's plan, inputs,
 // labels and run data, an item's data, or a recorded value unless
@@ -255,7 +261,7 @@ func (o *SlogObserver) attrs(e Event) []slog.Attr {
 	case EventGroupReset, EventStepStarted, EventStepRunning, EventUndoStarted:
 	}
 
-	a.err(e.Error)
+	a.err(e.Error, o.opts.ValueLimit)
 
 	return a
 }
@@ -310,7 +316,8 @@ func (a *slogAttrs) gate(e Event) {
 	a.str("policy", string(e.Policy))
 }
 
-func (a *slogAttrs) err(e *ErrorInfo) {
+// err adds an error's attributes, with its details cut to limit bytes.
+func (a *slogAttrs) err(e *ErrorInfo, limit int) {
 	if e == nil {
 		return
 	}
@@ -318,6 +325,9 @@ func (a *slogAttrs) err(e *ErrorInfo) {
 	*a = append(*a, slog.String("error", e.Message))
 	a.str("error_kind", string(e.Kind))
 	a.str("error_stack", e.Stack)
+	a.str("error_code", e.Code)
+	a.flag("error_permanent", e.Permanent)
+	a.str("error_details", slogCut(string(e.Details), limit))
 }
 
 // slogCut returns s cut to at most limit bytes, without splitting a
