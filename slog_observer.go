@@ -1,0 +1,333 @@
+package pipeline
+
+import (
+	"context"
+	"log/slog"
+	"unicode/utf8"
+)
+
+// DefaultSlogValueLimit is how many bytes of a recorded value, or of a custom
+// event's data, a [SlogObserver] logs before it cuts the rest.
+const DefaultSlogValueLimit = 300
+
+// SlogOptions chooses what a [SlogObserver] logs beyond the run's lifecycle.
+// The zero value logs no output, no progress and no recorded values.
+type SlogOptions struct {
+	// Output logs each line a step writes, at [slog.LevelDebug]. A step that
+	// runs a command can write a great deal.
+	Output bool
+	// Progress logs each progress report, at [slog.LevelDebug]. A step can
+	// report progress many times a second.
+	Progress bool
+	// Values logs what a step recorded with Record, in a value event's
+	// "value" attribute. It is off by default because recorded values are
+	// not redacted: they are the step's own data, which [WithRedactor] does
+	// not see. Turn it on only where every recorded value may be logged.
+	Values bool
+	// ValueLimit is how many bytes of a recorded value, or of a custom
+	// event's data, are logged. Zero means [DefaultSlogValueLimit]; less than
+	// zero means no limit.
+	ValueLimit int
+}
+
+// SlogObserver writes each event as a record to a [*slog.Logger], for a
+// program that already ships its logs somewhere.
+//
+// A record's time is the event's, not the time it is logged, so a record
+// from [Follow], or from behind a [NewAsyncObserver], says when the event
+// happened. Its message is the event's kind, such as "step.finished", except
+// for a message, a warning and an output line: their message is the step's
+// own text, and their kind is in a "kind" attribute.
+//
+// The levels:
+//
+//   - Error: a run, group or step that finished failed or cancelled, an undo
+//     that failed, and a failed item.
+//   - Warn: a run, group or gate that was stopped, a retry, a warning, a
+//     warned item, a warn message and a change of plan.
+//   - Debug: step.running, custom events, and output and progress where
+//     [SlogOptions] turns them on.
+//   - Info: everything else.
+//
+// The handler's own level decides what is written: the observer asks it
+// before it builds a record.
+//
+// Every record has a "run" attribute, the attempt's ID, and a "path", the
+// element's, if the event has one. The other attributes are the event's
+// fields, under their names in the journal (JOURNAL.md, in the repository)
+// written in snake_case, and are left out when the event has nothing to say
+// in them, as the journal leaves them out:
+//
+//   - run.started: attempt, pid, host, forced, rollback.
+//   - plan.changed: added, removed.
+//   - group.started: order.
+//   - run.finished, group.finished, step.finished, undo.finished: outcome,
+//     reason, skip, ms (always there), and the error's.
+//   - step.retry: try, and the error's.
+//   - value: key, and value as JSON where [SlogOptions.Values] turns it on.
+//   - item: item, item_status, message.
+//   - progress: key, message, current and total (always there).
+//   - output: kind, stream, continued.
+//   - message, warning: kind.
+//   - custom: type, and data as JSON.
+//   - gate.waiting: prompt, deadline.
+//   - gate.released: by, who, uid, policy.
+//   - stop.requested: mode, by, who, uid.
+//
+// An error is three attributes: "error", its message; "error_kind", such as
+// "timeout"; and "error_stack", a panic's stack.
+//
+// It never logs what redaction passes over: an attempt's plan, inputs,
+// labels and run data, an item's data, or a recorded value unless
+// [SlogOptions.Values] says to. Messages, output, errors and custom data
+// reach observers already redacted.
+//
+// Records are written on the goroutine that calls OnEvent: on the run's, as
+// for every observer. Put the observer behind a [NewAsyncObserver] if its
+// handler can block, such as one that writes to a socket. A SlogObserver
+// keeps nothing between events, so one can serve several runs at once. An
+// error from the handler is ignored: observers don't fail runs.
+type SlogObserver struct {
+	logger *slog.Logger
+	opts   SlogOptions
+}
+
+// NewSlogObserver returns a SlogObserver writing to logger, as opts say. A
+// nil logger writes to [slog.Default], as it is at each event.
+func NewSlogObserver(logger *slog.Logger, opts SlogOptions) *SlogObserver {
+	if opts.ValueLimit == 0 {
+		opts.ValueLimit = DefaultSlogValueLimit
+	}
+
+	return &SlogObserver{logger: logger, opts: opts}
+}
+
+// OnEvent implements [Observer].
+func (o *SlogObserver) OnEvent(ctx context.Context, e Event) {
+	if !o.wanted(e.Kind) {
+		return
+	}
+
+	logger := o.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	h := logger.Handler()
+	level := slogLevel(e)
+
+	if !h.Enabled(ctx, level) {
+		return
+	}
+
+	r := slog.NewRecord(e.TS, level, slogMessage(e), 0)
+	r.AddAttrs(o.attrs(e)...)
+
+	_ = h.Handle(ctx, r)
+}
+
+// wanted reports whether events of kind k are logged at all.
+func (o *SlogObserver) wanted(k EventKind) bool {
+	switch k { //nolint:exhaustive // Only these are left out.
+	case EventOutput:
+		return o.opts.Output
+	case EventProgress:
+		return o.opts.Progress
+	default:
+		return true
+	}
+}
+
+// slogLevel is the level of e's record.
+func slogLevel(e Event) slog.Level {
+	switch e.Kind {
+	case EventRunFinished, EventGroupFinished, EventStepFinished, EventUndoFinished:
+		return slogOutcomeLevel(e.Outcome)
+	case EventItem:
+		return slogItemLevel(e.ItemStatus)
+	case EventMessage:
+		if e.Level == LevelWarn {
+			return slog.LevelWarn
+		}
+
+		return slog.LevelInfo
+	case EventStepRetry, EventWarning, EventPlanChanged:
+		return slog.LevelWarn
+	case EventStepRunning, EventOutput, EventProgress, EventCustom:
+		return slog.LevelDebug
+	case EventRunStarted, EventGroupStarted, EventGroupReset, EventStepStarted, EventGateWaiting,
+		EventGateReleased, EventValue, EventStopRequested, EventUndoStarted:
+		return slog.LevelInfo
+	default:
+		return slog.LevelInfo
+	}
+}
+
+// slogOutcomeLevel is the level of an element finishing with o.
+func slogOutcomeLevel(o Outcome) slog.Level {
+	switch o {
+	case OutcomeFailed, OutcomeCancelled:
+		return slog.LevelError
+	case OutcomeStopped:
+		return slog.LevelWarn
+	case OutcomePassed, OutcomeSkipped, OutcomeUndone:
+		return slog.LevelInfo
+	default:
+		return slog.LevelInfo
+	}
+}
+
+// slogItemLevel is the level of an item with status s.
+func slogItemLevel(s ItemStatus) slog.Level {
+	switch s {
+	case ItemFailed:
+		return slog.LevelError
+	case ItemWarned:
+		return slog.LevelWarn
+	case ItemPassed, ItemSkipped:
+		return slog.LevelInfo
+	default:
+		return slog.LevelInfo
+	}
+}
+
+// slogMessage is the message of e's record: the step's own text for a
+// message, a warning and an output line, and otherwise the event's kind.
+func slogMessage(e Event) string {
+	switch e.Kind { //nolint:exhaustive // The rest are named by their kind.
+	case EventMessage, EventWarning:
+		return e.Message
+	case EventOutput:
+		return e.Line
+	default:
+		return string(e.Kind)
+	}
+}
+
+// attrs returns the attributes of e's record.
+func (o *SlogObserver) attrs(e Event) []slog.Attr {
+	a := slogAttrs{slog.String("run", e.Run)}
+	a.str("path", e.Path)
+
+	switch e.Kind {
+	case EventRunStarted:
+		a = append(a, slog.Int("attempt", e.Attempt), slog.Int("pid", e.PID))
+		a.str("host", e.Host)
+		a.flag("forced", e.Forced)
+		a.flag("rollback", e.Rollback)
+	case EventPlanChanged:
+		a.list("added", e.Added)
+		a.list("removed", e.Removed)
+	case EventGroupStarted:
+		a.list("order", e.Order)
+	case EventRunFinished, EventGroupFinished, EventStepFinished, EventUndoFinished:
+		a.str("outcome", string(e.Outcome))
+		a.str("reason", string(e.Reason))
+		a.str("skip", string(e.Skip))
+		a = append(a, slog.Int64("ms", e.DurationMs))
+	case EventStepRetry:
+		a = append(a, slog.Int("try", e.Try))
+	case EventValue:
+		a.str("key", e.Key)
+
+		if o.opts.Values {
+			a.str("value", slogCut(string(e.Value), o.opts.ValueLimit))
+		}
+	case EventItem:
+		a.str("item", e.Item)
+		a.str("item_status", string(e.ItemStatus))
+		a.str("message", e.Message)
+	case EventProgress:
+		a.str("key", e.Key)
+		a.str("message", e.Message)
+		a = append(a, slog.Int("current", e.Current), slog.Int("total", e.Total))
+	case EventOutput, EventMessage, EventWarning:
+		a.text(e)
+	case EventCustom:
+		a.str("type", e.Type)
+		a.str("data", slogCut(string(e.Data), o.opts.ValueLimit))
+	case EventGateWaiting, EventGateReleased, EventStopRequested:
+		a.gate(e)
+	case EventGroupReset, EventStepStarted, EventStepRunning, EventUndoStarted:
+	}
+
+	a.err(e.Error)
+
+	return a
+}
+
+// slogAttrs collects a record's attributes, leaving out those with nothing
+// in them.
+type slogAttrs []slog.Attr
+
+func (a *slogAttrs) str(key, v string) {
+	if v != "" {
+		*a = append(*a, slog.String(key, v))
+	}
+}
+
+func (a *slogAttrs) flag(key string, v bool) {
+	if v {
+		*a = append(*a, slog.Bool(key, v))
+	}
+}
+
+func (a *slogAttrs) list(key string, v []string) {
+	if len(v) > 0 {
+		*a = append(*a, slog.Any(key, v))
+	}
+}
+
+// text adds the kind of an event whose message is its text, and an output
+// line's stream.
+func (a *slogAttrs) text(e Event) {
+	*a = append(*a, slog.String("kind", string(e.Kind)))
+	a.str("stream", e.Stream)
+	a.flag("continued", e.Continued)
+}
+
+// gate adds what a gate waits for and what released it, and who asked a
+// run to stop.
+func (a *slogAttrs) gate(e Event) {
+	a.str("prompt", e.Prompt)
+
+	if !e.Deadline.IsZero() {
+		*a = append(*a, slog.Time("deadline", e.Deadline))
+	}
+
+	a.str("mode", string(e.Mode))
+	a.str("by", e.By)
+	a.str("who", e.Who)
+
+	if e.UID != nil {
+		*a = append(*a, slog.Int("uid", *e.UID))
+	}
+
+	a.str("policy", string(e.Policy))
+}
+
+func (a *slogAttrs) err(e *ErrorInfo) {
+	if e == nil {
+		return
+	}
+
+	*a = append(*a, slog.String("error", e.Message))
+	a.str("error_kind", string(e.Kind))
+	a.str("error_stack", e.Stack)
+}
+
+// slogCut returns s cut to at most limit bytes, without splitting a
+// character, and marked with "…" if anything was cut. A limit below zero
+// keeps all of s.
+func slogCut(s string, limit int) string {
+	if limit < 0 || len(s) <= limit {
+		return s
+	}
+
+	n := limit
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+
+	return s[:n] + "…"
+}

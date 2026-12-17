@@ -1379,6 +1379,7 @@ through its `StepContext`.
 | Terminal | `observers/terminal`    | Styled boxes, colors, aligned columns |
 | Plain    | `pipeline`              | Simple text lines                     |
 | JSON     | `pipeline`              | JSON Lines, in the journal's format   |
+| slog     | `pipeline`              | Records to a `*slog.Logger`           |
 | Custom   | `pipeline.ObserverFunc` | Any function                          |
 
 Observers are called in journal order, after each event is stored, on the
@@ -1393,6 +1394,14 @@ later, a `Flusher` such as an `AsyncObserver`, to catch up: for up to
 `DefaultFlushTimeout`, 5s, in all, which `WithFlushTimeout` changes.
 
 During a run, a panic in an observer is recovered and that observer is dropped.
+
+`NewSlogObserver(logger, SlogOptions{})` writes each event as a record to a
+program's own logger, at the event's time, with stable attributes such as
+`run`, `path`, `outcome` and `error`: failures at Error, retries and warnings
+at Warn. Output, progress and recorded values are left out unless
+`SlogOptions` asks for them; recorded values are not redacted. [Logging a run
+through slog](./docs/reference.md#logging-a-run-through-slog) has the levels
+and attributes.
 
 ### Testing
 
