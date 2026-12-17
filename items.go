@@ -32,10 +32,13 @@ import (
 type Items struct {
 	s *StepContext
 
-	// mu serialises results, so the errors are kept in the order the
-	// results were recorded.
-	mu   sync.Mutex
-	errs []error
+	// order serialises results, so the errors are kept in the order the
+	// results were recorded. It is held while observers see the event, so
+	// Err takes only mu, which guards errs and is never held while an
+	// observer runs: an observer may call Err.
+	order sync.Mutex
+	mu    sync.Mutex
+	errs  []error
 }
 
 // Items returns a new, empty [Items] that records the step's results for
@@ -100,11 +103,11 @@ func (i *Items) Err() error {
 // record records one result, and keeps failed, if not nil, and any error
 // recording it returned.
 func (i *Items) record(id string, status ItemStatus, msg string, data any, failed error) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.order.Lock()
+	defer i.order.Unlock()
 
 	if failed != nil {
-		i.errs = append(i.errs, failed)
+		i.keep(failed)
 	}
 
 	s := i.s
@@ -113,6 +116,14 @@ func (i *Items) record(id string, status ItemStatus, msg string, data any, faile
 	}
 
 	if err := s.ItemWith(id, status, msg, data); err != nil {
-		i.errs = append(i.errs, err)
+		i.keep(err)
 	}
+}
+
+// keep adds err to the errors Err returns.
+func (i *Items) keep(err error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
+	i.errs = append(i.errs, err)
 }

@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ruffel/pipeline"
 	"github.com/stretchr/testify/assert"
@@ -319,4 +321,49 @@ func ExampleItems() {
 	//   ✗ packages — node2: unreachable
 	// ✗ upgrade failed — upgrade/packages: node2: unreachable
 	// error: upgrade/packages: node2: unreachable
+}
+
+// An observer that reads the collector's errors while an item is being
+// recorded doesn't hang the step: Err never waits on a result in progress.
+func TestItems_AnObserverCanReadErr(t *testing.T) {
+	t.Parallel()
+
+	var items atomic.Pointer[pipeline.Items]
+
+	read := make(chan error, 4)
+	observer := pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
+		if e.Kind == pipeline.EventItem {
+			if it := items.Load(); it != nil {
+				read <- it.Err()
+			}
+		}
+	})
+
+	step := pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
+		it := sc.Items()
+		items.Store(it)
+		it.Add("a", errors.New("refused"), "")
+		it.Add("b", nil, "ok")
+
+		return it.Err()
+	})
+
+	plan, err := pipeline.NewPlan("p", pipeline.Effect("s", step))
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(), pipeline.WithObservers(observer))
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		require.ErrorContains(t, err, "a: refused")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run hung: an observer calling Err waited on the result being recorded")
+	}
+
+	require.Len(t, read, 2)
 }
