@@ -637,3 +637,47 @@ not-reached      └── node2
 next: run resumes it, or rollback undoes it
 `, pipeline.DescribeState(st))
 }
+
+// doneStep is a step whose Check finds its work already done, or fails with
+// checkErr, so its Run is never called.
+type doneStep struct{ checkErr error }
+
+func (doneStep) Run(context.Context, *pipeline.StepContext) error { return nil }
+
+func (s doneStep) Check(context.Context, *pipeline.StepContext) (bool, error) {
+	return s.checkErr == nil, s.checkErr
+}
+
+func (doneStep) Undo(context.Context, *pipeline.StepContext) error { return nil }
+
+// A run that called no step's Run leaves Rollback nothing to reach, so the
+// status doesn't offer one: Rollback refuses with ErrNothingToRollBack.
+func TestDescribeState_OffersNoRollbackWhenNothingRan(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		step pipeline.Step
+		next string
+	}{
+		"every step found done": {doneStep{}, "next: nothing to do, and nothing to roll back\n"},
+		"failed before any Run": {doneStep{checkErr: errors.New("no route")}, "next: run resumes it; there is nothing to roll back\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			plan, err := pipeline.NewPlan("p", pipeline.Effect("a", tc.step))
+			require.NoError(t, err)
+
+			j := pipeline.MemoryJournal()
+
+			_, _ = pipeline.Run(context.Background(), plan, j)
+
+			st, err := j.State()
+			require.NoError(t, err)
+			assert.True(t, strings.HasSuffix(pipeline.DescribeState(st), tc.next), pipeline.DescribeState(st))
+
+			_, err = pipeline.Rollback(context.Background(), plan, j)
+			require.ErrorIs(t, err, pipeline.ErrNothingToRollBack)
+		})
+	}
+}
