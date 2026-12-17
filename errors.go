@@ -58,25 +58,87 @@ var (
 	// The step passes, its skip is recorded, and the group's children that
 	// have not started are recorded as skipped. Siblings already running in
 	// a parallel group finish. The group passes unless something failed.
+	//
+	// An error counts as a skip only when skipping is all it says: it is
+	// ErrSkipGroup, or its Is method says so, or it wraps one error that is
+	// a skip, such as fmt.Errorf("done: %w", ErrSkipGroup), or several that
+	// all are, as [errors.Join] can. Of several, [ErrSkipRun] outranks
+	// ErrSkipGroup. Any other error is a failure, even one that matches
+	// ErrSkipGroup through [errors.Is]: a skip joined with a failure fails
+	// the step, with the whole error.
 	ErrSkipGroup = errors.New("pipeline: skip the rest of the group")
 
 	// ErrSkipRun, returned by a step's Run, ends the run early, as passed.
 	// The step passes, its skip is recorded, and every element that has
 	// not started is recorded as skipped. Steps already running finish.
+	//
+	// An error counts as a skip only when skipping is all it says, by the
+	// rule [ErrSkipGroup] gives: a skip joined with a failure fails the
+	// step, with the whole error.
 	ErrSkipRun = errors.New("pipeline: skip the rest of the run")
 )
 
-// skipOf returns the skip err carries, if it is [ErrSkipGroup] or
-// [ErrSkipRun].
+// skipOf returns the skip err asks for, if skipping is all it says: err is
+// [ErrSkipRun] or [ErrSkipGroup], wraps an error that is a skip, or wraps
+// several that all are. Of several, one that skips the run outranks one
+// that skips the group. Any other error, nil included, is no skip, even if
+// errors.Is finds a sentinel within it.
 func skipOf(err error) Skip {
 	switch {
-	case errors.Is(err, ErrSkipRun):
+	case err == nil:
+		return ""
+	case isItself(err, ErrSkipRun):
 		return SkipRun
-	case errors.Is(err, ErrSkipGroup):
+	case isItself(err, ErrSkipGroup):
 		return SkipGroup
+	}
+
+	switch u := err.(type) { //nolint:errorlint // Each layer is looked at in turn, unlike errors.As.
+	case interface{ Unwrap() error }:
+		return skipOf(u.Unwrap())
+	case interface{ Unwrap() []error }:
+		return skipOfAll(u.Unwrap())
 	default:
 		return ""
 	}
+}
+
+// skipOfAll returns the skip that errs ask for together: none unless each
+// error that is not nil is a skip, and SkipRun if any of them is.
+func skipOfAll(errs []error) Skip {
+	var skip Skip
+
+	for _, err := range errs {
+		if err == nil {
+			continue
+		}
+
+		switch skipOf(err) {
+		case "":
+			return ""
+		case SkipRun:
+			skip = SkipRun
+		case SkipGroup:
+			if skip == "" {
+				skip = SkipGroup
+			}
+		}
+	}
+
+	return skip
+}
+
+// isItself reports whether err itself is target, as errors.Is decides for
+// one error without unwrapping it: it is target, or has an Is method that
+// says so.
+func isItself(err, target error) bool {
+	if err == target { //nolint:errorlint // Only err itself, not what it wraps.
+		return true
+	}
+
+	x, ok := err.(interface{ Is(target error) bool })
+
+	return ok && x.Is(target)
 }
 
 // PanicError is a panic recovered from a step's Check or Run.
