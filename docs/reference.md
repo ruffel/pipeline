@@ -38,6 +38,36 @@ attempt that does only what is left:
 An `Ensure` step with a `Check` is checked before each `Run`, like any other.
 `WithResume(ResumeTrust)` skips passed `Effect` steps without calling `Check`.
 
+"Runs again" has one exception of its own: an `Observe` step, or a group of
+nothing but `Observe` steps, with a `SkipWhen` condition. The condition is
+asked each time an attempt reaches the element, before it starts, and a skip
+is recorded as `skipped` with reason `condition`, after an info message with
+the reason the condition gave. It is for checks that are only true before the
+work starts, such as that every node is healthy: after an attempt that took a
+node down and failed, they would fail every resume. Keyed on `Prior` or on a
+value an earlier attempt recorded, the condition lets the resume reach the
+work.
+
+- **The condition reads, and writes nothing.** Its `SkipContext` has `Prior`,
+  `Recorded` (as `StepContext.Recorded`, `ErrUnknownPath` and all), `Inputs`,
+  `Attempt`, `Labels` and `Path`. A condition that panics fails the element,
+  with a `PanicError`, without starting it.
+- **A skipped group is skipped whole**, as a settled one is: nothing beneath
+  it starts or is recorded, and its children keep what earlier attempts
+  recorded of them.
+- **A skip is not a pass.** The element's `Done` is left as it was, and the
+  next attempt asks the condition again. `DescribeState` shows the element as
+  `skipped` with `condition`, and `Describe` marks it `conditional`.
+- **`NewPlan` refuses a condition** that is nil, on an `Effect` or `Ensure`
+  step, on a group with anything beneath it but `Observe` steps, or with a
+  failure handler, its own or a group's beneath it (a handler is an `Effect`
+  step), on the plan's root, and on or in a `DrainOnStop` group, which nothing
+  may cut short once it has started.
+- **A condition is not part of the plan's shape.** Adding or removing one
+  does not change the fingerprint, so a fixed build can add one to resume a
+  journal that its checks have stuck. The journal's plan marks the element
+  with `skipWhen`.
+
 Rule 1 comes first, so "runs again" in the table holds only while the step's
 group is unfinished. An `Ensure` step in a group that has passed is not applied
 again, however many attempts follow. A prelude group that turns off background

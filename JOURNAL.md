@@ -117,26 +117,39 @@ What each one means:
   has a `message` with the reason before it.
 
 A step that is skipped without being started has a `step.finished` and no
-`step.started`: one an earlier attempt finished, or one its group or the run
-ended before reaching.
+`step.started`: one an earlier attempt finished, one its group or the run
+ended before reaching, or one its condition skipped.
+
+An element with `skipWhen` in the plan, an `observe` step or a group of only
+those, asks its condition each time an attempt reaches it, before it starts. One
+that the condition skips has a `step.finished` or `group.finished` that is
+`skipped` with `condition`, and no `step.started` or `group.started`. A
+`message` at its `path` before the finish says why, if the condition said. A
+skipped group has nothing else: what is beneath it keeps what earlier attempts
+recorded, as for a group skipped as `settled`. A skip on a condition is not the
+element passing, and does not make it done. A condition that panics fails the
+element, with a `step.finished` or `group.finished` that is `failed` with an
+error of kind `panic`, and again no start. A reader that doesn't know
+`condition` reads such a skip as one that leaves the element as it was, which is
+what it is, so it raises no `v`.
 
 ## Values
 
-| Field        | On                             | Values                                                                                                      |
-| ------------ | ------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `outcome`    | `run.finished`                 | `passed`, `failed`, `stopped`, `cancelled`                                                                  |
-| `outcome`    | `group.finished`               | `passed`, `skipped`, `failed`, `stopped`                                                                    |
-| `outcome`    | `step.finished`                | `passed`, `skipped`, `failed`, and `stopped` for a gate a stop interrupted                                  |
-| `outcome`    | `undo.finished`                | `undone`, `skipped`, `failed`                                                                               |
-| `reason`     | a skipped or recovered outcome | `done`, `earlier-attempt`, `recovered`, `settled`, `not-reached`, `group-skipped`, `run-skipped`, `no-undo` |
-| `skip`       | `step.finished`                | `skip-group`, `skip-run`: what the step's `Run` asked for                                                   |
-| `itemStatus` | `item`                         | `passed`, `failed`, `skipped`, `warned`                                                                     |
-| `level`      | `message`                      | `info`, `warn`                                                                                              |
-| `stream`     | `output`                       | `stdout`, `stderr`                                                                                          |
-| `mode`       | `stop.requested`               | `graceful`, `cancel`                                                                                        |
-| `by`         | `stop.requested`               | `stopper`, `control` for `RequestStop`, `timeout` for a gate's timeout                                      |
-| `by`         | `gate.released`                | The approver's name, `control` for `Approve`, `timeout` for a gate's timeout                                |
-| `policy`     | `gate.released`                | `continue`, `decline`: the timeout policy applied, when a timeout released it                               |
+| Field        | On                             | Values                                                                                                                   |
+| ------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `outcome`    | `run.finished`                 | `passed`, `failed`, `stopped`, `cancelled`                                                                               |
+| `outcome`    | `group.finished`               | `passed`, `skipped`, `failed`, `stopped`                                                                                 |
+| `outcome`    | `step.finished`                | `passed`, `skipped`, `failed`, and `stopped` for a gate a stop interrupted                                               |
+| `outcome`    | `undo.finished`                | `undone`, `skipped`, `failed`                                                                                            |
+| `reason`     | a skipped or recovered outcome | `done`, `earlier-attempt`, `recovered`, `settled`, `not-reached`, `group-skipped`, `run-skipped`, `no-undo`, `condition` |
+| `skip`       | `step.finished`                | `skip-group`, `skip-run`: what the step's `Run` asked for                                                                |
+| `itemStatus` | `item`                         | `passed`, `failed`, `skipped`, `warned`                                                                                  |
+| `level`      | `message`                      | `info`, `warn`                                                                                                           |
+| `stream`     | `output`                       | `stdout`, `stderr`                                                                                                       |
+| `mode`       | `stop.requested`               | `graceful`, `cancel`                                                                                                     |
+| `by`         | `stop.requested`               | `stopper`, `control` for `RequestStop`, `timeout` for a gate's timeout                                                   |
+| `by`         | `gate.released`                | The approver's name, `control` for `Approve`, `timeout` for a gate's timeout                                             |
+| `policy`     | `gate.released`                | `continue`, `decline`: the timeout policy applied, when a timeout released it                                            |
 
 `who` is whoever asked or approved, as they named themselves, and `uid` the
 user that owned a request made from another process.
@@ -169,6 +182,7 @@ with an error of kind `cancelled`.
 | `check`, `undo`          | steps  | Whether the step has a `Check` and an `Undo`                       |
 | `irreversible`           | steps  | Whether the step is marked `Irreversible`: no rollback once it ran |
 | `noUndo`                 | steps  | Why a step marked `NoUndo` has nothing of its own to undo          |
+| `skipWhen`               | all    | Whether a `SkipWhen` condition can skip the step or group          |
 | `tries`, `backoff`       | steps  | How many tries, and the wait between them, in nanoseconds          |
 | `timeout`                | steps  | The limit on each try, or on a gate's wait, in nanoseconds         |
 | `prompt`, `onTimeout`    | gates  | What the gate asks, and its timeout policy                         |

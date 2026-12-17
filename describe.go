@@ -24,7 +24,9 @@ import (
 //
 // A step's tries show with the wait between them, and its timeout is the
 // bound on each try and on Undo. A step marked [StepNode.NoUndo] shows why it
-// has nothing of its own to undo.
+// has nothing of its own to undo. A step or group that a condition can skip,
+// given with [StepNode.SkipWhen] or [GroupNode.SkipWhen], is marked
+// conditional.
 //
 // Describe of a nil plan, or one not made by [NewPlan] or
 // [NewPlanFromGroup], is empty.
@@ -93,29 +95,7 @@ func describeNotes(n *node) []string {
 
 	switch n.kind {
 	case KindGroup:
-		if n.parallel {
-			notes = append(notes, "parallel")
-
-			if n.limit > 0 {
-				notes = append(notes, fmt.Sprintf("limit %d", n.limit))
-			}
-		}
-
-		switch n.failure {
-		case FailureCancel:
-			notes = append(notes, "cancel on error")
-		case FailureContinue:
-			notes = append(notes, "continue on error")
-		case FailureStop:
-		}
-
-		if n.drain {
-			notes = append(notes, "finishes before a stop")
-		}
-
-		if n.order != nil {
-			notes = append(notes, fmt.Sprintf("in the order %s records as %q", n.order.Path, n.order.Key))
-		}
+		notes = groupNotes(n)
 	case KindEffect, KindEnsure, KindObserve:
 		notes = append(notes, string(n.kind))
 
@@ -142,6 +122,41 @@ func describeNotes(n *node) []string {
 		if n.gate.timeout > 0 {
 			notes = append(notes, fmt.Sprintf("%s after %s", n.gate.onTimeout, n.gate.timeout))
 		}
+	}
+
+	if n.conditional {
+		notes = append(notes, "conditional")
+	}
+
+	return notes
+}
+
+// groupNotes says how a group runs its children.
+func groupNotes(n *node) []string {
+	var notes []string
+
+	if n.parallel {
+		notes = append(notes, "parallel")
+
+		if n.limit > 0 {
+			notes = append(notes, fmt.Sprintf("limit %d", n.limit))
+		}
+	}
+
+	switch n.failure {
+	case FailureCancel:
+		notes = append(notes, "cancel on error")
+	case FailureContinue:
+		notes = append(notes, "continue on error")
+	case FailureStop:
+	}
+
+	if n.drain {
+		notes = append(notes, "finishes before a stop")
+	}
+
+	if n.order != nil {
+		notes = append(notes, fmt.Sprintf("in the order %s records as %q", n.order.Path, n.order.Key))
 	}
 
 	return notes
@@ -191,6 +206,7 @@ func nodeFromSpec(spec NodeSpec) *node {
 		timeout:      spec.Timeout,
 		irreversible: spec.Irreversible,
 		noUndo:       spec.NoUndo,
+		conditional:  spec.SkipWhen,
 	}
 
 	if spec.OrderFrom != nil {
