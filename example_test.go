@@ -243,17 +243,17 @@ func ExampleDescribe() {
 	// ├── backup (effect, check, undo)
 	// ├── node1
 	// │   ├── drain (effect)
-	// │   ├── packages (effect, 3 tries)
+	// │   ├── packages (effect, 3 tries, 10s apart)
 	// │   └── restore (effect, recovers the group on failure)
 	// ├── continue (gate)
 	// └── rest (parallel, limit 2)
 	//     ├── node2
 	//     │   ├── drain (effect)
-	//     │   ├── packages (effect, 3 tries)
+	//     │   ├── packages (effect, 3 tries, 10s apart)
 	//     │   └── restore (effect, recovers the group on failure)
 	//     └── node3
 	//         ├── drain (effect)
-	//         ├── packages (effect, 3 tries)
+	//         ├── packages (effect, 3 tries, 10s apart)
 	//         └── restore (effect, recovers the group on failure)
 }
 

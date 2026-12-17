@@ -769,20 +769,20 @@ upgrade
 ├── canary (parallel, limit 2)
 │   └── node1
 │       ├── drain (effect)
-│       ├── packages (effect, 3 tries)
-│       ├── restart (effect)
+│       ├── packages (effect, 3 tries, 10s apart)
+│       ├── restart (effect, timeout 2m0s)
 │       └── restore (effect, recovers the group on failure)
 ├── continue (gate)
 ├── rest (parallel, limit 2)
 │   ├── node2
 │   │   ├── drain (effect)
-│   │   ├── packages (effect, 3 tries)
-│   │   ├── restart (effect)
+│   │   ├── packages (effect, 3 tries, 10s apart)
+│   │   ├── restart (effect, timeout 2m0s)
 │   │   └── restore (effect, recovers the group on failure)
 │   └── node3
 │       ├── drain (effect)
-│       ├── packages (effect, 3 tries)
-│       ├── restart (effect)
+│       ├── packages (effect, 3 tries, 10s apart)
+│       ├── restart (effect, timeout 2m0s)
 │       └── restore (effect, recovers the group on failure)
 └── verify (observe)
 ```
@@ -1182,7 +1182,9 @@ A run that passed may still have something to say. `State.Warnings()` lists
 what its steps recorded as wrong without failing, with `RecordWarning` or as
 items with the status `warned`, so a tool can exit differently for a run that
 passed with warnings. A step that an earlier attempt finished with a warning
-still has it after the attempts that skipped it.
+still has it after the attempts that skipped it. The plain and terminal
+observers list the warnings recorded in the attempt they show, after its
+outcome; `State.Warnings()` has those of earlier attempts as well.
 
 `Inspect` gives the state. A tool that wants the events too, for a report or to
 show the messages and output that the state does not keep, calls

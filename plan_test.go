@@ -239,7 +239,28 @@ func TestDescribe(t *testing.T) {
 ├── backup (effect, check, undo) — Snapshot the data directory
 └── node1 (parallel, cancel on error)
     ├── maintenance (ensure, check, until node1 passes)
-    └── packages (effect, 3 tries)
+    └── packages (effect, 3 tries, 1s apart)
+`, pipeline.Describe(plan))
+}
+
+// Describe shows a step's timeout, and the wait between its tries when there
+// is one.
+func TestDescribe_TimeoutAndBackoff(t *testing.T) {
+	t.Parallel()
+
+	plan, err := pipeline.NewPlan("p",
+		pipeline.Effect("restart", noop()).Timeout(2*time.Minute),
+		pipeline.Effect("packages", noop()).Retry(3, 0),
+		pipeline.Effect("fetch", noop()).Retry(5, 1500*time.Millisecond).Timeout(30*time.Second),
+		pipeline.Effect("once", noop()).Retry(1, time.Second),
+	)
+	require.NoError(t, err)
+
+	assert.Equal(t, `p
+├── restart (effect, timeout 2m0s)
+├── packages (effect, 3 tries)
+├── fetch (effect, 5 tries, 1.5s apart, timeout 30s)
+└── once (effect)
 `, pipeline.Describe(plan))
 }
 
