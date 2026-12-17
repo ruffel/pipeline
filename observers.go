@@ -509,7 +509,17 @@ func errorText(e *ErrorInfo) string {
 		return ""
 	}
 
-	return dash(oneLine(e.Message))
+	return dash(errorLine(e))
+}
+
+// errorLine is an error's message on one line, with its code, if it has
+// one, after it in brackets.
+func errorLine(e *ErrorInfo) string {
+	if e.Code == "" {
+		return oneLine(e.Message)
+	}
+
+	return oneLine(e.Message) + " [" + e.Code + "]"
 }
 
 // oneLine joins the lines of s with "; ", leaving out empty ones. A joined

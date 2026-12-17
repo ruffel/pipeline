@@ -225,35 +225,7 @@ func (s *StepContext) Item(id string, status ItemStatus, msg string) error {
 // redacted, as a message is. Like Item, it refuses an id that holds the
 // value of an input [Secret].
 func (s *StepContext) ItemWith(id string, status ItemStatus, msg string, data any) error {
-	if id == "" {
-		return errors.New("pipeline: item id is empty")
-	}
-
-	if s.r != nil && s.r.redact.holds(id) {
-		return fmt.Errorf("%w: item %q holds an input secret", ErrSecretRecorded, s.r.redact.text(id))
-	}
-
-	switch status {
-	case ItemPassed, ItemFailed, ItemSkipped, ItemWarned:
-	default:
-		return fmt.Errorf("pipeline: unknown item status %q", status)
-	}
-
-	var raw json.RawMessage
-
-	if data != nil {
-		var err error
-
-		if raw, err = encodeEmbeddable(data); err != nil {
-			return fmt.Errorf("pipeline: item %q: %w", id, err)
-		}
-
-		if len(raw) > MaxItemDataBytes {
-			return fmt.Errorf("pipeline: item %q: data is %d bytes, over the %d limit", id, len(raw), MaxItemDataBytes)
-		}
-	}
-
-	return s.emit(Event{Kind: EventItem, Item: id, ItemStatus: status, Message: msg, Data: raw})
+	return s.item(id, status, msg, data, nil)
 }
 
 // PreviousItems returns the results this step recorded for each target in
@@ -413,6 +385,39 @@ func (s *StepContext) Stdout() io.Writer {
 // Stderr is [StepContext.Stdout] for standard error.
 func (s *StepContext) Stderr() io.Writer {
 	return s.writer(&s.stderr, "stderr")
+}
+
+// item is ItemWith, recording failed, if not nil, as the item's error.
+func (s *StepContext) item(id string, status ItemStatus, msg string, data any, failed *ErrorInfo) error {
+	if id == "" {
+		return errors.New("pipeline: item id is empty")
+	}
+
+	if s.r != nil && s.r.redact.holds(id) {
+		return fmt.Errorf("%w: item %q holds an input secret", ErrSecretRecorded, s.r.redact.text(id))
+	}
+
+	switch status {
+	case ItemPassed, ItemFailed, ItemSkipped, ItemWarned:
+	default:
+		return fmt.Errorf("pipeline: unknown item status %q", status)
+	}
+
+	var raw json.RawMessage
+
+	if data != nil {
+		var err error
+
+		if raw, err = encodeEmbeddable(data); err != nil {
+			return fmt.Errorf("pipeline: item %q: %w", id, err)
+		}
+
+		if len(raw) > MaxItemDataBytes {
+			return fmt.Errorf("pipeline: item %q: data is %d bytes, over the %d limit", id, len(raw), MaxItemDataBytes)
+		}
+	}
+
+	return s.emit(Event{Kind: EventItem, Item: id, ItemStatus: status, Message: msg, Data: raw, Error: failed})
 }
 
 // record stores value under key, and reports whether it did. If once is

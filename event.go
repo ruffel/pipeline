@@ -184,11 +184,35 @@ const (
 
 // ErrorInfo is an error as data, the same in the journal, in observers and in
 // viewers in other processes.
+//
+// Code and Details are the error's own, from an [ErrorCoder] and an
+// [ErrorDetailer] it is or wraps. They are looked for separately, so an
+// error can have one without the other, and a wrapper can add a code to an
+// error that has details. Each is looked for as [errors.As] looks: the error
+// itself first, then what it wraps, depth first, and the errors of an
+// [errors.Join] in order. The first that gives one decides, so an error
+// closer to the outside wins over one it wraps. An empty code or nil details
+// count as none, and the search goes on; a code or details that can't be
+// recorded, or an ErrorCode or ErrorDetails that panics, leave the failure
+// recorded without one.
+//
+// The search stops at a [*StepError]. A group's error and a run's join their
+// failed steps', which record their codes and details on their own events:
+// a group.finished or run.finished has a code, details or Permanent only
+// from an error of its own, such as a group's failure to settle its order.
 type ErrorInfo struct {
 	Kind    ErrorKind `json:"kind"`
 	Message string    `json:"message"`
 	// Stack is the goroutine stack of a panic.
 	Stack string `json:"stack,omitempty"`
+	// Code is the error's own code, from an [ErrorCoder] it is or wraps.
+	Code string `json:"code,omitempty"`
+	// Details are the error's own details, as JSON, from an
+	// [ErrorDetailer] it is or wraps, and empty if it has none.
+	Details DetailsJSON `json:"details,omitempty"`
+	// Permanent marks an error that is or wraps a [*PermanentError]: the
+	// step was not tried again.
+	Permanent bool `json:"permanent,omitempty"`
 }
 
 // Level is the severity of a message event.
@@ -256,7 +280,8 @@ type Event struct {
 	// run in, for a group made with OrderFrom.
 	Order []string `json:"order,omitempty"`
 
-	// *.finished and step.retry.
+	// *.finished and step.retry. Error is on a failed item too, when it was
+	// recorded with Items.Add or Items.AddWith.
 	Outcome    Outcome    `json:"outcome,omitempty"`
 	Reason     Reason     `json:"reason,omitempty"`
 	Skip       Skip       `json:"skip,omitempty"`

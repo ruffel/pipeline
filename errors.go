@@ -190,8 +190,10 @@ func noJournal(err error) error {
 // fmt.Errorf("deploy: %w", Permanent(err)) or [errors.Join], and
 // [errors.Is] and errors.As find err through it.
 //
-// Permanent ends only this attempt's tries. It is not recorded, so a later
-// attempt, as [Run] makes when it resumes, runs the step again as usual.
+// Permanent ends only this attempt's tries. The failure's [ErrorInfo] is
+// marked Permanent, for a viewer to show, but nothing else is recorded: a
+// later attempt, as [Run] makes when it resumes, runs the step again as
+// usual.
 // Nor does it change what is a skip: Permanent([ErrSkipGroup]) still ends
 // the group as passed, and a skip joined with a permanent error fails, as a
 // skip joined with any failure does.
@@ -329,6 +331,8 @@ func errorInfo(err error) *ErrorInfo {
 	case errors.Is(err, ErrGateDeclined):
 		info.Kind = ErrorDeclined
 	}
+
+	errorExtras(info, err)
 
 	return info
 }
