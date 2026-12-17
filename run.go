@@ -73,6 +73,10 @@ type Result struct {
 // Run returns an error for a nil plan or journal, or one not made by this
 // package's constructors. Nil options are ignored.
 //
+// A journal has one attempt in progress at a time. Run refuses a journal
+// that has one already, from another Run or a [Rollback], with an error that
+// matches [ErrJournalBusy], before it reads or writes anything.
+//
 // The Result is nil when Run refuses the journal, or fails before an attempt
 // has started. Once an attempt has started, Run returns its Result whatever
 // the error, and its Outcome says how the attempt ended.
@@ -80,12 +84,24 @@ func Run(ctx context.Context, plan *Plan, j *Journal, opts ...Option) (*Result, 
 	return attempt(ctx, plan, j, opts, false)
 }
 
-// attempt makes one attempt at plan against j: a run, or a rollback.
+// attempt makes one attempt at plan against j: a run, or a rollback. It
+// holds j for the attempt, however the attempt returns, and fails at once if
+// j is held already.
 func attempt(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollback bool) (*Result, error) {
 	if err := errors.Join(plan.usable(), j.usable()); err != nil {
 		return nil, err
 	}
 
+	if err := j.begin(); err != nil {
+		return nil, err
+	}
+	defer j.end()
+
+	return attemptHeld(ctx, plan, j, opts, rollback)
+}
+
+// attemptHeld is attempt, once j is held for it.
+func attemptHeld(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollback bool) (*Result, error) {
 	cfg := newConfig(opts)
 
 	in, err := newInputs(cfg.inputs)

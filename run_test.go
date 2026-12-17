@@ -1171,6 +1171,171 @@ func TestRun_RefusesAJournalWhoseLatestAttemptPassed(t *testing.T) {
 	require.ErrorIs(t, err, pipeline.ErrAlreadyComplete)
 }
 
+// holding returns a step that counts its Runs. The first says when it is
+// running, and passes when release is closed; any other passes at once.
+func holding(runs *atomic.Int32, running chan<- struct{}, release <-chan struct{}) pipeline.Step {
+	return pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
+		if runs.Add(1) == 1 {
+			close(running)
+			<-release
+		}
+
+		return nil
+	})
+}
+
+func TestRun_RefusesASecondAttemptOnTheSameJournal(t *testing.T) {
+	t.Parallel()
+
+	var runs atomic.Int32
+
+	running, release := make(chan struct{}), make(chan struct{})
+	plan := mustPlan(t, pipeline.Effect("a", holding(&runs, running, release)))
+	j := pipeline.MemoryJournal()
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := pipeline.Run(t.Context(), plan, j)
+		done <- err
+	}()
+
+	select {
+	case <-running:
+	case err := <-done:
+		require.FailNow(t, "the first run returned without running the step", "%v", err)
+	}
+
+	// Neither a run nor a rollback starts while the first run is in
+	// progress, and neither tells its observers anything.
+	rec := &recorder{}
+
+	res, err := pipeline.Run(t.Context(), plan, j, pipeline.WithObservers(rec))
+	require.ErrorIs(t, err, pipeline.ErrJournalBusy)
+	assert.Nil(t, res)
+
+	res, err = pipeline.Rollback(t.Context(), plan, j, pipeline.WithObservers(rec))
+	require.ErrorIs(t, err, pipeline.ErrJournalBusy)
+	assert.Nil(t, res)
+
+	assert.Empty(t, rec.all())
+
+	close(release)
+	require.NoError(t, <-done)
+
+	events, err := j.Events()
+	require.NoError(t, err)
+	assert.Len(t, kinds(events, pipeline.EventRunStarted), 1, "the refused attempts recorded nothing")
+	assert.Equal(t, int32(1), runs.Load())
+
+	state, err := j.State()
+	require.NoError(t, err)
+	require.Len(t, state.Attempts, 1)
+	assert.Equal(t, pipeline.OutcomePassed, state.Attempts[0].Outcome)
+}
+
+func TestRollback_RefusesARunWhileItUndoes(t *testing.T) {
+	t.Parallel()
+
+	var c calls
+
+	// The first Undo holds until release is closed.
+	var undos atomic.Int32
+
+	undoing, release := make(chan struct{}), make(chan struct{})
+	plan := mustPlan(t, pipeline.Effect("a", undoable{
+		c: &c, name: "a",
+		undo: func(context.Context, *pipeline.StepContext) error {
+			if undos.Add(1) == 1 {
+				close(undoing)
+				<-release
+			}
+
+			return nil
+		},
+	}))
+	j := pipeline.MemoryJournal()
+
+	_, err := pipeline.Run(t.Context(), plan, j)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := pipeline.Rollback(t.Context(), plan, j)
+		done <- err
+	}()
+
+	select {
+	case <-undoing:
+	case err := <-done:
+		require.FailNow(t, "the rollback returned without undoing the step", "%v", err)
+	}
+
+	res, err := pipeline.Run(t.Context(), plan, j)
+	require.ErrorIs(t, err, pipeline.ErrJournalBusy)
+	assert.Nil(t, res)
+
+	res, err = pipeline.Rollback(t.Context(), plan, j)
+	require.ErrorIs(t, err, pipeline.ErrJournalBusy)
+	assert.Nil(t, res)
+
+	close(release)
+	require.NoError(t, <-done)
+
+	assert.Equal(t, 1, c.get("a"), "the refused run did not run the step")
+	assert.Equal(t, 1, c.get("undo a"), "the refused rollback did not undo it")
+
+	events, err := j.Events()
+	require.NoError(t, err)
+	assert.Len(t, kinds(events, pipeline.EventRunStarted), 2, "the run and the rollback, and nothing else")
+}
+
+// panicsToEncode panics when it is encoded as run data.
+type panicsToEncode struct{}
+
+func (panicsToEncode) MarshalJSON() ([]byte, error) { panic("boom") }
+
+// However an attempt returns, the journal takes the next one: a pass, a
+// failure, a refusal, a rollback, or a panic out of Run.
+func TestRun_AJournalTakesTheNextAttemptOnceOneReturns(t *testing.T) {
+	t.Parallel()
+
+	var c calls
+
+	fails := true
+	plan := mustPlan(t, pipeline.Effect("a", undoable{c: &c, name: "a", runFails: &fails}))
+	j := pipeline.MemoryJournal()
+
+	_, err := pipeline.Run(t.Context(), plan, j)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, pipeline.ErrJournalBusy)
+
+	fails = false
+
+	_, err = pipeline.Run(t.Context(), plan, j)
+	require.NoError(t, err, "a resume")
+
+	_, err = pipeline.Run(t.Context(), plan, j)
+	require.ErrorIs(t, err, pipeline.ErrAlreadyComplete)
+
+	_, err = pipeline.Run(t.Context(), mustPlan(t, pipeline.Effect("b", ok())), j)
+	require.ErrorIs(t, err, pipeline.ErrPlanChanged)
+
+	assert.Panics(t, func() {
+		_, _ = pipeline.Run(t.Context(), plan, j, pipeline.Force(), pipeline.WithRunData(panicsToEncode{}))
+	})
+
+	_, err = pipeline.Rollback(t.Context(), plan, j)
+	require.NoError(t, err)
+
+	_, err = pipeline.Run(t.Context(), plan, j)
+	require.NoError(t, err, "a run after the rollback")
+
+	assert.Equal(t, 3, c.get("a"))
+	assert.Equal(t, 1, c.get("undo a"))
+}
+
 func TestRun_TimestampsComeFromTheClock(t *testing.T) {
 	t.Parallel()
 

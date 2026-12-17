@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ruffel/pipeline/internal/journalhook"
 )
@@ -14,8 +15,14 @@ var (
 	ErrJournalClosed = errors.New("pipeline: journal is closed")
 
 	// ErrJournalBusy is matched by the [JournalBusyError] that OpenJournal
-	// returns when another writer holds the journal.
+	// returns when another writer holds the journal, and by the error that
+	// [Run] and [Rollback] return when an attempt is already in progress on
+	// the same [*Journal].
 	ErrJournalBusy = errors.New("pipeline: journal is in use")
+
+	// errAttemptInProgress is what an attempt gets on a journal that has one
+	// in progress.
+	errAttemptInProgress = fmt.Errorf("%w: an attempt is already in progress on it", ErrJournalBusy)
 
 	// errNoStore is returned by a Journal that has nothing to read or write.
 	errNoStore = errors.New("pipeline: journal was not made by OpenJournal or MemoryJournal")
@@ -73,6 +80,10 @@ func writerPID(path string) int {
 //
 // Make one with [OpenJournal] or [MemoryJournal]. The zero Journal holds
 // nothing: Run and Rollback refuse it, and reading it returns an error.
+//
+// A journal has one attempt in progress at a time. [Run] or [Rollback] on a
+// journal that has one already fails at once with an error that matches
+// [ErrJournalBusy]. Once the attempt returns, the journal takes the next.
 type Journal struct {
 	mu    sync.Mutex
 	store store
@@ -82,6 +93,8 @@ type Journal struct {
 	seq    int64
 	closed bool
 	hook   func(Event) error
+	// busy is set while an attempt is in progress on the journal.
+	busy atomic.Bool
 }
 
 // A journal's write hook is how tests simulate crashes and full disks; see
@@ -181,6 +194,20 @@ func (j *Journal) Close() error {
 	}
 
 	return j.store.close()
+}
+
+// begin reserves the journal for an attempt, or fails if one is already in
+// progress. end releases it.
+func (j *Journal) begin() error {
+	if !j.busy.CompareAndSwap(false, true) {
+		return errAttemptInProgress
+	}
+
+	return nil
+}
+
+func (j *Journal) end() {
+	j.busy.Store(false)
 }
 
 // usable returns an error if j is nil, or was not made by OpenJournal or
