@@ -397,6 +397,91 @@ func TestObserver_RecordedWarningsAndItemsThatWarned(t *testing.T) {
 `, between(t, out))
 }
 
+// The closing box lists the warnings recorded in the attempt, a step's and
+// its items' alike, after what failed. An item counts by its latest result,
+// and a step a rollback undid, or one in a group that was reset, has none.
+func TestObserver_TheClosingBoxListsWarnings(t *testing.T) {
+	t.Parallel()
+
+	out := render(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/prechecks/ring", Message: "reset with its group"},
+		pipeline.Event{Kind: pipeline.EventGroupReset, Path: "upgrade/prechecks"},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/backup", Message: "the snapshot is\n40% larger"},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "node1", ItemStatus: pipeline.ItemWarned, Message: "slow"},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "node1", ItemStatus: pipeline.ItemPassed},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "node2", ItemStatus: pipeline.ItemWarned, Message: "held back"},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "node3", ItemStatus: pipeline.ItemWarned},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/gone", Message: "undone"},
+		pipeline.Event{Kind: pipeline.EventUndoFinished, Path: "upgrade/gone", Outcome: pipeline.OutcomeUndone},
+		pipeline.Event{
+			Kind: pipeline.EventStepFinished, Path: "upgrade/apply", Outcome: pipeline.OutcomeFailed,
+			Error: &pipeline.ErrorInfo{Message: "exit status 1"},
+		},
+		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomeFailed, DurationMs: 400},
+	)
+
+	assert.Equal(t, `╭────────────────────────────────────────────────────────────────────────╮
+│ Pipeline failed                                                        │
+│                                                                        │
+│ Failed:                                                                │
+│   ✗ apply — exit status 1                                              │
+│                                                                        │
+│ 3 warnings:                                                            │
+│   ! backup — the snapshot is                                           │
+│     40% larger                                                         │
+│   ! apply: node2 — held back                                           │
+│   ! apply: node3                                                       │
+│                                                                        │
+│ Total time: 400ms                                                      │
+╰────────────────────────────────────────────────────────────────────────╯
+`, out[strings.LastIndex(out, "╭"):])
+}
+
+// A run that passes or is cancelled lists its warnings too, and one with
+// none has no heading for them.
+func TestObserver_WarningsWhateverTheOutcome(t *testing.T) {
+	t.Parallel()
+
+	warned := pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/backup", Message: "disk at 91%"}
+
+	passed := render(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
+		warned,
+		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomePassed, DurationMs: 400},
+	)
+	assert.Contains(t, lines(passed), `│ Pipeline passed
+│
+│ 1 warning:
+│   ! backup — disk at 91%
+│
+│ Total time: 400ms`)
+
+	cancelled := render(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
+		warned,
+		pipeline.Event{
+			Kind: pipeline.EventStepFinished, Path: "upgrade/apply", Outcome: pipeline.OutcomeFailed,
+			Error: &pipeline.ErrorInfo{Kind: pipeline.ErrorCancelled, Message: "context canceled"},
+		},
+		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomeCancelled},
+	)
+	assert.Contains(t, lines(cancelled), `│ Cancelled:
+│   ■ apply
+│
+│ 1 warning:
+│   ! backup — disk at 91%
+│
+│ Running it again resumes where it stopped.`)
+
+	none := render(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "node1", ItemStatus: pipeline.ItemPassed},
+		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomePassed, DurationMs: 400},
+	)
+	assert.NotContains(t, none, "warning")
+}
+
 // TestObserver_AStopWaitingForAGroup covers the run's own message to a
 // DrainOnStop group. The group's line is already there, so the message opens
 // no second one.
@@ -479,6 +564,24 @@ func TestObserver_EachRunStartsAfresh(t *testing.T) {
 	second := out[strings.LastIndex(out, "attempt 2"):]
 	assert.Contains(t, second, "✓ apply · 1 passed\n")
 	assert.NotContains(t, second, "Failed:")
+}
+
+// A warning belongs to the attempt that recorded it: the next one's box
+// doesn't list it.
+func TestObserver_EachRunListsItsOwnWarnings(t *testing.T) {
+	t.Parallel()
+
+	out := render(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/backup", Message: "disk at 91%"},
+		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomeStopped},
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade(), Attempt: 2},
+		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomePassed},
+	)
+
+	first, second, _ := strings.Cut(out, "attempt 2")
+	assert.Contains(t, first, "1 warning:")
+	assert.NotContains(t, second, "warning")
 }
 
 func TestObserver_ARealRun(t *testing.T) {
