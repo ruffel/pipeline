@@ -33,7 +33,7 @@ v0.6.1 fixes seven bugs. Four of them change what a working tool can see:
   report of several lines is written a line at a time, each marked and named
   by its step. The journal and the terminal view are unchanged. Update
   anything that compares the plain observer's text.
-- **A journal must be a regular file of the run's user.** `OpenJournal`
+- **A journal must be a regular file of the run's user** (#193). `OpenJournal`
   used to follow a symlink at the journal's path, and its repair of a
   half-written last line could cut the end off the file it pointed to. It
   also waited for good on a named pipe, and left an existing journal's
