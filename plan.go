@@ -65,16 +65,16 @@ type node struct {
 // [NewPlanFromGroup] of [Group](name, elems...).
 //
 // It reports every problem it finds, each prefixed with the path of the element
-// at fault: an invalid or duplicate name, a nil step, a negative limit, retry
-// count or timeout, an Observe step that has Check or Undo, an irreversible
-// step that has Undo or is an Observe step, a gate with a nil approver or a
-// timeout and policy that don't go together, a group's failure handler that is
-// not an Effect step, is named like one of the group's children, or is one of
-// two, a [GroupNode.DrainOnStop] group with something in it that could keep a
-// stop waiting or end the group early, a failure handler without a timeout on a
-// group around one, or a [GroupNode.OrderFrom] group that is parallel, or whose
-// order is to come from a step that may not have run when it starts. Empty
-// groups are allowed.
+// at fault: an invalid or duplicate name, a nil step or one from [StepFuncs]
+// with no Run, a negative limit, retry count or timeout, an Observe step that
+// has Check or Undo, an irreversible step that has Undo or is an Observe step,
+// a gate with a nil approver or a timeout and policy that don't go together, a
+// group's failure handler that is not an Effect step, is named like one of the
+// group's children, or is one of two, a [GroupNode.DrainOnStop] group with
+// something in it that could keep a stop waiting or end the group early, a
+// failure handler without a timeout on a group around one, or a
+// [GroupNode.OrderFrom] group that is parallel, or whose order is to come from
+// a step that may not have run when it starts. Empty groups are allowed.
 func NewPlan(name string, elems ...Element) (*Plan, error) {
 	return NewPlanFromGroup(Group(name, elems...))
 }
@@ -591,6 +591,14 @@ func (b *builder) step(parent *node, s StepNode) *node {
 		b.failf(n.path, "step is nil")
 
 		return n
+	}
+
+	if v, ok := s.step.(validator); ok {
+		if msg := v.invalid(); msg != "" {
+			b.failf(n.path, "%s", msg)
+
+			return n
+		}
 	}
 
 	_, n.hasCheck = s.step.(Checker)
