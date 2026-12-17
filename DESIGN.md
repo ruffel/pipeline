@@ -106,6 +106,18 @@ the plan is built.
   its group is entered, fails a resumed run exactly as it fails a first run, and
   may not have a `Check` or an `Undo`.
 
+A check that is true only before the work starts, such as that every node of a
+cluster is healthy, is the exception to running again: once an attempt has
+taken a node down and failed, the check fails every resume, before the resume
+reaches the work that would bring the node back. `SkipWhen` gives an `Observe`
+step, or a group of nothing but those, a condition that skips it, asked on each
+attempt from what earlier attempts recorded. It is for those kinds alone: a
+condition on a step that changes the system would leave the change undone with
+nothing to say so, where a skipped check only leaves a question unasked. The
+skip is not a pass, so the element is not done, and the condition is code, not
+part of the plan's shape: a fixed build can add one to a journal that its checks
+have stuck.
+
 A group is entered unless it is settled (below). The kinds differ in what a
 passed outcome is worth. With a `Check`, an `Effect` and an `Ensure` step resume
 alike: `Check`, then `Run` if the work isn't done.

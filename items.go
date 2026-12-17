@@ -52,6 +52,10 @@ func (s *StepContext) Items() *Items {
 // if err is nil, and otherwise [ItemFailed], with the error's text as the
 // message, and the error kept for [Items.Err] as "id: err", wrapped so that
 // [errors.Is] and [errors.As] still find it.
+//
+// A failed item also records the error as a step's failure records it, in
+// [ItemState.Error]: its kind, and the code and details of an [ErrorCoder]
+// or [ErrorDetailer] it is or wraps.
 func (i *Items) Add(id string, err error, msg string) {
 	i.AddWith(id, err, msg, nil)
 }
@@ -65,7 +69,7 @@ func (i *Items) AddWith(id string, err error, msg string, data any) {
 		return
 	}
 
-	i.record(id, ItemFailed, err.Error(), data, fmt.Errorf("%s: %w", id, err))
+	i.record(id, ItemFailed, err.Error(), data, err)
 }
 
 // Warn records that the target with this id passed with something wrong,
@@ -100,14 +104,14 @@ func (i *Items) Err() error {
 	return errors.Join(i.errs...)
 }
 
-// record records one result, and keeps failed, if not nil, and any error
-// recording it returned.
+// record records one result, with failed, if not nil, as its error, and
+// keeps failed, prefixed with the id, and any error recording it returned.
 func (i *Items) record(id string, status ItemStatus, msg string, data any, failed error) {
 	i.order.Lock()
 	defer i.order.Unlock()
 
 	if failed != nil {
-		i.keep(failed)
+		i.keep(fmt.Errorf("%s: %w", id, failed))
 	}
 
 	s := i.s
@@ -115,7 +119,7 @@ func (i *Items) record(id string, status ItemStatus, msg string, data any, faile
 		s = &StepContext{}
 	}
 
-	if err := s.ItemWith(id, status, msg, data); err != nil {
+	if err := s.item(id, status, msg, data, errorInfo(failed)); err != nil {
 		i.keep(err)
 	}
 }

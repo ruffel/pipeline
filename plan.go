@@ -64,6 +64,11 @@ type node struct {
 	// "" for a step that is not marked.
 	noUndo string
 
+	// conditional marks an element with a SkipWhen condition, and skipWhen
+	// is the condition: nil in a node rebuilt from a spec, which has no code.
+	conditional bool
+	skipWhen    func(*SkipContext) (string, bool)
+
 	// Gate fields.
 	gate *gateSettings
 }
@@ -82,9 +87,11 @@ type node struct {
 // Effect step, is named like one of the group's children, or is one of two, a
 // [GroupNode.DrainOnStop] group with something in it that could keep a stop
 // waiting or end the group early, a failure handler without a timeout on a
-// group around one, or a [GroupNode.OrderFrom] group that is parallel, or
-// whose order is to come from a step that may not have run when it starts.
-// Empty groups are allowed.
+// group around one, a [GroupNode.OrderFrom] group that is parallel, or
+// whose order is to come from a step that may not have run when it starts,
+// or a [StepNode.SkipWhen] or [GroupNode.SkipWhen] condition that is nil, or
+// is on something other than an Observe step or a group of only those, or
+// in a DrainOnStop group. Empty groups are allowed.
 func NewPlan(name string, elems ...Element) (*Plan, error) {
 	return NewPlanFromGroup(Group(name, elems...))
 }
@@ -212,6 +219,10 @@ type NodeSpec struct {
 	// marked with [StepNode.NoUndo].
 	NoUndo string `json:"noUndo,omitempty"`
 
+	// SkipWhen marks an Observe step, or a group of them, that a condition
+	// can skip. See [StepNode.SkipWhen] and [GroupNode.SkipWhen].
+	SkipWhen bool `json:"skipWhen,omitempty"`
+
 	// Gate fields. Timeout above is the gate's.
 	Prompt    string        `json:"prompt,omitempty"`
 	OnTimeout TimeoutPolicy `json:"onTimeout,omitempty"`
@@ -253,6 +264,7 @@ func (n *node) spec() NodeSpec {
 		Undo:         n.hasUndo,
 		Irreversible: n.irreversible,
 		NoUndo:       n.noUndo,
+		SkipWhen:     n.conditional,
 		Tries:        n.tries,
 		Backoff:      n.backoff,
 		Timeout:      n.timeout,
@@ -456,6 +468,7 @@ func (b *builder) group(parent *node, g GroupNode) *node {
 
 	b.handler(n, g, seen)
 	b.order(parent, n, g)
+	b.skipWhen(parent, n, g.skipWhen)
 
 	if g.drain {
 		n.drain = true
@@ -566,6 +579,10 @@ func sourceProblem(byPath map[string]*node, n *node) string {
 func (b *builder) drain(boundary, n *node, what string) {
 	n.boundary = boundary
 
+	if n.conditional {
+		b.failf(n.path, "nothing in a DrainOnStop group may be skipped on a condition: once started, the group runs to its end")
+	}
+
 	switch n.kind { //nolint:exhaustive // Every other kind is a step.
 	case KindGate:
 		b.failf(n.path, "a gate may not be inside a DrainOnStop group: it could keep a stop waiting for ever")
@@ -634,6 +651,8 @@ func (b *builder) step(parent *node, s StepNode) *node {
 	n.tries = s.tries
 	n.backoff = s.backoff
 	n.timeout = s.timeout
+
+	b.skipWhen(parent, n, s.skipWhen)
 
 	if isNilValue(s.step) {
 		b.failf(n.path, "step is nil")

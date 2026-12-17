@@ -17,6 +17,8 @@
 //   - command: "Running a command". examples/02-demo runs the same step.
 //   - upgrade: "Bigger plans": its plan, recorded values and gate. Its test
 //     holds the Describe tree in testdata to what the plan prints.
+//   - prechecks: "Prechecks on a resume": a group of checks that a
+//     condition skips once the upgrade has begun. Its test runs the resume.
 //   - typed: "Passing values between steps": a typed Record that one step
 //     stores, another loads and a status command reads.
 //   - inputs: "Inputs": a struct of inputs with a Secret, a step that reads

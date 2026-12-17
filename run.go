@@ -62,7 +62,9 @@ type Result struct {
 //     ([ResumeVerify]). With no Check, or under [ResumeTrust], it is skipped.
 //     A skipped step's ErrSkipGroup or ErrSkipRun is applied again, and so
 //     is an ErrSkipRun from inside a settled group.
-//   - Ensure and Observe steps run again whenever their group is entered.
+//   - Ensure and Observe steps run again whenever their group is entered,
+//     unless a condition given with [StepNode.SkipWhen] or
+//     [GroupNode.SkipWhen] skips an Observe step or a group of them.
 //   - A step whose Run was interrupted or failed, and whose Check now finds
 //     the work done, passes as recovered.
 //
@@ -436,6 +438,12 @@ func stoppedErr(err error) error {
 
 // element runs one group or step and returns its failure, if any.
 func (r *runner) element(ctx context.Context, n *node) error {
+	if n.skipWhen != nil {
+		if finished, err := r.skipWhen(n); finished {
+			return err
+		}
+	}
+
 	switch n.kind { //nolint:exhaustive // Every other kind is a step.
 	case KindGroup:
 		return r.group(ctx, n)
