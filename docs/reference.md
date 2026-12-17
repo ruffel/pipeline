@@ -135,6 +135,18 @@ as a job on another machine, carries on unless the step stops it, and the
 journal then says only that the step failed. Record how to find such work
 before starting it, so that the next attempt's `Check` can ask after it.
 
+A step given `Tries(n, backoff)` has up to `n` tries in each attempt, waiting
+`backoff` between them; a try is `Check`, then `Run` if the work isn't done. An
+error from either is tried again while tries are left, except one wrapped with
+`Permanent(err)`: the step then fails with `err` straight away. `errors.As`
+finds the `*PermanentError` through further wrapping, and `errors.Is` finds
+`err` through it. Permanent ends only this attempt's tries, and is not
+recorded: a resumed run tries the step again from its first try. It doesn't
+change what is a skip: `Permanent(ErrSkipGroup)` still ends the group, and a
+skip joined with a permanent error fails, as a skip joined with any failure
+does. A try that passes its timeout is tried again, as any failure is, unless
+it returned a permanent error. A failure handler's tries work the same way.
+
 `StepFunc` turns a plain function into a step with neither `Check` nor `Undo`.
 `Check` and `Undo` are found on the value you give the plan, so a wrapper
 around a step must forward them. `Describe` shows what each step has.

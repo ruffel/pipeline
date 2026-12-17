@@ -191,9 +191,9 @@ func matches(e pipeline.Event, p Point) bool {
 	}
 }
 
-// FakeClock is a [pipeline.Clock] that only moves when told to. Retry
-// backoffs, gate timeouts and step timeouts wait on it, so a test advances
-// past them instead of sleeping.
+// FakeClock is a [pipeline.Clock] that only moves when told to. Waits
+// between tries, gate timeouts and step timeouts are timed on it, so a test
+// advances past them instead of sleeping.
 //
 // A step timed on a FakeClock finds its context ends, with
 // [context.DeadlineExceeded], once the clock has been advanced past its

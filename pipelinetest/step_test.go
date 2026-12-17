@@ -121,10 +121,32 @@ func TestRunStep_RetriesAsARunDoes(t *testing.T) {
 			}
 
 			return nil
-		})).Retry(2, 0))
+		})).Tries(2, 0))
 
 	require.NoError(t, r.Err)
 	assert.Equal(t, 2, tries)
+}
+
+func TestRunStep_StopsAtAPermanentError(t *testing.T) {
+	t.Parallel()
+
+	tries := 0
+	refused := errors.New("refused")
+
+	r := pipelinetest.RunStep(t, pipeline.Effect("install", pipeline.StepFunc(
+		func(context.Context, *pipeline.StepContext) error {
+			tries++
+
+			return pipeline.Permanent(refused)
+		})).Tries(3, 0))
+
+	require.ErrorIs(t, r.Err, refused)
+
+	var p *pipeline.PermanentError
+	require.ErrorAs(t, r.Err, &p)
+	assert.Equal(t, 1, tries)
+	assert.Equal(t, pipeline.StatusFailed, r.Element().Status)
+	assert.Equal(t, "refused", r.Element().Error.Message)
 }
 
 func TestRunStep_UnderAndGiven(t *testing.T) {

@@ -707,7 +707,7 @@ func nodes(name string, c *cluster, batch []string) pipeline.GroupNode {
 func node(c *cluster, name string) pipeline.GroupNode {
 	return pipeline.Group(name,
 		pipeline.Effect("drain", drain{c, name}),
-		pipeline.Effect("packages", packages{c, name}).Retry(3, 10*time.Second),
+		pipeline.Effect("packages", packages{c, name}).Tries(3, 10*time.Second),
 		pipeline.Effect("restart", restart{c, name}).Timeout(2*time.Minute),
 	).
 		RecoverOnFailure(pipeline.Effect("restore", restore{c, name})).
@@ -871,8 +871,8 @@ wait until the run is stopped, so `Run` refuses the plan with
 
 ### Settings on a step
 
-- **`Retry(3, 10*time.Second)`** allows up to three tries within an attempt,
-  ten seconds apart.
+- **`Tries(3, 10*time.Second)`** allows up to three tries within an attempt,
+  ten seconds apart: the first and two retries.
 - **`Timeout(d)`** bounds each try, by cancelling the step's context. A try that
   returns after its timeout has failed, whatever it returns.
 - **`Irreversible()`** marks a step that can't be undone, such as a schema
@@ -886,6 +886,10 @@ wait until the run is stopped, so `Run` refuses the plan with
 
 A step's `Run` can return `ErrSkipGroup` or `ErrSkipRun` to end its group, or
 the run, early and as passed.
+
+A failure that another try can't fix, such as bad input, can be wrapped in
+`pipeline.Permanent(err)`. The step then fails at once with `err`, however many
+tries it has left. A later attempt runs it again as usual.
 
 ### Laying out a plan
 
