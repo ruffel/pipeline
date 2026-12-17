@@ -149,6 +149,8 @@ func New(w io.Writer, opts ...Option) *Observer {
 		opt(o)
 	}
 
+	o.settleBackground()
+
 	return o
 }
 
@@ -618,19 +620,18 @@ func (o *Observer) guides(n int) string {
 	return o.muted(strings.Repeat("│ ", n))
 }
 
-// style returns a new style, once the terminal's background is settled.
+// settleBackground settles, once, whether the terminal's background is dark,
+// which adaptive colors depend on.
 //
-// Adaptive colors depend on the background, and lipgloss asks the terminal
-// for it: it writes a query and waits for the answer on stdin. That is
-// asked here, as the observer first draws, not when it is made: an observer
-// made and never used, or made well before its run, asks nothing. The first
-// thing drawn is the opening box, before any gate, so the answer still
-// arrives before a StdinApprover reads stdin.
+// lipgloss finds out by asking the terminal: it writes a query and waits for
+// the answer on stdin. [New] settles it at once, before a run starts, so the
+// answer can't reach a StdinApprover reading stdin at a gate, even when the
+// observer draws late, as it does behind an [pipeline.AsyncObserver].
 //
-// Without colors, as when w is not a terminal or NO_COLOR is set, nothing
-// is asked: lipgloss would ask for an adaptive color all the same, though
-// the answer changes nothing.
-func (o *Observer) style() lipgloss.Style {
+// Without colors, as when w is not a terminal or NO_COLOR is set, nothing is
+// asked: lipgloss would ask for an adaptive color all the same, though the
+// answer changes nothing.
+func (o *Observer) settleBackground() {
 	o.background.Do(func() {
 		dark := true // What lipgloss assumes when the terminal doesn't say.
 		if o.r.ColorProfile() != termenv.Ascii {
@@ -639,6 +640,11 @@ func (o *Observer) style() lipgloss.Style {
 
 		o.r.SetHasDarkBackground(dark)
 	})
+}
+
+// style returns a new style, once the terminal's background is settled.
+func (o *Observer) style() lipgloss.Style {
+	o.settleBackground()
 
 	return o.r.NewStyle()
 }

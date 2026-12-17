@@ -20,9 +20,10 @@ func runEvents() []pipeline.Event {
 	}
 }
 
-// The terminal is asked for its background as the observer first draws,
-// and only then: not when it is made.
-func TestObserver_AsksForTheBackgroundOnceWhenDrawing(t *testing.T) {
+// The terminal is asked for its background once, when the observer is made,
+// before a run starts and a StdinApprover can read stdin, and drawing asks
+// nothing more.
+func TestObserver_AsksForTheBackgroundOnceWhenMade(t *testing.T) {
 	t.Parallel()
 
 	var asked atomic.Int32
@@ -35,7 +36,7 @@ func TestObserver_AsksForTheBackgroundOnceWhenDrawing(t *testing.T) {
 		return false
 	}))
 
-	assert.Zero(t, asked.Load(), "made, not yet drawing")
+	assert.Equal(t, int32(1), asked.Load(), "asked when made")
 
 	for _, e := range runEvents() {
 		obs.OnEvent(t.Context(), e)
