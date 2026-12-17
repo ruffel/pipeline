@@ -201,6 +201,15 @@ The `StepContext` is the step's way into the run:
   step's allowance is dropped. Nothing a later attempt or an `Undo` needs
   goes here. Each `Progress` report says when its task was first reported, so
   a viewer that joins late can show how long it has run.
+- `Logger` returns a `*slog.Logger` to give a library that logs. Its records
+  are the step's messages, written as `Info` and `Warn` write theirs, and as
+  best-effort: Debug is dropped, Info is an `info` message, and Warn and
+  Error are `warn` messages. An Error does not fail the step, and is not a
+  `RecordWarning`. Attributes follow the text as `key=value` pairs, quoted
+  as `slog.TextHandler` quotes them, with a group's name and a dot before
+  its keys. Each key and value is redacted before it is quoted, so quoting
+  cannot hide a secret from the redactor. The record's time is not used:
+  the run's clock stamps the message.
 - `Record` stores a small value durably, and `Recorded` reads it from a later
   step, a later attempt or an `Undo`, by the path of the step that stored it.
   `Load` reads the step's own: it is `Recorded(sc.Path(), …)`. Both decode the
