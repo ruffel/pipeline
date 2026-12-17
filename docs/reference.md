@@ -392,6 +392,47 @@ var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
 Declaring a `Record` checks nothing: it is two strings until a step or a
 command uses it.
 
+A private `Record[bool]` makes a latch: a mark a step stores once a part of
+its work that must not be done twice is done, so that a later try or
+attempt, after a failure further on, goes past that part. A step that
+archives a directory before it changes the files in it must archive it only
+once: archived again after a failed upgrade, the archive would hold the
+half-upgraded files, not the ones its `Undo` is to restore.
+
+```go
+var archived = pipeline.Record[bool]{Key: "archived"}
+
+func (u upgrade) Run(ctx context.Context, sc *pipeline.StepContext) error {
+	done, _, err := archived.Load(sc)
+	if err != nil {
+		return err
+	}
+
+	if !done {
+		if err := u.archive(ctx); err != nil {
+			return err
+		}
+
+		if err := archived.Store(sc, true); err != nil {
+			return err
+		}
+	}
+
+	return u.install(ctx)
+}
+```
+
+The mark is stored before `Store` returns, and kept through failed tries and
+later attempts. It covers what comes after it, not the part itself: a crash
+between the archive and `Store` leaves no mark, and the next try archives
+again. So store it straight after that part, before anything that would make
+doing the part again wrong. Here nothing has changed the files yet, so
+archiving them again is harmless. The step's `Undo` can load the mark too, to
+tell whether there is an archive to restore. A rollback that undoes the step
+forgets the mark with the step's other values, and so does a recovery step
+that resets a group around it, so the step's next `Run` starts over. A forced
+attempt keeps it, as it keeps every recorded value.
+
 The inputs have two helpers of the same kind:
 
 - **`InputsOf[T](sc)`** is `sc.Inputs().(T)`, but it also accepts inputs
