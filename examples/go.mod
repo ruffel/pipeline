@@ -5,8 +5,8 @@ go 1.26.0
 require (
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/ruffel/invoke v1.6.0
-	github.com/ruffel/pipeline v0.8.0
-	github.com/ruffel/pipeline/observers/terminal v0.8.0
+	github.com/ruffel/pipeline v0.9.0
+	github.com/ruffel/pipeline/observers/terminal v0.9.0
 )
 
 require (
