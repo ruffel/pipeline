@@ -7,12 +7,21 @@ import (
 	"maps"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"time"
 )
 
 // ErrGateDeclined is the error a gate fails with when it times out under
 // [TimeoutDecline].
 var ErrGateDeclined = errors.New("pipeline: the gate timed out and was declined")
+
+// ErrGateUnreleasable is matched by the error [Run] returns, before the
+// attempt starts, when the plan has a gate that nothing could release: it
+// has no Approvers and no Timeout, and the journal is a [MemoryJournal], so
+// [Approve] can't reach it either. Such a gate could only wait until the run
+// is stopped or cancelled. The error names every such gate's path. Nothing
+// was run, and nothing was written to the journal.
+var ErrGateUnreleasable = errors.New("pipeline: nothing can release the gate")
 
 // TimeoutPolicy says what a gate does when it times out.
 type TimeoutPolicy string
@@ -82,6 +91,10 @@ type GateNode struct {
 // one of opts.Approvers, from [Approve] in any process (on a file journal),
 // or from its timeout policy.
 //
+// A gate needs something that can release it: on a [MemoryJournal], a gate
+// with no Approvers and no Timeout makes [Run] fail with
+// [ErrGateUnreleasable] before anything runs.
+//
 // The journal records the gate waiting, with its deadline, and what released
 // it. A gate released in an earlier attempt doesn't wait again. One that a
 // stop interrupted, or a crash, waits again on resume, with its timeout
@@ -108,6 +121,38 @@ func (g GateNode) Description(d string) GateNode {
 }
 
 func (GateNode) element() {}
+
+// unreleasable returns an error matching [ErrGateUnreleasable] that names
+// the gates of plan that nothing could release on j, or nil if there are
+// none. On a file journal, [Approve] can release any gate.
+func unreleasable(plan *Plan, j *Journal) error {
+	if j.path != "" {
+		return nil
+	}
+
+	var paths []string
+
+	var walk func(n *node)
+
+	walk = func(n *node) {
+		if n.kind == KindGate && len(n.gate.approvers) == 0 && n.gate.timeout == 0 {
+			paths = append(paths, n.path)
+		}
+
+		for _, c := range n.children {
+			walk(c)
+		}
+	}
+
+	walk(plan.root)
+
+	if len(paths) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf("%w: %s: it has no Approvers and no Timeout, and Approve can't reach a run on a memory journal",
+		ErrGateUnreleasable, strings.Join(paths, ", "))
+}
 
 // gateSettings is a validated gate's options.
 type gateSettings struct {
