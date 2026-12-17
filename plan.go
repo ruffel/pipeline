@@ -203,6 +203,29 @@ type NodeSpec struct {
 	OnTimeout TimeoutPolicy `json:"onTimeout,omitempty"`
 }
 
+// Element returns the element at path: n itself, or any element beneath it,
+// among its children and its failure handler's, at any depth. It returns the
+// element with everything beneath it. A tool that has a journal's
+// [State.Plan] but not the plan uses it to look up an element a user named,
+// or one a [State] method returned.
+func (n NodeSpec) Element(path string) (NodeSpec, bool) {
+	if n.Path == path {
+		return n, true
+	}
+
+	for _, c := range n.Children {
+		if found, ok := c.Element(path); ok {
+			return found, true
+		}
+	}
+
+	if n.OnFailure != nil {
+		return n.OnFailure.Element(path)
+	}
+
+	return NodeSpec{}, false
+}
+
 func (n *node) spec() NodeSpec {
 	s := NodeSpec{
 		Name:         n.name,

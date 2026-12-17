@@ -263,7 +263,7 @@ next: wait, it is stopping
 	// Once the process has gone, nothing is finishing the group.
 	st.Live = false
 
-	assert.Equal(t, `attempt 1  run       interrupted  (asked to stop by alice)
+	assert.Equal(t, `attempt 1  run       interrupted during roll/batch/b  (asked to stop by alice)
 
 started      roll
 started      ├── batch  (was finishing before the stop)
