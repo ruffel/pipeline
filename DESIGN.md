@@ -228,6 +228,15 @@ A gate that nothing could release is refused before the run starts, not left
 to wait until someone stops it: on a memory journal, which `Approve` can't
 reach, a gate needs an approver or a timeout (`ErrGateUnreleasable`).
 
+For the same reason, a gate fails at the moment its last approver withdraws,
+if it is on a memory journal and has no timeout: it would otherwise wait,
+unreleasable, for a stop that an unattended run may never get. It fails as a
+declined gate does, recorded failed and not released, so a later attempt waits
+at it again. On a file journal it keeps waiting, because `Approve` from another
+process can still release it, and an operator who has lost the terminal may
+mean to. With a timeout it keeps waiting too: the wait already has an end, and
+its policy, not the approvers' absence, says what happens then.
+
 ## A Stop Can Be Made to Wait for a Group
 
 **Decision:** A graceful stop takes effect between two steps, except inside a

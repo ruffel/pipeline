@@ -74,6 +74,11 @@ The journal belongs to one operation and one plan:
   before anything runs: on a `MemoryJournal`, which `Approve` can't reach, a
   gate with no `Approvers` and no `Timeout` could only wait until the run is
   stopped. The error names every such gate.
+- **A gate whose approvers all withdraw fails**, with `ErrGateUnreleasable`
+  and the gate's path, if it is on a `MemoryJournal` and has no `Timeout`:
+  nothing else could release it. The journal records it failed and not
+  released, and the run fails; a later attempt waits at it again. On a file
+  journal, or with a `Timeout`, it waits on for `Approve` or the timeout.
 - **If the journal can't be written, the run stops.**
 
 ## Rollback rules
