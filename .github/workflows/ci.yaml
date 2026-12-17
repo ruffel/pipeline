@@ -128,11 +128,63 @@ jobs:
       - name: Install gorelease
         run: go install golang.org/x/exp/cmd/gorelease@latest
 
-      - name: Check API compatibility (root module)
-        run: gorelease
-        continue-on-error: true
+      # gorelease compares each module's exported API with its latest
+      # release, which it finds in the module proxy rather than in the tags,
+      # so the shallow checkout is enough. It writes what it found to the
+      # job summary, where a reviewer sees it without opening the log.
+      #
+      # An incompatible change does not fail the job: before v1 a minor
+      # release may make one, and gorelease's exit status ignores it too. The
+      # pull request's title needs a `!` instead, which the summary asks for.
+      # Exit 1 with a report means gorelease found a problem with the
+      # release itself, such as a missing requirement, and that too is
+      # reported rather than failed. What fails the job is no report at all:
+      # gorelease could not load the module or reach the proxy, so nothing
+      # was checked.
+      - name: Check API compatibility
+        run: |
+          status=0
+          for dir in . observers/terminal; do
+            module=$(cd "$dir" && GOWORK=off go list -m)
+            out="$RUNNER_TEMP/gorelease.out"
+            err="$RUNNER_TEMP/gorelease.err"
+            code=0
+            (cd "$dir" && gorelease) >"$out" 2>"$err" || code=$?
+            echo "::group::$module (exit $code)"
+            cat "$out" "$err"
+            echo "::endgroup::"
 
-      - name: Check API compatibility (observers/terminal)
-        working-directory: observers/terminal
-        run: gorelease
-        continue-on-error: true
+            {
+              echo "### $module"
+              echo
+              if [[ $code -eq 0 ]] || grep -qx '# summary' "$out"; then
+                if grep -qx '## incompatible changes' "$out"; then
+                  echo "**Incompatible API changes.** Allowed before v1, in a minor release; the pull request title needs a \`!\` after its scope."
+                  echo
+                fi
+                if grep -qx '# diagnostics' "$out"; then
+                  echo "**gorelease found problems with the release**, listed under diagnostics."
+                  echo
+                fi
+                echo '```'
+                cat "$out"
+                echo '```'
+              else
+                echo "**gorelease failed** (exit $code) before it could compare the API, so nothing was checked."
+                echo
+                echo '```'
+                cat "$out" "$err"
+                echo '```'
+                status=1
+              fi
+              echo
+            } >>"$GITHUB_STEP_SUMMARY"
+
+            if grep -qx '## incompatible changes' "$out"; then
+              echo "::warning title=API compatibility::$module has incompatible API changes"
+            fi
+            if grep -qx '# diagnostics' "$out"; then
+              echo "::warning title=API compatibility::gorelease found problems with $module"
+            fi
+          done
+          exit "$status"
