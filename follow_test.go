@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"testing"
@@ -70,9 +71,22 @@ func TestFollow_AfterSkipsWhatTheViewerAlreadyHas(t *testing.T) {
 func TestFollow_AJournalThatDoesNotExist(t *testing.T) {
 	t.Parallel()
 
+	path := journalPath(t)
 	rec := &recorder{}
-	require.NoError(t, followErr(pipeline.Follow(t.Context(), journalPath(t), fast(pipeline.FollowOptions{}), rec)),
-		"nothing has run, and nothing is running")
+
+	st, err := pipeline.Follow(t.Context(), path, fast(pipeline.FollowOptions{}), rec)
+	require.ErrorIs(t, err, pipeline.ErrNoJournal)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.NotNil(t, st, "the state is returned with every error")
+	assert.Empty(t, st.Attempts)
+	assert.Empty(t, rec.all())
+
+	j, err := pipeline.OpenJournal(path)
+	require.NoError(t, err)
+	require.NoError(t, j.Close())
+
+	require.NoError(t, followErr(pipeline.Follow(t.Context(), path, fast(pipeline.FollowOptions{}), rec)),
+		"an empty journal: nothing has run, and nothing is running")
 	assert.Empty(t, rec.all())
 }
 
@@ -447,7 +461,7 @@ func TestFollow_ResultWhenTheRunnerIsGoneOrTheViewerLeaves(t *testing.T) {
 
 	// With no journal there is nothing to replay.
 	empty, err := pipeline.Follow(t.Context(), journalPath(t), fast(pipeline.FollowOptions{}))
-	require.NoError(t, err)
+	require.ErrorIs(t, err, pipeline.ErrNoJournal)
 	assert.Empty(t, empty.Attempts)
 	assert.Equal(t, pipeline.StatusNotReached, empty.Element("p/a").Status)
 }

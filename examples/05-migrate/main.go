@@ -143,7 +143,11 @@ func rollback(args []string) error {
 	_ = fs.Parse(args)
 
 	res, err := attempt(o, faults{}, pipeline.Rollback)
-	if err != nil && res != nil {
+
+	switch {
+	case errors.Is(err, pipeline.ErrNothingToRollBack):
+		return fmt.Errorf("%s has nothing to roll back: no migration has run, or it has been rolled back", o.journal)
+	case err != nil && res != nil:
 		return fmt.Errorf("the rollback did not finish; run rollback again to carry on: %w", err)
 	}
 
@@ -200,15 +204,17 @@ func build(o *options, f faults) (*pipeline.Plan, inputs, error) {
 
 	in := inputs{Database: file, Target: o.to, Password: pipeline.NewSecret(o.password)}
 
-	st, err := pipeline.Inspect(o.journal)
-	if err != nil {
-		return nil, in, err
-	}
-
+	// No journal yet is a first run: nothing was started.
 	var started inputs
 
-	found, err := st.DecodeInputs(&started)
-	if err != nil {
+	found := false
+
+	st, err := pipeline.Inspect(o.journal)
+	if err == nil {
+		found, err = st.DecodeInputs(&started)
+	}
+
+	if err != nil && !errors.Is(err, pipeline.ErrNoJournal) {
 		return nil, in, err
 	}
 
@@ -239,11 +245,15 @@ func status(args []string) error {
 	_ = fs.Parse(args)
 
 	st, err := pipeline.Inspect(o.journal)
-	if err != nil {
-		return err
-	}
 
-	fmt.Print(pipeline.DescribeState(st))
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		fmt.Printf("no journal at %s: no migration has been started with it\n", o.journal)
+	case err != nil:
+		return err
+	default:
+		fmt.Print(pipeline.DescribeState(st))
+	}
 
 	db := database{file: filepath.Join(o.state, "database.json")}
 

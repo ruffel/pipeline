@@ -187,6 +187,17 @@ across attempts and in parallel groups, where "when it started" is not. A
 rollback is an attempt of its own, and running it again after a failure carries
 on without undoing anything twice.
 
+A rollback that would reach no step is refused, before anything is recorded,
+with `ErrNothingToRollBack`. Recorded, it would pass having done nothing, and a
+passed rollback is what lets `Run` start over: on a journal whose run found
+everything already done, it would turn "already complete" into "run again"
+without a word. An unfinished rollback is never refused this way, or the
+journal could be left with `Run` waiting on a rollback that refuses to finish.
+
+The readers tell a journal file that is not there (`ErrNoJournal`, which also
+matches `fs.ErrNotExist`) from one with no attempts, because a status command
+must not report a mistyped path as an operation that has not started.
+
 A step marked `Irreversible` is a point of no return: once its `Run` has been
 called, `Rollback` refuses. A rollback that undid the steps around it and then
 passed would tell the operator the system was back where it started when it was

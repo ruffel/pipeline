@@ -114,17 +114,24 @@ func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) 
 	defer j.Close()
 
 	_, err = pipeline.Rollback(ctx, plan, j, pipeline.WithObservers(view))
+	if errors.Is(err, pipeline.ErrNothingToRollBack) {
+		return errors.New("nothing to roll back: nothing was published, or it has been rolled back")
+	}
 
 	return err // if an Undo failed, rollback again carries on from it
 }
 
 func status() error {
 	st, err := pipeline.Inspect(journal)
-	if err != nil {
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return fmt.Errorf("no journal at %s: nothing has been published from here", journal)
+	case err != nil:
 		return err
 	}
 
-	fmt.Print(pipeline.DescribeState(st))
+	fmt.Print(pipeline.DescribeState(st)) // "nothing has run yet" for an empty journal
 
 	return nil
 }

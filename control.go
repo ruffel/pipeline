@@ -314,8 +314,9 @@ func takeRequest(dir, name string) (controlRequest, bool) {
 // is made again of the new attempt.
 //
 // RequestStop returns [ErrNotRunning] when no run is in progress, or when
-// the run finished without seeing the request. It returns the context's
-// error when ctx is done first; the request may still be acted on.
+// the run finished without seeing the request. When there is no journal
+// file at the path, the error matches [ErrNoJournal] too. It returns the
+// context's error when ctx is done first; the request may still be acted on.
 func RequestStop(ctx context.Context, journal string, mode StopMode, who string) error {
 	kind, err := controlFile(mode)
 	if err != nil {
@@ -361,6 +362,16 @@ func newRequest(path string, req controlRequest) (string, []byte, error) {
 	return path, data, nil
 }
 
+// notRunning returns [ErrNotRunning], for a journal that missing, if it is
+// not nil, found not there: the error then matches [ErrNoJournal] too.
+func notRunning(missing error) error {
+	if missing == nil {
+		return ErrNotRunning
+	}
+
+	return fmt.Errorf("%w: %w", ErrNotRunning, noJournal(missing))
+}
+
 // awaitAnswer calls step until it reports the request settled, waiting
 // between calls, or until ctx is done.
 func awaitAnswer(ctx context.Context, step func() (bool, error)) error {
@@ -401,6 +412,9 @@ type stopRequester struct {
 	answered bool
 	// issued is the run the request was last written for.
 	issued string
+	// missing is the error that found no journal file at the path, as long
+	// as none has been found there.
+	missing error
 }
 
 // step reads what the journal has gained, and writes the request for the
@@ -421,7 +435,7 @@ func (q *stopRequester) step() (bool, error) {
 		// since.
 		return true, nil
 	case !q.open:
-		return true, ErrNotRunning
+		return true, notRunning(q.missing)
 	case !live && !q.locked(q.reader.path):
 		// The attempt never finished, and nothing holds the journal: its
 		// runner is gone. (One that took the journal since is read next.)
@@ -469,8 +483,15 @@ func (q *stopRequester) read() error {
 		return nil
 	})
 
-	if errors.Is(err, os.ErrNotExist) {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if q.latest == "" {
+			q.missing = err
+		}
+
 		return nil
+	case err == nil:
+		q.missing = nil
 	}
 
 	return err
@@ -540,7 +561,8 @@ func writeRequest(dir, name string, data []byte) error {
 // Approve returns [ErrGateNotWaiting] when the gate is not waiting, or stops
 // waiting without an approval (its timeout released it, or a stop or cancel
 // ended its wait), and [ErrNotRunning] when no run is in progress, or the
-// run finished first. It returns the context's error when
+// run finished first: when there is no journal file at the path, the error
+// matches [ErrNoJournal] too. It returns the context's error when
 // ctx is done first; the approval may still be acted on.
 func Approve(ctx context.Context, journal, gate, who string) error {
 	journal, data, err := newRequest(journal, controlRequest{Who: who, Gate: gate})
@@ -578,6 +600,8 @@ type approveRequester struct {
 	finished bool
 	// issued is the run the approval was last written for.
 	issued string
+	// missing is as for a stopRequester.
+	missing error
 }
 
 // step reads what the journal has gained, and writes the approval for the
@@ -601,7 +625,7 @@ func (q *approveRequester) step() (bool, error) {
 
 		return true, ErrGateNotWaiting
 	case !q.open:
-		return true, ErrNotRunning
+		return true, notRunning(q.missing)
 	case !live && !q.locked(q.reader.path):
 		return true, ErrNotRunning
 	case q.issued == "" && !q.waiting:
@@ -665,8 +689,15 @@ func (q *approveRequester) read() error {
 		return nil
 	})
 
-	if errors.Is(err, os.ErrNotExist) {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if q.latest == "" {
+			q.missing = err
+		}
+
 		return nil
+	case err == nil:
+		q.missing = nil
 	}
 
 	return err

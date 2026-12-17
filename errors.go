@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 )
 
@@ -29,6 +30,24 @@ var (
 	// attempt is a [Rollback] that did not pass. Run Rollback again to finish
 	// it first.
 	ErrRollbackUnfinished = errors.New("pipeline: the journal's rollback has not finished")
+
+	// ErrNothingToRollBack is returned by [Rollback] when it would reach no
+	// step: the journal has no attempts, or none of them called the Run of
+	// an Effect or Ensure step that no rollback has undone since. A journal
+	// whose rollback has passed and undid everything is one; a step that ran
+	// with no Undo is still reached, and is not undone, so a journal with one
+	// is not. Nothing was written to the journal.
+	// A rollback that has not finished is never refused this way: Rollback
+	// carries on with it, so that it can pass.
+	ErrNothingToRollBack = errors.New("pipeline: there is nothing to roll back")
+
+	// ErrNoJournal is matched by the error [Inspect], [ReadEvents] and
+	// [Follow] return when there is no journal file at the path, and by the
+	// error [RequestStop] and [Approve] return then, with [ErrNotRunning].
+	// The error matches [io/fs.ErrNotExist] too. A journal file that exists
+	// and is empty, as [OpenJournal] leaves one, is no error: it has no
+	// attempts yet.
+	ErrNoJournal = errors.New("pipeline: no journal")
 
 	// ErrIrreversible is matched by the error [Rollback] returns when an
 	// attempt has called the Run of a step marked [StepNode.Irreversible],
@@ -145,6 +164,18 @@ func isItself(err, target error) bool {
 	x, ok := err.(interface{ Is(target error) bool })
 
 	return ok && x.Is(target)
+}
+
+// noJournal returns the error for a journal file that is not there, given
+// the error that found it missing, which names the path: it matches
+// [ErrNoJournal] and, through err, [io/fs.ErrNotExist]. Any other error is
+// returned as it is.
+func noJournal(err error) error {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	return fmt.Errorf("%w: %w", ErrNoJournal, err)
 }
 
 // Permanent wraps err, from a step's Check or Run, to say that trying again

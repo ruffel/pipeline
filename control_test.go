@@ -5,6 +5,7 @@ package pipeline_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -230,6 +231,22 @@ func TestRequestStop_ErrNotRunning(t *testing.T) {
 
 		err := pipeline.RequestStop(t.Context(), journalPath(t), pipeline.StopGraceful, "")
 		require.ErrorIs(t, err, pipeline.ErrNotRunning)
+		require.ErrorIs(t, err, pipeline.ErrNoJournal)
+		require.ErrorIs(t, err, fs.ErrNotExist)
+	})
+
+	t.Run("an empty journal", func(t *testing.T) {
+		t.Parallel()
+
+		path := journalPath(t)
+
+		j, err := pipeline.OpenJournal(path)
+		require.NoError(t, err)
+		require.NoError(t, j.Close())
+
+		err = pipeline.RequestStop(t.Context(), path, pipeline.StopGraceful, "")
+		require.ErrorIs(t, err, pipeline.ErrNotRunning)
+		assert.NotErrorIs(t, err, pipeline.ErrNoJournal)
 	})
 
 	t.Run("the run finished", func(t *testing.T) {
@@ -548,14 +565,25 @@ func TestApprove_ErrNotRunning(t *testing.T) {
 
 	err := pipeline.Approve(t.Context(), journalPath(t), "p/go", "alice")
 	require.ErrorIs(t, err, pipeline.ErrNotRunning)
+	require.ErrorIs(t, err, pipeline.ErrNoJournal, "no journal")
+	require.ErrorIs(t, err, fs.ErrNotExist)
 
 	path := journalPath(t)
+
+	j, err := pipeline.OpenJournal(path)
+	require.NoError(t, err)
+	require.NoError(t, j.Close())
+
+	err = pipeline.Approve(t.Context(), path, "p/go", "alice")
+	require.ErrorIs(t, err, pipeline.ErrNotRunning)
+	require.NotErrorIs(t, err, pipeline.ErrNoJournal, "an empty journal")
 	runToFile(t, path, mustPlan(t, pipeline.Gate("go", pipeline.GateOptions{
 		Approvers: []pipeline.Approver{approves("test", "bob")},
 	})))
 
 	err = pipeline.Approve(t.Context(), path, "p/go", "alice")
 	require.ErrorIs(t, err, pipeline.ErrNotRunning)
+	assert.NotErrorIs(t, err, pipeline.ErrNoJournal)
 }
 
 // A stop ends a gate's wait without releasing it, so an approval waiting to

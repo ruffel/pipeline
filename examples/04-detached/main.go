@@ -188,6 +188,8 @@ func watch(args []string) error {
 		terminal.New(os.Stdout))
 
 	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return fmt.Errorf("no journal at %s; start the run with: detached run, or wait for it with -keep", *journal)
 	case errors.Is(err, pipeline.ErrRunnerGone):
 		return errors.New("the run ended without finishing, and nothing is running it; resume it with: detached run")
 	case ctx.Err() != nil:
@@ -198,7 +200,7 @@ func watch(args []string) error {
 
 	// The run has ended. A script waiting on watch gets the run's own
 	// result: a non-zero exit unless the latest attempt passed. A journal
-	// with no attempts, such as one at a mistyped path, has not passed.
+	// with no attempts has not passed.
 	n := len(st.Attempts)
 	if n == 0 {
 		return fmt.Errorf("nothing has run on %s yet; start it with: detached run, or wait for it with -keep", *journal)
@@ -253,7 +255,11 @@ func status(args []string) error {
 	_ = fs.Parse(args)
 
 	st, err := pipeline.Inspect(*journal)
-	if err != nil {
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return fmt.Errorf("no journal at %s; start the run with: detached run", *journal)
+	case err != nil:
 		return err
 	}
 

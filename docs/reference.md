@@ -90,6 +90,15 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
 - A step with no `Undo` is skipped and reported, and the rollback still passes.
   The step stays done, so a later `Run` doesn't do it again. `Describe` shows
   which steps have an `Undo`, before anything runs.
+- **A rollback with nothing to reach is refused** with
+  `ErrNothingToRollBack`, and nothing is written to the journal: one with no
+  attempts, or whose attempts called the `Run` of no step that a rollback
+  hasn't undone since, because `Check` found everything done, or a rollback
+  has passed and undone it all. A rollback that undid nothing would let `Run`
+  start over a journal whose latest attempt passed. A step that ran with no
+  `Undo` is still reached, so a journal with one is rolled back, and the step
+  reported, each time. A rollback that hasn't finished is never refused this
+  way: calling `Rollback` again finishes it.
 - With `WithStrictUndo()`, `Rollback` refuses instead, before it undoes
   anything, if a step it would reach has no `Undo`. The error matches
   `ErrNoUndo` and names every such step.

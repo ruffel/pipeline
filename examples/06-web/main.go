@@ -116,7 +116,12 @@ func (v viewer) index(w http.ResponseWriter, _ *http.Request) {
 // even while a run is writing it.
 func (v viewer) state(w http.ResponseWriter, _ *http.Request) {
 	st, err := pipeline.Inspect(v.journal)
-	if err != nil {
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		// Nothing has started yet: the page waits for the run's events.
+		st = &pipeline.State{}
+	case err != nil:
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 
 		return

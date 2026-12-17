@@ -43,6 +43,18 @@ import (
 // reach has no Undo. Either way it refuses before it undoes anything, and
 // records nothing, so Run still resumes the journal.
 //
+// Rollback refuses, with [ErrNothingToRollBack], a journal in which it
+// would reach no step: one with no attempts, or whose attempts called the
+// Run of no Effect or Ensure step that no rollback has undone since, as when
+// Check found every step already done, or a rollback has passed and undid
+// them all. It records nothing then either: a rollback that reached nothing
+// would let Run start over a journal whose latest attempt passed. A step
+// that ran and has no Undo is still reached, and recorded as skipped, as
+// above, so a journal whose steps that ran have no Undo is rolled back all
+// the same; [WithStrictUndo] refuses it, with [ErrNoUndo]. A rollback that
+// has not finished is carried on with, whatever is left, so that it can
+// pass.
+//
 // Rollback takes the options Run does, and refuses a journal whose attempts
 // used a plan of a different shape ([ErrPlanChanged]) or other inputs
 // ([ErrInputsChanged]), as Run does. Under [WithPlanChange] it undoes what
@@ -111,9 +123,9 @@ func toUndo(prior *State, plan *Plan) []*node {
 }
 
 // canUndo reports why a rollback of plan may not start against a journal
-// that stands at prev: an irreversible step has run, a step that ran was
-// removed from the plan with its Undo, or, if strict, a step the rollback
-// would reach has no Undo. It is decided before the attempt is recorded,
+// that stands at prev, which has attempts: an irreversible step has run, a
+// step that ran was removed from the plan with its Undo, if strict, a step
+// the rollback would reach has no Undo, or it would reach no step at all. It is decided before the attempt is recorded,
 // because a rollback that was recorded and then refused would leave the
 // journal with an unfinished rollback, which Run refuses.
 func canUndo(prev *State, plan *Plan, strict bool) error {
@@ -128,20 +140,29 @@ func canUndo(prev *State, plan *Plan, strict bool) error {
 			ErrPlanChanged, strings.Join(gone, ", "))
 	}
 
-	if !strict {
-		return nil
-	}
+	steps := toUndo(prev, plan)
 
-	slices.Reverse(noUndo)
+	if strict {
+		slices.Reverse(noUndo)
 
-	for _, n := range toUndo(prev, plan) {
-		if !n.hasUndo {
-			noUndo = append(noUndo, n.path)
+		for _, n := range steps {
+			if !n.hasUndo {
+				noUndo = append(noUndo, n.path)
+			}
+		}
+
+		if len(noUndo) > 0 {
+			return &NoUndoError{Paths: noUndo}
 		}
 	}
 
-	if len(noUndo) > 0 {
-		return &NoUndoError{Paths: noUndo}
+	// A rollback that has not finished is carried on with, even with nothing
+	// left to undo, so that it can pass and Run take the journal again.
+	last := prev.Attempts[len(prev.Attempts)-1]
+	unfinished := last.Rollback && last.Outcome != OutcomePassed
+
+	if !unfinished && len(steps) == 0 {
+		return ErrNothingToRollBack
 	}
 
 	return nil
