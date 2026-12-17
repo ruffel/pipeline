@@ -505,12 +505,13 @@ func TestObserver_KeepsAWarnedItemOnOneLine(t *testing.T) {
 func TestObserver_ListsAnItemByItsLatestResult(t *testing.T) {
 	t.Parallel()
 
-	events := []pipeline.Event{
-		{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
-		{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "one"},
-		{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "y", ItemStatus: pipeline.ItemWarned, Message: "two"},
-		{Kind: pipeline.EventItem, Path: "upgrade/backup", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "three"},
-	}
+	events := make([]pipeline.Event, 0, 4+2*100+2)
+	events = append(events,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "one"},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "y", ItemStatus: pipeline.ItemWarned, Message: "two"},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/backup", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "three"},
+	)
 
 	for i := range 100 {
 		item := fmt.Sprintf("n%d", i)

@@ -557,12 +557,13 @@ func TestPlainObserver_ListsAnItemByItsLatestResult(t *testing.T) {
 
 	obs := pipeline.NewPlainObserver(&buf)
 
-	events := []pipeline.Event{
-		{Kind: pipeline.EventRunStarted, Path: "p"},
-		{Kind: pipeline.EventItem, Path: "p/a", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "one"},
-		{Kind: pipeline.EventItem, Path: "p/a", Item: "y", ItemStatus: pipeline.ItemWarned, Message: "two"},
-		{Kind: pipeline.EventItem, Path: "p/b", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "three"},
-	}
+	events := make([]pipeline.Event, 0, 4+2*100+2)
+	events = append(events,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "p"},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "p/a", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "one"},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "p/a", Item: "y", ItemStatus: pipeline.ItemWarned, Message: "two"},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "p/b", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "three"},
+	)
 
 	for i := range 100 {
 		item := fmt.Sprintf("n%d", i)
