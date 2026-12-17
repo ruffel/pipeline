@@ -942,6 +942,13 @@ A gate needs something that can release it. On a `MemoryJournal`, which
 wait until the run is stopped, so `Run` refuses the plan with
 `ErrGateUnreleasable`, naming the gate, before anything runs.
 
+An approver that can no longer answer, such as `StdinApprover` with no
+terminal or at the end of its input, withdraws, and the gate waits on for the
+others. If they all withdraw from a gate with no `Timeout` on a
+`MemoryJournal`, nothing is left that could release it, so the gate fails
+then with `ErrGateUnreleasable` and the run fails. On a file journal, or with
+a `Timeout`, it waits on for `Approve` or the timeout.
+
 ### Settings on a step
 
 - **`Tries(3, 10*time.Second)`** allows up to three tries within an attempt,

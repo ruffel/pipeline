@@ -601,3 +601,136 @@ func TestGate_ACrashAfterItsReleaseKeepsIt(t *testing.T) {
 		assert.Contains(t, trace(second.events), "gate.waiting p/go", "the gate waits again")
 	})
 }
+
+// withdraws returns an approver that withdraws at once.
+func withdraws(name string) pipeline.Approver {
+	return approver{name: name, wait: func(context.Context, pipeline.GateInfo) (string, error) {
+		return "", errors.New("EOF")
+	}}
+}
+
+// signalClock's time is the system's, and its waits end when fire is closed.
+type signalClock struct {
+	fire chan time.Time
+}
+
+func (signalClock) Now() time.Time { return time.Now() }
+
+func (c signalClock) After(time.Duration) <-chan time.Time { return c.fire }
+
+// On a memory journal, a gate with no timeout whose approvers all withdraw
+// has nothing left that could release it: it fails as the last one does.
+func TestGate_FailsOnceEveryApproverWithdraws(t *testing.T) {
+	t.Parallel()
+
+	// slow withdraws only once quick's withdrawal is recorded, so the gate
+	// waits on past the first.
+	recorded := make(chan struct{})
+	watch := pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
+		if e.Kind == pipeline.EventMessage && strings.Contains(e.Message, "quick") {
+			close(recorded)
+		}
+	})
+
+	slow := approver{name: "slow", wait: func(ctx context.Context, _ pipeline.GateInfo) (string, error) {
+		select {
+		case <-recorded:
+			return "", errors.New("no terminal")
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}}
+
+	out := runPlan(t, t.Context(), mustPlan(t,
+		pipeline.Gate("go", pipeline.GateOptions{Approvers: []pipeline.Approver{withdraws("quick"), slow}}),
+		pipeline.Effect("after", ok()),
+	), pipeline.WithObservers(watch))
+
+	require.ErrorIs(t, out.err, pipeline.ErrGateUnreleasable)
+	require.ErrorContains(t, out.err, "p/go: ")
+	require.ErrorContains(t, out.err, "every approver withdrew")
+
+	var stepErr *pipeline.StepError
+	require.ErrorAs(t, out.err, &stepErr)
+	assert.Equal(t, "p/go", stepErr.Path)
+
+	assert.Equal(t, pipeline.OutcomeFailed, out.res.Outcome)
+	assert.Empty(t, kinds(out.events, pipeline.EventGateReleased), "the gate is not released")
+	assert.Equal(t, []string{
+		"message p/go approver quick withdrew: EOF",
+		"message p/go approver slow withdrew: no terminal",
+		"step.finished p/go failed",
+	}, trace(out.events, pipeline.EventMessage)[2:])
+
+	el := out.state.Element("p/go")
+	assert.Equal(t, pipeline.StatusFailed, el.Status)
+	assert.False(t, el.Waiting)
+	require.NotNil(t, el.Error)
+	assert.Equal(t, pipeline.ErrorPlain, el.Error.Kind)
+	assert.Contains(t, el.Error.Message, "every approver withdrew")
+	assert.Equal(t, pipeline.StatusNotReached, out.state.Element("p/after").Status)
+}
+
+// A gate with a timeout goes on waiting once its approvers have withdrawn:
+// its policy decides it when it times out.
+func TestGate_WithATimeoutWaitsOnOnceEveryApproverWithdraws(t *testing.T) {
+	t.Parallel()
+
+	clock := signalClock{fire: make(chan time.Time)}
+
+	var warned atomic.Int32
+
+	watch := pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
+		if e.Kind == pipeline.EventMessage && warned.Add(1) == 2 {
+			close(clock.fire)
+		}
+	})
+
+	out := runPlan(t, t.Context(), mustPlan(t,
+		pipeline.Gate("go", pipeline.GateOptions{
+			Approvers: []pipeline.Approver{withdraws("a"), withdraws("b")},
+			Timeout:   time.Hour, OnTimeout: pipeline.TimeoutContinue,
+		}),
+		pipeline.Effect("after", ok()),
+	), pipeline.WithObservers(watch), pipeline.WithClock(clock))
+
+	require.NoError(t, out.err)
+	assert.Len(t, kinds(out.events, pipeline.EventMessage), 2)
+
+	released := kinds(out.events, pipeline.EventGateReleased)
+	require.Len(t, released, 1)
+	assert.Equal(t, "timeout", released[0].By)
+	assert.Equal(t, pipeline.StatusPassed, out.state.Element("p/after").Status)
+}
+
+// One approver withdrawing leaves the gate to the others.
+func TestGate_OneApproverWithdrawsAnotherApproves(t *testing.T) {
+	t.Parallel()
+
+	recorded := make(chan struct{})
+	watch := pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
+		if e.Kind == pipeline.EventMessage {
+			close(recorded)
+		}
+	})
+
+	late := approver{name: "late", wait: func(ctx context.Context, _ pipeline.GateInfo) (string, error) {
+		select {
+		case <-recorded:
+			return "erin", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}}
+
+	out := runPlan(t, t.Context(), mustPlan(t,
+		pipeline.Gate("go", pipeline.GateOptions{Approvers: []pipeline.Approver{withdraws("stdin"), late}}),
+	), pipeline.WithObservers(watch))
+
+	require.NoError(t, out.err)
+
+	released := kinds(out.events, pipeline.EventGateReleased)
+	require.Len(t, released, 1)
+	assert.Equal(t, "late", released[0].By)
+	assert.Equal(t, "erin", released[0].Who)
+}

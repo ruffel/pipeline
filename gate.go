@@ -15,12 +15,19 @@ import (
 // [TimeoutDecline].
 var ErrGateDeclined = errors.New("pipeline: the gate timed out and was declined")
 
-// ErrGateUnreleasable is matched by the error [Run] returns, before the
-// attempt starts, when the plan has a gate that nothing could release: it
-// has no Approvers and no Timeout, and the journal is a [MemoryJournal], so
-// [Approve] can't reach it either. Such a gate could only wait until the run
-// is stopped or cancelled. The error names every such gate's path. Nothing
-// was run, and nothing was written to the journal.
+// ErrGateUnreleasable is matched by the error [Run] returns when a gate has
+// nothing left that could release it, on a [MemoryJournal], where [Approve]
+// can't reach it, and with no Timeout. Such a gate could only wait until the
+// run is stopped or cancelled, so it fails instead.
+//
+// If the gate has no Approvers at all, Run returns the error before the
+// attempt starts, naming every such gate's path. Nothing was run, and
+// nothing was written to the journal.
+//
+// If its Approvers all withdraw while it waits, the gate fails at the
+// moment the last one does, as a declined gate does: the journal records it
+// failed and not released, the run fails, and the error is a [StepError]
+// with the gate's path. A later attempt waits at the gate again.
 var ErrGateUnreleasable = errors.New("pipeline: nothing can release the gate")
 
 // TimeoutPolicy says what a gate does when it times out.
@@ -44,6 +51,12 @@ type GateOptions struct {
 	Prompt string
 	// Approvers can each release the gate; the first to approve wins. On a
 	// file journal, [Approve] can always release it too.
+	//
+	// An approver that can no longer answer withdraws. If every approver
+	// has withdrawn, and the gate has no Timeout and is on a [MemoryJournal],
+	// nothing is left that could release it: the gate fails with
+	// [ErrGateUnreleasable]. On a file journal, or with a Timeout, it goes on
+	// waiting for [Approve] or the timeout.
 	Approvers []Approver
 	// Timeout bounds the wait. Zero means the gate waits until it is
 	// approved, or the run is stopped or cancelled.
@@ -57,6 +70,8 @@ type GateOptions struct {
 // returns who approved. It returns an error when it can no longer answer, as
 // a reader of a lost terminal would: it withdraws, and the gate goes on
 // waiting for its other approvers. A panic in Wait or Name withdraws too.
+// Once every approver has withdrawn, a gate that nothing else could release
+// fails: see [GateOptions].Approvers.
 //
 // ctx is done when the gate is released some other way, or the run stops or
 // is cancelled. Wait must then return; what it returns is ignored.
@@ -93,7 +108,8 @@ type GateNode struct {
 //
 // A gate needs something that can release it: on a [MemoryJournal], a gate
 // with no Approvers and no Timeout makes [Run] fail with
-// [ErrGateUnreleasable] before anything runs.
+// [ErrGateUnreleasable] before anything runs, and one with no Timeout whose
+// Approvers all withdraw fails with it as the last one does.
 //
 // The journal records the gate waiting, with its deadline, and what released
 // it. A gate released in an earlier attempt doesn't wait again. One that a
@@ -170,6 +186,9 @@ const (
 	gateTimedOut
 	gateStopped
 	gateCancelled
+	// gateWithdrawn is a gate whose approvers all withdrew, with nothing
+	// else that could release it.
+	gateWithdrawn
 )
 
 // gateRelease is how a gate's wait ended, and by whom if it was approved.
@@ -246,7 +265,13 @@ func (r *runner) prevailing(ctx context.Context, rel gateRelease) gateRelease {
 }
 
 // await waits for the first of: an approval, the timeout, a stop or a
-// cancel. Approvers that withdraw are recorded, and the wait goes on.
+// cancel. Approvers that withdraw are recorded, and the wait goes on, until
+// the last one withdraws from a gate nothing else could release.
+//
+// Only a gate on a memory journal with no timeout ends that way. On a file
+// journal, [Approve] from another process can still release the gate, and
+// with a timeout its policy decides it in time: either way the wait has an
+// end, and an operator may be relying on it.
 func (r *runner) await(
 	ctx context.Context, n *node, info GateInfo, approvals <-chan controlRequest, timeout <-chan time.Time,
 ) (gateRelease, error) {
@@ -254,6 +279,8 @@ func (r *runner) await(
 	defer stopApprovers()
 
 	answers := make(chan answer, len(n.gate.approvers))
+	left := len(n.gate.approvers)
+	stranded := r.journal.path == "" && n.gate.timeout == 0
 
 	for _, a := range n.gate.approvers {
 		go ask(actx, a, info, answers)
@@ -273,6 +300,10 @@ func (r *runner) await(
 				Message: fmt.Sprintf("approver %s withdrew: %v", a.name, a.err),
 			}); err != nil {
 				return gateRelease{}, err
+			}
+
+			if left--; left == 0 && stranded {
+				return gateRelease{end: gateWithdrawn}, nil
 			}
 		case <-timeout:
 			return gateRelease{end: gateTimedOut}, nil
@@ -338,6 +369,12 @@ func (r *runner) released(ctx context.Context, n *node, rel gateRelease, start t
 		if n.gate.onTimeout == TimeoutDecline {
 			finished.Outcome, err = OutcomeFailed, ErrGateDeclined
 		}
+	case rel.end == gateWithdrawn:
+		// The gate is not released: it fails, and a later attempt waits
+		// again.
+		finished.Outcome = OutcomeFailed
+		err = fmt.Errorf("%w: every approver withdrew, and with no Timeout, Approve can't reach a run on a memory journal",
+			ErrGateUnreleasable)
 	default:
 		r.markCut()
 
