@@ -1,7 +1,8 @@
 // Package readme holds the Go code of the repository's README.md, so that it
 // is compiled and linted like the other examples. The root module's
 // readme_doc_test.go fails when a ```go block of the README is not found, as
-// written, in a .go file here or in another example: change the two together.
+// written, in a .go file here, tests included, or in another example: change
+// the two together.
 //
 // Each package is a stage or a section of the README:
 //
@@ -9,7 +10,8 @@
 //   - resumable: "Make it resumable", with a file journal and a failing step.
 //   - checked: "Steps that check their own work".
 //   - undoable: "Make it undoable".
-//   - tool: "A tool around it", the program the tutorial ends with.
+//   - tool: "A tool around it", the program the tutorial ends with. Its
+//     tests are the ones "Testing" shows, so that they are run as well.
 //   - command: "Running a command". examples/02-demo runs the same step.
 //   - upgrade: "Bigger plans": its plan, recorded values and gate. Its test
 //     holds the Describe tree in testdata to what the plan prints.
