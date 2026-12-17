@@ -1,0 +1,110 @@
+# Verifies a tagged release the way a consumer meets it: by asking the
+# module proxy for the published versions, with no replace directives and
+# no workspace.
+#
+# This cannot run before a tag exists: observers/terminal names the core
+# module by version, so until that version is published there is nothing
+# for a consumer to resolve. Tags are permanent once the proxy has served
+# them, so this is the last chance to find out.
+name: Verify release
+
+on:
+  # How a release reaches this: release.yaml calls it once the tags are
+  # pushed, because a tag pushed with a workflow's own token starts no
+  # workflow by itself.
+  workflow_call:
+    inputs:
+      version:
+        description: The version to verify, like v0.7.0
+        required: true
+        type: string
+  # A tag pushed by hand still gets checked.
+  push:
+    tags:
+      - 'v*'
+      - 'observers/terminal/v*'
+  # So a released version can be checked again without cutting another tag.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to verify, like v0.7.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Resolve the published modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # The version reaches the scripts below through the environment:
+      # interpolating what somebody typed into a script would run it.
+      - name: Work out which version to verify
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          version=${REQUESTED:-${GITHUB_REF_NAME#observers/terminal/}}
+
+          if [[ ! $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "version must look like v0.7.0, got $version" >&2
+            exit 1
+          fi
+
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Resolve the core module from the proxy
+        run: |
+          mkdir -p /tmp/verify-core && cd /tmp/verify-core
+          go mod init example.com/verify-core
+          # The file comes first: resolving the graph before the imports
+          # exist leaves go.sum without entries for what they pull in,
+          # which is a failure of this job rather than of the release.
+          cat > main.go <<'EOF'
+          package main
+
+          import (
+            _ "github.com/ruffel/pipeline"
+            _ "github.com/ruffel/pipeline/pipelinetest"
+          )
+
+          func main() {}
+          EOF
+          go get "github.com/ruffel/pipeline@$VERSION"
+          go mod tidy
+          go build ./...
+
+      # Only meaningful once the submodule's own tag exists: it is the tag
+      # that carries the go.mod naming the core version.
+      - name: Resolve observers/terminal from the proxy
+        if: startsWith(github.ref_name, 'observers/terminal/') || inputs.version != ''
+        run: |
+          mkdir -p /tmp/verify-terminal && cd /tmp/verify-terminal
+          go mod init example.com/verify-terminal
+          cat > main.go <<'EOF'
+          package main
+
+          import _ "github.com/ruffel/pipeline/observers/terminal"
+
+          func main() {}
+          EOF
+          go get "github.com/ruffel/pipeline/observers/terminal@$VERSION"
+          go mod tidy
+          go build ./...
+
+      - name: Confirm observers/terminal resolved the core module it names
+        if: startsWith(github.ref_name, 'observers/terminal/') || inputs.version != ''
+        run: |
+          cd /tmp/verify-terminal
+          resolved=$(go list -m -f '{{.Version}}' github.com/ruffel/pipeline)
+          echo "$resolved"
+          if [ "$resolved" != "$VERSION" ]; then
+            echo "observers/terminal resolved $resolved, expected $VERSION" >&2
+            exit 1
+          fi

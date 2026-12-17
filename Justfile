@@ -63,10 +63,22 @@ vet-windows:
 build-examples:
     cd examples && go build ./... && go test ./...
 
-# Point submodules at the version about to be released. Run before tagging.
-# go.sum entries for the new version land via `just tidy` once the tag exists.
-prepare-release version:
-    cd observers/terminal && go mod edit -require=github.com/ruffel/pipeline@{{ version }}
+# Tags the commit checked out, builds both modules from those tags the way
+# a consumer would, and removes the tags again. Uncommitted changes are not
+# part of it. The release itself is cut by the Release workflow, which runs
+# the same script: see RELEASING.md.
+#
+# Prove a release of both modules without publishing it (e.g. v0.7.0)
+release-prove version:
+    .github/release.sh "{{ version }}"
+
+# Not part of releasing: the submodule's tag already requires the core it
+# was released with. Main needs this only once the submodule uses what that
+# core release added. Commit the result on a branch, as any other change.
+#
+# Point main's copy of observers/terminal at a released core version
+terminal-require version:
+    cd observers/terminal && go mod edit -require=github.com/ruffel/pipeline@{{ version }} && GOWORK=off go mod tidy
 
 # Run an example by its number: `just example 2`, `just example 5 status`
 # (02-demo's run fails on purpose, so the exit status is ignored)

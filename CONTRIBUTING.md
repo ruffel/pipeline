@@ -61,10 +61,13 @@ just example 1         # run an example by its number
 
 ### observers/terminal and a core change
 
-`observers/terminal` requires a released version of the core, and CI builds
-it that way (`just build-standalone`). If it needs a core change, land the
-core change first, then run `just sync-submodules` to point it at that
-commit.
+On `main`, `observers/terminal` requires a version of the core by number,
+and CI builds it that way (`just build-standalone`). A release does not
+change that: the submodule's own tag requires the core it is released with
+(see [RELEASING.md](./RELEASING.md)). If it needs a core change, land the
+core change first, then point it at a released core with
+`just terminal-require vX.Y.Z`, or at that commit on `main` with
+`just sync-submodules`.
 
 ## Pull requests
 
@@ -83,10 +86,6 @@ commit.
 
 ## Releasing
 
-1. Run `just prepare-release vX.Y.Z`, which points `observers/terminal` at
-   the version about to be released, and merge that.
-2. Publish the release on GitHub, from the draft that Release Drafter keeps.
-   The release workflow tests it, checks that `observers/terminal` requires
-   that version, and tags the submodule.
-3. Once the tag exists, run `just tidy` and merge the `go.sum` entries it adds
-   to `observers/terminal`.
+A release is cut by the Release workflow, started by hand from `main`,
+with a dry run first. [RELEASING.md](./RELEASING.md) has the steps, and
+`just release-prove vX.Y.Z` proves a release locally without publishing it.
