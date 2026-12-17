@@ -95,7 +95,8 @@ Worth knowing before a tool depends on it:
   that is not a valid event with `ErrJournalCorrupt`, naming the file and the
   line, and leaves the file as it was. `Inspect` passes over the contents of
   output and messages without decoding them, for speed, as `Follow` does with
-  old ones under `HistoryLifecycle`, so only `OpenJournal` finds damage there.
+  old ones under `HistoryLifecycle` unless `HistoryInclude` lists them, so
+  only `OpenJournal` finds damage there.
   A journal written by a newer release returns `ErrJournalTooNew`: upgrade the
   program reading it.
 
@@ -1180,7 +1181,8 @@ Any process can read the journal while a run writes it:
 - **`Follow`** delivers its events to observers as they are written, like
   `tail -f`. A viewer sees exactly what the runner's own observers saw. It
   returns the `State` as it read it, so a viewer can exit with the run's
-  outcome.
+  outcome. A viewer that joins late can skip the old output: see
+  [Following a run](./docs/reference.md#following-a-run).
 - **`Inspect`** replays it into a `State`: every attempt, and where each
   element stands.
 

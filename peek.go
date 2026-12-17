@@ -15,6 +15,8 @@ type envelope struct {
 	// chatter reports a best-effort kind: output, progress, a message, a
 	// custom event or a retry. Those change no state.
 	chatter bool
+	// kind is a chatter line's kind, and empty for any other line.
+	kind EventKind
 }
 
 // peekEvent reads an event line's envelope without decoding the line. Output
@@ -68,20 +70,36 @@ func peekEvent(line []byte) (envelope, bool) {
 		return env, false
 	}
 
-	kind := EventKind(rest[:end])
+	kind := rest[:end]
 
 	if !onlyOtherKeys(rest[end+1:]) {
 		return env, false
 	}
 
 	env.v, env.seq = int(v), seq
-
-	switch kind { //nolint:exhaustive // Every other kind is decoded in full.
-	case EventOutput, EventProgress, EventMessage, EventCustom, EventStepRetry:
-		env.chatter = true
-	}
+	env.kind, env.chatter = chatterKind(kind)
 
 	return env, true
+}
+
+// chatterKind returns the best-effort kind a line names, if it is one. It
+// returns the constant, not a copy of the line's bytes, so a peek allocates
+// nothing.
+func chatterKind(name []byte) (EventKind, bool) {
+	switch EventKind(name) { //nolint:exhaustive // Every other kind is decoded in full.
+	case EventOutput:
+		return EventOutput, true
+	case EventProgress:
+		return EventProgress, true
+	case EventMessage:
+		return EventMessage, true
+	case EventCustom:
+		return EventCustom, true
+	case EventStepRetry:
+		return EventStepRetry, true
+	default:
+		return "", false
+	}
 }
 
 // Digits allowed in the envelope's numbers. A version of up to nine digits

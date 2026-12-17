@@ -94,3 +94,53 @@ func TestFollow_ARunnerThatStartsDuringTheLastCheckIsNotReportedGone(t *testing.
 	require.NoError(t, <-done)
 	assert.Equal(t, 4, count())
 }
+
+// HistoryInclude decodes the old events of the kinds it lists, and only
+// those: the others are still passed over unread. The lines here are
+// recognised from their envelopes, but their values are not valid JSON, so
+// decoding one is an error.
+func TestFollow_HistoryIncludeDecodesOnlyTheKindsItLists(t *testing.T) {
+	t.Parallel()
+
+	const ts = `"ts":"2026-11-11T09:00:00Z"`
+
+	path := filepath.Join(t.TempDir(), "test.journal")
+	appendLine(t, path, `{"v":1,"seq":1,`+ts+`,"kind":"run.started","run":"r1"}`)
+	appendLine(t, path, `{"v":1,"seq":2,`+ts+`,"kind":"output","path":"p/a","line":not-json}`)
+	appendLine(t, path, `{"v":1,"seq":3,`+ts+`,"kind":"message","path":"p/a","message":not-json}`)
+	appendLine(t, path, `{"v":1,"seq":4,`+ts+`,"kind":"custom","path":"p/a","type":"x.y","data":{"n":1}}`)
+	appendLine(t, path, `{"v":1,"seq":5,`+ts+`,"kind":"step.retry","path":"p/a","attempt":2}`)
+	appendLine(t, path, `{"v":1,"seq":6,`+ts+`,"kind":"run.finished","run":"r1","outcome":"passed"}`)
+
+	for _, line := range []string{
+		`{"v":1,"seq":2,` + ts + `,"kind":"output","path":"p/a","line":not-json}`,
+		`{"v":1,"seq":3,` + ts + `,"kind":"message","path":"p/a","message":not-json}`,
+	} {
+		env, ok := peekEvent([]byte(line))
+		require.True(t, ok, "the fast path recognises %s", line)
+		require.True(t, env.chatter)
+
+		_, err := decodeEvent([]byte(line))
+		require.Error(t, err, "a decode fails on %s", line)
+	}
+
+	var seen []EventKind
+
+	opts := FollowOptions{
+		History:        HistoryLifecycle,
+		HistoryInclude: []EventKind{EventCustom, EventStepRetry},
+		Poll:           time.Millisecond,
+	}
+
+	_, err := Follow(t.Context(), path, opts, ObserverFunc(func(_ context.Context, e Event) {
+		seen = append(seen, e.Kind)
+	}))
+	require.NoError(t, err, "the output and the message are passed over, not decoded")
+	assert.Equal(t, []EventKind{EventRunStarted, EventCustom, EventStepRetry, EventRunFinished}, seen)
+
+	opts.HistoryInclude = []EventKind{EventOutput}
+
+	_, err = Follow(t.Context(), path, opts)
+	require.ErrorIs(t, err, ErrJournalCorrupt, "output that is asked for is decoded")
+	require.ErrorContains(t, err, "line 2")
+}
