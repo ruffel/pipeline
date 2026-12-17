@@ -116,8 +116,8 @@ import (
 
 func main() {
 	plan, err := pipeline.NewPlan("publish",
-		pipeline.Effect("style.css", pipeline.StepFunc(style)),
-		pipeline.Effect("index.html", pipeline.StepFunc(index)),
+		pipeline.EffectFunc("style.css", style),
+		pipeline.EffectFunc("index.html", index),
 	)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -156,8 +156,9 @@ $ go run .
 ```
 
 - **`NewPlan`** checks the plan and returns it. Nothing has run yet.
-- **`Effect`** marks a step that changes something. There are
-  [two other kinds](#three-kinds-of-step).
+- **`EffectFunc`** makes a step of a function, and marks it as one that
+  changes something. There are [two other kinds](#three-kinds-of-step), with
+  `EnsureFunc` and `ObserveFunc`.
 - **`Run`** runs the steps in order, stops at the first one that fails, and
   returns its error.
 - **The observer** shows the run. `NewPlainObserver` writes these lines, and
@@ -263,8 +264,9 @@ func (f file) Check(context.Context, *pipeline.StepContext) (bool, error) {
 }
 ```
 
-One type now serves both steps. Delete the two functions, the failure with
-them, and import `io/fs`:
+One type now serves both steps. `Effect` takes any step, where `EffectFunc`
+took a function. Delete the two functions, the failure with them, and import
+`io/fs`:
 
 ```go
 	plan, err := pipeline.NewPlan("publish",
@@ -614,7 +616,8 @@ Every step keeps these, whatever it does:
   them.
 - **Nothing secret in a recorded value, an item's ID, a label or a path.**
   Input `Secret`s, and what a `WithRedactor` function catches, are masked in
-  messages, output, errors and event data, and nowhere else.
+  messages, output, errors and event data, and nowhere else. `Record` and
+  `Item` refuse an input `Secret`'s value with `ErrSecretRecorded`.
 - **A wrapper forwards `Check` and `Undo`.** They are found on the value given
   to the plan, so a step that wraps another, such as one that adds logging,
   loses them unless it has them too. `Wrap` builds one that keeps them, as
@@ -855,7 +858,8 @@ it a `Check`.
 
 `Record` stores a small value in the journal, and `Recorded` reads it by the
 path of the step that stored it: from a later step, a later attempt, or an
-`Undo`.
+`Undo`. `Load` reads the step's own, and a path that is no step of the plan is
+an error, `ErrUnknownPath`, not a value never recorded.
 
 ```go
 func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
@@ -867,10 +871,10 @@ func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	return b.c.archive(ctx, archive)
 }
 
-// Undo reads what its own Run recorded.
+// Undo loads what its own Run recorded.
 func (b backup) Undo(_ context.Context, sc *pipeline.StepContext) error {
 	var archive string
-	if found, err := sc.Recorded(sc.Path(), "archive", &archive); err != nil || !found {
+	if found, err := sc.Load("archive", &archive); err != nil || !found {
 		return err
 	}
 
@@ -1178,11 +1182,12 @@ be given other data, or none.
 An observer of your own, or a viewer in another language, reads the events
 themselves. [JOURNAL.md](./JOURNAL.md) lists every kind of event and its fields.
 [examples/06-web](./examples/06-web) is such a viewer: a web page built on
-`Inspect`, `Follow`, `Approve` and `RequestStop`.
+`Inspect`, `DescribeState`, `Follow`, `Approve` and `RequestStop`.
 
 `Approve` and `RequestStop` leave their requests in a directory that `Run`
 makes beside the journal, named after it with `.control` added, and return
-once the journal shows the run acted on them.
+once the journal shows the run acted on them. The run removes the directory as
+it ends, if nothing is left in it.
 
 The journal and that directory belong to the user who started the run, and
 only that user can read or write them. Viewers and approvers run as the same
@@ -1273,6 +1278,11 @@ that might, such as a socket or a pipe, in `NewAsyncObserver`. The exception is
 a terminal view beside a `StdinApprover`: call it directly, so a gate's line is
 printed before its question.
 
+An `AsyncObserver` can be passed inline, with nothing to close. `Run`,
+`Rollback` and `Follow` wait before they return for an observer that delivers
+later, a `Flusher` such as an `AsyncObserver`, to catch up: for up to
+`DefaultFlushTimeout`, 5s, in all, which `WithFlushTimeout` changes.
+
 During a run, a panic in an observer is recovered and that observer is dropped.
 
 ### Testing
@@ -1338,12 +1348,14 @@ func TestFile_SurvivesACrash(t *testing.T) {
 Both tests are in
 [examples/internal/readme/tool](./examples/internal/readme/tool/main_test.go).
 [examples/05-migrate](./examples/05-migrate/steps_test.go) tests a whole
-tool's steps the same way. The package has three more helpers:
+tool's steps the same way. The package has more helpers:
 
 - **`CrashAfter`** crashes a whole run at a chosen point, such as just after a
   step is recorded as running, so a test can resume the plan from there.
-- **`FakeClock`** moves time on by hand, so retry backoffs and gate timeouts
-  don't sleep.
+- **`RunUndo`** runs a step and rolls it back, and **`CheckUndoIdempotent`**
+  is `CheckIdempotent` for its `Undo`.
+- **`FakeClock`** moves time on by hand, so retry backoffs, gate timeouts and
+  step timeouts don't sleep.
 - **`Trace`** renders a run's events as short lines, such as
   `step.finished upgrade/backup passed`, so a test can compare the sequence.
 

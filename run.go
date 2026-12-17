@@ -163,6 +163,10 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, rollba
 		if err := prepareControl(control); err != nil {
 			return nil, err
 		}
+
+		// Removed while the journal is still held, so no attempt of this
+		// process prepares it meanwhile; another process's can't start.
+		defer removeControl(control)
 	}
 
 	runCtx, cancel := context.WithCancelCause(ctx)

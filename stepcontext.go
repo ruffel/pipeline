@@ -336,9 +336,12 @@ func (s *StepContext) RecordOnce(key string, value any) (bool, error) {
 	return s.record(key, value, true)
 }
 
-// Recorded decodes into v the latest value recorded under path and key, by
-// any step, in this attempt or an earlier one. It reports whether there was
-// one.
+// Recorded decodes into v, as JSON, the latest value recorded under path and
+// key, by the step at path, in this attempt or an earlier one. It reports
+// whether there was one, and returns an error if v can't hold it. A path
+// that is not a step of the plan is an error matching [ErrUnknownPath], so a
+// mistyped path fails the step instead of reading as nothing recorded yet.
+// [StepContext.Load] reads the step's own values.
 func (s *StepContext) Recorded(path, key string, v any) (bool, error) {
 	s.mu.Lock()
 	returned := s.closed || s.r == nil
@@ -346,6 +349,10 @@ func (s *StepContext) Recorded(path, key string, v any) (bool, error) {
 
 	if returned {
 		return false, ErrStepReturned
+	}
+
+	if !s.r.plan.steps[path] {
+		return false, fmt.Errorf("%w: %s", ErrUnknownPath, path)
 	}
 
 	raw, ok := s.r.recorded.recalled(path, key)
@@ -358,6 +365,15 @@ func (s *StepContext) Recorded(path, key string, v any) (bool, error) {
 	}
 
 	return true, nil
+}
+
+// Load decodes into v, as JSON, the latest value this step recorded under
+// key, in this attempt or an earlier one, and reports whether there was one.
+// It returns an error if v can't hold the value. It is
+// Recorded(s.Path(), key, v): a step that records how far it got loads that
+// on its next attempt, and its Undo loads what it has to undo.
+func (s *StepContext) Load(key string, v any) (bool, error) {
+	return s.Recorded(s.Path(), key, v)
 }
 
 // Custom records a domain-specific event of type typ, such as

@@ -136,6 +136,21 @@ func prepareControl(dir string) error {
 	return nil
 }
 
+// removeControl removes the control directory when an attempt ends, if
+// nothing is in it. A request left there, or one being written, keeps it:
+// the directory is never emptied, and a later attempt deletes what was left
+// for an earlier one. Nor is anything removed in its place, such as a
+// symlink, or a directory of another user's.
+func removeControl(dir string) {
+	info, err := os.Lstat(dir)
+	if err != nil || checkControlDir(dir, info, os.Geteuid()) != nil {
+		return
+	}
+
+	// Fails, leaving it, if it is not empty.
+	_ = rmdir(dir)
+}
+
 // checkControlDir refuses a control directory that isn't one, or that
 // belongs to a user other than euid: making it private would not take it
 // from them, and they could read or replace requests.
@@ -291,7 +306,8 @@ func takeRequest(dir, name string) (controlRequest, bool) {
 // the request. mode is [StopGraceful] or [StopCancel].
 //
 // The request goes through a file in the directory beside the journal that
-// the run made, and that only the run's user can write to. RequestStop
+// the run made, and that only the run's user can write to. The run removes
+// the directory as it ends, if it is empty. RequestStop
 // returns nil once the journal shows the run recorded it, or that the run
 // was already asked to stop the same way (a cancel answers a graceful stop
 // too). If the run finishes and another attempt starts first, the request
@@ -488,11 +504,19 @@ func (q *stopRequester) write() error {
 		err = writeRequest(q.dir, name, q.data)
 	}
 
-	if err != nil {
+	if err != nil && !controlGone(err) {
 		return fmt.Errorf("pipeline: request stop: %w", err)
 	}
 
 	return nil
+}
+
+// controlGone reports whether a request could not be written because the
+// control directory is gone. The attempt removed it as it ended, after it
+// was read as in progress: the request is moot, and the journal shows the
+// attempt finished at the next read.
+func controlGone(err error) bool {
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // writeRequest puts a request in place: written under a temporary name and
@@ -612,7 +636,7 @@ func (q *approveRequester) step() (bool, error) {
 			err = writeRequest(q.dir, name, q.data)
 		}
 
-		if err != nil {
+		if err != nil && !controlGone(err) {
 			return true, fmt.Errorf("pipeline: approve: %w", err)
 		}
 

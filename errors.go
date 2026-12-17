@@ -73,6 +73,12 @@ var (
 	// step has returned, for example from a goroutine it left running.
 	ErrStepReturned = errors.New("pipeline: the step has returned")
 
+	// ErrUnknownPath is matched by the error [StepContext.Recorded] returns
+	// for a path that is not a step of the plan: a mistyped path, a group, or
+	// a step the plan no longer has. Only a step records, so a value could
+	// never be there to read.
+	ErrUnknownPath = errors.New("pipeline: no step in the plan has the path")
+
 	// ErrSkipGroup, returned by a step's Run, ends the step's group early.
 	// The step passes, its skip is recorded, and the group's children that
 	// have not started are recorded as skipped. Siblings already running in

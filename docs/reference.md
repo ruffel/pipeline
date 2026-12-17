@@ -9,6 +9,9 @@ examples build on the plan in [Bigger plans](../README.md#bigger-plans).
 - [An order decided during the run](#an-order-decided-during-the-run)
 - [A group that finishes before a stop](#a-group-that-finishes-before-a-stop)
 - [Keeping an incompatible build out](#keeping-an-incompatible-build-out)
+- [A status command](#a-status-command)
+- [Observers that deliver later](#observers-that-deliver-later)
+- [Testing an Undo](#testing-an-undo)
 
 ## Resume rules
 
@@ -105,7 +108,7 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   the steps around it would not put the system back where it started. Until
   then a rollback goes ahead as usual. `State.PointOfNoReturn()` returns the
   step's path, so a status command can say that rolling back is no longer
-  possible. `Run` still resumes the journal.
+  possible, as `DescribeState` does. `Run` still resumes the journal.
 - The journal keeps what a step was when it ran. A later build that takes the
   marker off, gives the step an `Undo`, or takes the step out of the plan is
   refused all the same, and so is one that marks a step that had already run.
@@ -139,6 +142,12 @@ timeout, a cancel and a second Ctrl-C all cancel it. A step that ignores its
 context runs on regardless. When it does return, after its timeout or after a
 cancel, it has failed, even if it returns nil.
 
+A timeout is timed on the run's `Clock`. Under the system clock the context
+has the timeout's deadline. Under another, such as `pipelinetest.FakeClock`,
+it ends once the clock has moved past the timeout, with
+`context.DeadlineExceeded`, and has no deadline of its own, since the clock's
+time is not the real one.
+
 Returning is all a cancel asks of a step. Work it started somewhere else, such
 as a job on another machine, carries on unless the step stops it, and the
 journal then says only that the step failed. Record how to find such work
@@ -156,7 +165,9 @@ skip joined with a permanent error fails, as a skip joined with any failure
 does. A try that passes its timeout is tried again, as any failure is, unless
 it returned a permanent error. A failure handler's tries work the same way.
 
-`StepFunc` turns a plain function into a step with neither `Check` nor `Undo`.
+`StepFunc` turns a plain function into a step with neither `Check` nor `Undo`,
+and `EffectFunc`, `EnsureFunc` and `ObserveFunc` make a plan's step of one:
+`EffectFunc(name, run)` is `Effect(name, StepFunc(run))`.
 `StepFuncs{Run, Check, Undo}.Step()` builds a step from functions: `Run` is
 required, and the step has a `Check` or an `Undo` only if that field is set. A
 nil field is the same as a type without the method. `NewPlan` refuses a step
@@ -177,9 +188,13 @@ The `StepContext` is the step's way into the run:
   goes here. Each `Progress` report says when its task was first reported, so
   a viewer that joins late can show how long it has run.
 - `Record` stores a small value durably, and `Recorded` reads it from a later
-  step, a later attempt or an `Undo`. `RecordOnce` stores one only if the step
-  has none under that key yet, for a value that must be the first one seen,
-  such as what a setting was before the step changed it.
+  step, a later attempt or an `Undo`, by the path of the step that stored it.
+  `Load` reads the step's own: it is `Recorded(sc.Path(), …)`. Both decode the
+  value as JSON, and report whether there was one. A path that is not a step
+  of the plan, such as a mistyped one or a group's, is an error matching
+  `ErrUnknownPath`, never a value not recorded yet. `RecordOnce` stores one
+  only if the step has none under that key yet, for a value that must be the
+  first one seen, such as what a setting was before the step changed it.
 - `Item` records a result for one target of a step that fans out, such as one
   host, and `PreviousItems` reads them back on a later attempt. It is a record
   and no more: the run doesn't know which targets a step has, a failed item
@@ -206,6 +221,17 @@ output, is masked only where the `WithRedactor` function catches it: in
 messages, output, errors, custom events and the data of an item. A value given
 to `Record`, an item's ID, a label and a path are stored as they are, so none of
 them may be secret.
+
+The journal is only ever added to, and a status command, a viewer or `Follow`
+reads it all back, so a secret written there stays there, even after a
+rollback forgets the value. Redaction masks the inputs' secrets in what a step writes, but a
+recorded value is stored as it is, so the run refuses what it knows to be
+secret instead. `Record` and `RecordOnce` return an error matching
+`ErrSecretRecorded`, and record nothing, if the key or the value holds the
+value of an input `Secret`, however JSON escapes it, or if the value holds a
+`Secret` itself, which encodes as `null` and would come back empty. `Item` and
+`ItemWith` refuse an ID that holds an input secret in the same way. Record
+what names the secret, such as where it is kept, and not the secret.
 
 ## An order decided during the run
 
@@ -342,3 +368,82 @@ resume enter that group again, where its `Ensure` steps run and its `Check`s
 are called. By the time `WithInputChange` is asked, the state it is given
 already has the group as unfinished, so only the tool's own look at
 `Journal.State()` shows that it had finished.
+
+## A status command
+
+`DescribeState(st)` renders a `State` as text for a status command:
+
+```text
+attempt 1  run       failed
+
+failed       release
+passed       ├── build
+failed       └── publish
+failed           ├── upload  (connection refused)
+not-reached      └── announce
+
+next: run resumes it, or rollback undoes it
+```
+
+- **Every attempt and how it ended.** One with no outcome is running if
+  `State.Live` says a process holds the journal, and interrupted if not. One
+  made with `Force` says so, as `AttemptState.Forced` does, and so does one
+  that was asked to stop.
+- **The plan as `Describe` draws it,** with where each element stands. A
+  skipped element says why, and whether its work is done. A failed step gives
+  its error, as does a failed group that no failed child explains, and a
+  step whose `Undo` failed gives that error. A gate waiting for approval, a
+  group a stop is waiting for and the point of no return say so. A group's
+  failure handler comes after its children, and an `OrderFrom` group's
+  children come in the order it settled.
+- **Then the elements a change of plan removed, and the warnings.**
+- **The last line says what comes next,** from the latest attempt, as in the
+  README's table. A rollback is refused there for the point of no return, and
+  for a step that ran and that a change of plan removed with its `Undo`.
+
+It has no times in it, so the same journal always gives the same text, and a
+test can compare it. A state with no attempts gives `nothing has run yet`.
+
+`DescribeSpec(*st.Plan)` draws the plan alone, from the spec the journal
+keeps, for a tool that has the journal but not the steps.
+`DescribeSpec(p.Spec())` is `Describe(p)`.
+
+## Observers that deliver later
+
+An observer is called on the goroutine that wrote the event, so one that hands
+the event on to be delivered later, such as an `AsyncObserver`, may not have
+delivered it when the attempt ends. Such an observer is a `Flusher`: its
+`Flush(ctx)` returns once it has delivered all it was given.
+
+- **`Run`, `Rollback` and `Follow` call `Flush`** on every observer that is a
+  `Flusher`, after the last event, once the journal is released, so a slow
+  view never keeps the journal held.
+- **The wait is bounded.** They wait for up to `DefaultFlushTimeout`, 5s, for
+  all of them together. `WithFlushTimeout`, or `FollowOptions.FlushTimeout`,
+  changes it, and a negative one skips the wait.
+- **The wait outlives a cancelled context,** since a cancelled run's last
+  events matter most.
+- **A `Flush` that fails or panics changes nothing:** the attempt's result
+  and error are as they were.
+- **`AsyncObserver.Flush`** waits until everything queued has been delivered,
+  then flushes the observer it wraps, if that is a `Flusher` too. It keeps
+  taking events, so one `AsyncObserver` can serve several runs in turn.
+  `Close` is for when it should take no more. Its goroutine runs only while
+  events are waiting, so one that is never closed holds nothing once idle.
+
+## Testing an Undo
+
+`pipelinetest.RunUndo` is `RunStep` for a step's `Undo`. It runs the step, so
+its `Run` records what its `Undo` reads, then rolls the run back, and returns
+what the rollback did to the step: `Err` is the error `Rollback` returned, and
+`Element` says where the step stands. It fails the test if the step's `Check`
+found the work done, since its `Run` was never called and there is nothing to
+undo.
+
+`pipelinetest.CheckUndoIdempotent` is `CheckIdempotent` for an `Undo`, and
+takes the same two functions. For each event the `Undo` writes, it runs the
+step on a fresh system, rolls it back, crashes just after that event, and
+rolls back again, which has to pass. It also crashes the run just after
+`step.running`, before rolling back, so the `Undo` has to cope with a `Run`
+that was cut off. As with `CheckIdempotent`, check the system's final state
+in a `t.Cleanup` that the first function registers.
