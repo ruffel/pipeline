@@ -14,6 +14,12 @@ func OpenJournal(_ string) (*Journal, error) {
 	return nil, fmt.Errorf("pipeline: file journals: %w", errors.ErrUnsupported)
 }
 
+// OpenExistingJournal is not supported on this platform: the file journal
+// needs flock. Use [MemoryJournal].
+func OpenExistingJournal(_ string) (*Journal, error) {
+	return nil, fmt.Errorf("pipeline: file journals: %w", errors.ErrUnsupported)
+}
+
 // journalLocked always reports false: nothing can hold a file journal here.
 func journalLocked(_ string) bool {
 	return false

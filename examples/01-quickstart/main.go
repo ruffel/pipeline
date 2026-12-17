@@ -195,8 +195,14 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error
 // Undo in reverse plan order. If an Undo fails, rollback again carries on
 // from it.
 func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error {
-	j, err := pipeline.OpenJournal(journal)
-	if err != nil {
+	// OpenJournal would create an empty journal where there is none, and the
+	// rollback would find nothing to roll back. OpenExistingJournal says so.
+	j, err := pipeline.OpenExistingJournal(journal)
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return fmt.Errorf("no journal at %s: nothing has been published from here", journal)
+	case err != nil:
 		return err
 	}
 

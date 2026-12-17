@@ -107,10 +107,15 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error
 }
 
 func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error {
-	j, err := pipeline.OpenJournal(journal)
-	if err != nil {
+	j, err := pipeline.OpenExistingJournal(journal)
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return fmt.Errorf("no journal at %s: nothing has been published from here", journal)
+	case err != nil:
 		return err
 	}
+
 	defer j.Close()
 
 	_, err = pipeline.Rollback(ctx, plan, j, pipeline.WithObservers(view))

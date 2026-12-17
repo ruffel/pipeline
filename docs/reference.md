@@ -106,6 +106,13 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   `Undo` is still reached, so a journal with one is rolled back, and the step
   reported, each time. A rollback that hasn't finished is never refused this
   way: calling `Rollback` again finishes it.
+- **Open the journal for a rollback with `OpenExistingJournal`.** It opens
+  the journal as `OpenJournal` does, with the same lock and the same checks,
+  but creates nothing: with no file at the path, or no directory for it, its
+  error matches `ErrNoJournal` and `fs.ErrNotExist`. `OpenJournal` would
+  create an empty journal at a mistyped path, and the rollback would then
+  report nothing to roll back. Any command that has nothing to do without a
+  journal opens it the same way; `run`, which starts one, uses `OpenJournal`.
 - With `WithStrictUndo()`, `Rollback` refuses instead, before it undoes
   anything, if a step it would reach has no `Undo`. The error matches
   `ErrNoUndo` and names every such step.
