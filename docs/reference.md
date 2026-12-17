@@ -10,6 +10,7 @@ examples build on the plan in [Bigger plans](../README.md#bigger-plans).
 - [A group that finishes before a stop](#a-group-that-finishes-before-a-stop)
 - [Keeping an incompatible build out](#keeping-an-incompatible-build-out)
 - [A status command](#a-status-command)
+- [Following a run](#following-a-run)
 - [Observers that deliver later](#observers-that-deliver-later)
 - [Testing what a step reads](#testing-what-a-step-reads)
 - [Testing an Undo](#testing-an-undo)
@@ -208,6 +209,15 @@ The `StepContext` is the step's way into the run:
   interval is timed on the run's clock, and zero or less is a minute. It
   returns `fn`'s error unchanged, and reports nothing once it has returned. A
   panic in `fn` goes on up to the step.
+- `Logger` returns a `*slog.Logger` to give a library that logs. Its records
+  are the step's messages, written as `Info` and `Warn` write theirs, and as
+  best-effort: Debug is dropped, Info is an `info` message, and Warn and
+  Error are `warn` messages. An Error does not fail the step, and is not a
+  `RecordWarning`. Attributes follow the text as `key=value` pairs, quoted
+  as `slog.TextHandler` quotes them, with a group's name and a dot before
+  its keys. Each key and value is redacted before it is quoted, so quoting
+  cannot hide a secret from the redactor. The record's time is not used:
+  the run's clock stamps the message.
 - `Record` stores a small value durably, and `Recorded` reads it from a later
   step, a later attempt or an `Undo`, by the path of the step that stored it.
   `Load` reads the step's own: it is `Recorded(sc.Path(), …)`. Both decode the
@@ -223,6 +233,17 @@ The `StepContext` is the step's way into the run:
   step's to decide. `ItemWith` adds small data of the step's own to a result,
   such as the host it is about, so that a viewer need not parse it out of the
   ID or the message.
+- `Items` returns a collector for a step that goes through all its targets
+  and fails at the end if any of them did, safe to share between goroutines.
+  `Add(id, err, msg)` records the target as passed with `msg` if `err` is nil,
+  and otherwise as failed with the error's text, keeping the error prefixed
+  with the ID, so that `errors.Is` and `errors.As` still find it. `Warn` and
+  `Skip` record `ItemWarned` and `ItemSkipped`, and don't fail the step; each
+  has a `…With` form that adds data, as `ItemWith` does. `Err` joins, in the
+  order they were kept, the failures and any error recording a result
+  returned, such as one matching `ErrSecretRecorded` or a journal that can't
+  be written, for the step to return. The items are records like any other:
+  what fails the step is that it returns `Err`.
 - `RecordWarning` records, durably, that something is wrong which does not
   fail the step, and an item can have the status `ItemWarned`. The run takes
   no notice of either. `State.Warnings()` lists those that stand, which is how
@@ -430,6 +451,33 @@ test can compare it. A state with no attempts gives `nothing has run yet`.
 `DescribeSpec(*st.Plan)` draws the plan alone, from the spec the journal
 keeps, for a tool that has the journal but not the steps.
 `DescribeSpec(p.Spec())` is `Describe(p)`.
+
+## Following a run
+
+`Follow` replays the events already in the journal, then delivers new ones as
+they are written. `FollowOptions` chooses what of that history a viewer gets:
+
+- **`After`** skips everything up to a sequence number, for a viewer that
+  already has a `State` and follows on from its `LastSeq`.
+- **`History: HistoryAll`,** the default, replays every event.
+- **`History: HistoryLifecycle`** replays the lifecycle events alone: runs,
+  groups, steps, values, items and warnings. A viewer that joins late gets
+  the plan and where everything stands without hours of old output, which is
+  passed over without being decoded, so it is quick on a long journal.
+- **`HistoryInclude`** adds kinds to `HistoryLifecycle`'s history, such as
+  `EventCustom` for a viewer that shows custom events, or `EventStepRetry`
+  for one that counts retries. The best-effort kinds it does not list are
+  still passed over unread. It may list `EventOutput`, and every old output
+  line is then decoded and delivered. `HistoryAll` ignores it.
+- **Events written after `Follow` is called are always delivered,** whatever
+  `History` and `HistoryInclude` say.
+
+```go
+opts := pipeline.FollowOptions{
+	History:        pipeline.HistoryLifecycle,
+	HistoryInclude: []pipeline.EventKind{pipeline.EventCustom, pipeline.EventStepRetry},
+}
+```
 
 ## Observers that deliver later
 

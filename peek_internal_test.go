@@ -34,6 +34,12 @@ func TestPeekEvent_AgreesWithTheJournalsOwnEncoding(t *testing.T) {
 		assert.Equal(t, SchemaVersion, env.v, kind)
 		assert.Equal(t, int64(1234567), env.seq, kind)
 		assert.Equal(t, !kind.Durable(), env.chatter, kind)
+
+		if env.chatter {
+			assert.Equal(t, kind, env.kind)
+		} else {
+			assert.Empty(t, env.kind, kind)
+		}
 	}
 }
 
@@ -166,6 +172,7 @@ func FuzzPeekEvent(f *testing.F) {
 
 		if env.chatter {
 			assert.False(t, got.Kind.Durable(), "passed over a %s event: %s", got.Kind, line)
+			assert.Equal(t, got.Kind, env.kind, "kind: %s", line)
 		}
 	})
 }
