@@ -7,13 +7,14 @@ What each release changes for a tool built on the one before, newest first.
 
 v0.6.1 fixes five bugs. Three of them change what a working tool can see:
 
-- **A skip joined with a failure fails the step** (#182). A step whose `Run`
-  returned `ErrSkipGroup` or `ErrSkipRun` together with another error, such
-  as `errors.Join(err, pipeline.ErrSkipRun)`, was recorded as passed and
-  ended its group or the run early, and the failure was lost. It now fails
-  the step, which is tried again if it has tries left, and `Run` returns the
-  whole error. An error counts as a skip only when skipping is all it says:
-  the sentinel, an error that wraps it and nothing else, such as
+- **A skip joined with a failure fails the step** (#182). A step whose
+  `Run` returned `ErrSkipGroup` or `ErrSkipRun` together with another error,
+  such as `errors.Join(err, pipeline.ErrSkipRun)`, was recorded as passed
+  and ended its group or the run early, and the failure was lost. It now
+  fails the step, which is tried again if it has tries left, and `Run`
+  returns the whole error. An error counts as a skip only when skipping is
+  all it says: the sentinel, an error whose own `Is` method says it is one,
+  an error that wraps one and nothing else, such as
   `fmt.Errorf("done: %w", pipeline.ErrSkipRun)`, or a join of nothing but
   skips. A step that returns a skip that way is unaffected. A journal
   written by v0.6.0 keeps what it recorded: a step it recorded as passed
