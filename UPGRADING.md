@@ -40,7 +40,7 @@ v0.9.0 adds to the API. It changes four things a working tool can see:
   unchanged, as `slog` doesn't look inside it. The journal still stores an
   input secret as `null`.
 - **The terminal view shows what v0.7.0 and v0.8.0 record** (#233, #240).
-  `observers/terminal` now requires core v0.8.0, which `go get` brings in
+  `observers/terminal` v0.9.0 requires core v0.9.0, which `go get` brings in
   with it. An error's code follows its message in brackets, as in
   `✗ connect — ssh: handshake failed [SSH_AUTH_FAILED]`, and a failure
   wrapped with `Permanent` adds `(permanent)`, on a step's line, a retry, a
