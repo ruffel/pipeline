@@ -167,7 +167,7 @@ func (r *runner) handle(ctx context.Context, n *node) error {
 
 	// The group is finishing, so a signal to skip the rest of it means
 	// nothing. One to skip the rest of the run is already in effect.
-	if errors.Is(herr, ErrSkipGroup) || errors.Is(herr, ErrSkipRun) {
+	if skipOf(herr) != "" {
 		return nil
 	}
 
@@ -221,13 +221,15 @@ children:
 
 		err := r.element(ctx, c)
 
-		switch {
+		// A failed step's error may wrap a skip among other errors: that is
+		// a failure, which errors.Is would take for a skip.
+		switch skip := skipOf(err); {
 		case err == nil:
-		case errors.Is(err, ErrSkipGroup):
+		case skip == SkipGroup:
 			errs = append(errs, r.skipRest(order[i+1:], ReasonGroupSkipped))
 
 			break children
-		case errors.Is(err, ErrSkipRun):
+		case skip == SkipRun:
 			// The next iteration records the rest as skipped.
 		default:
 			errs = append(errs, err)
@@ -356,14 +358,14 @@ func (g *parallelGroup) finished(err error, policy FailurePolicy, cancel context
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	switch {
+	switch skip := skipOf(err); {
 	case onlyStopped(err):
 		// A child a stop cut short has not failed: the failure policy does
 		// not apply, and the stop itself keeps anything new from starting.
 		g.errs = append(g.errs, err)
-	case errors.Is(err, ErrSkipRun):
+	case skip == SkipRun:
 		g.skip = ReasonRunSkipped
-	case errors.Is(err, ErrSkipGroup):
+	case skip == SkipGroup:
 		if g.skip == "" {
 			g.skip = ReasonGroupSkipped
 		}

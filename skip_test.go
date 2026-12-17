@@ -326,3 +326,256 @@ func TestReplay_KeepsTheSignalThroughLaterSkips(t *testing.T) {
 	)
 	assert.Empty(t, s.Element("p/a").Skip, "Run finished again without signalling")
 }
+
+// joinedSkip is what a step returns when its own work failed and it also
+// asked to skip: the failure must not be lost.
+func joinedSkip(failure, skip error) error {
+	return fmt.Errorf("cleanup failed: %w", errors.Join(failure, skip))
+}
+
+func TestSkip_JoinedWithAFailureFailsTheStepAndTheRun(t *testing.T) {
+	t.Parallel()
+
+	for name, skip := range map[string]error{"ErrSkipGroup": pipeline.ErrSkipGroup, "ErrSkipRun": pipeline.ErrSkipRun} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			failure := errors.New("real failure")
+
+			out := runPlan(t, t.Context(), mustPlan(t,
+				pipeline.Group("g",
+					pipeline.Effect("signal", signals(joinedSkip(failure, skip))),
+					pipeline.Effect("next", ok()),
+				),
+				pipeline.Effect("after", ok()),
+			))
+
+			require.ErrorIs(t, out.err, failure)
+			require.ErrorContains(t, out.err, "p/g/signal: cleanup failed: real failure")
+			assert.Equal(t, pipeline.OutcomeFailed, out.res.Outcome)
+			assert.Empty(t, out.state.Element("p/g/signal").Skip, "no skip is recorded")
+			assert.Contains(t, out.state.Element("p/g/signal").Error.Message, "real failure")
+			assert.Equal(t, []string{
+				"group.started p/g",
+				"step.started p/g/signal",
+				"step.running p/g/signal",
+				"step.finished p/g/signal failed",
+				"group.finished p/g failed",
+			}, trace(out.events))
+		})
+	}
+}
+
+func TestSkip_JoinedWithAFailureIsRetried(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
+		func(context.Context, *pipeline.StepContext) error {
+			calls.Add(1)
+
+			return joinedSkip(errors.New("real failure"), pipeline.ErrSkipRun)
+		})).Retry(2, time.Millisecond)))
+
+	require.ErrorContains(t, out.err, "real failure")
+	assert.Equal(t, int32(2), calls.Load())
+}
+
+func TestSkip_JoinedWithAFailureInAParallelGroupFailsIt(t *testing.T) {
+	t.Parallel()
+
+	for name, skip := range map[string]error{"ErrSkipGroup": pipeline.ErrSkipGroup, "ErrSkipRun": pipeline.ErrSkipRun} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			failure := errors.New("real failure")
+
+			out := runPlan(t, t.Context(), mustPlan(t,
+				pipeline.Group("g",
+					pipeline.Effect("signal", signals(joinedSkip(failure, skip))),
+					pipeline.Effect("queued", ok()),
+				).Parallel(1),
+				pipeline.Effect("after", ok()),
+			))
+
+			require.ErrorIs(t, out.err, failure)
+			assert.Equal(t, pipeline.OutcomeFailed, out.res.Outcome)
+			assert.Equal(t, []string{
+				"group.started p/g",
+				"step.started p/g/signal",
+				"step.running p/g/signal",
+				"step.finished p/g/signal failed",
+				"group.finished p/g failed",
+			}, trace(out.events), "nothing is recorded as skipped")
+		})
+	}
+}
+
+func TestSkip_WrappedOnceOrTwiceStillSkips(t *testing.T) {
+	t.Parallel()
+
+	for name, skip := range map[string]error{
+		"one wrap":   fmt.Errorf("nothing to do: %w", pipeline.ErrSkipGroup),
+		"two wraps":  fmt.Errorf("outer: %w", fmt.Errorf("nothing to do: %w", pipeline.ErrSkipGroup)),
+		"joined":     errors.Join(pipeline.ErrSkipGroup, fmt.Errorf("again: %w", pipeline.ErrSkipGroup)),
+		"two verbs":  fmt.Errorf("%w and %w", pipeline.ErrSkipGroup, pipeline.ErrSkipGroup),
+		"wrapped in": fmt.Errorf("done: %w", errors.Join(pipeline.ErrSkipGroup)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			out := runPlan(t, t.Context(), mustPlan(t,
+				pipeline.Group("g",
+					pipeline.Effect("signal", signals(skip)),
+					pipeline.Effect("skipped", ok()),
+				),
+				pipeline.Effect("after", ok()),
+			))
+
+			require.NoError(t, out.err)
+			assert.Equal(t, pipeline.SkipGroup, out.state.Element("p/g/signal").Skip)
+			assert.Equal(t, []string{
+				"group.started p/g",
+				"step.started p/g/signal",
+				"step.running p/g/signal",
+				"step.finished p/g/signal passed",
+				"step.finished p/g/skipped skipped/group-skipped",
+				"group.finished p/g passed",
+				"step.started p/after",
+				"step.running p/after",
+				"step.finished p/after passed",
+			}, trace(out.events))
+		})
+	}
+}
+
+func TestSkip_JoinedGroupAndRunSkipsTheRun(t *testing.T) {
+	t.Parallel()
+
+	for name, parallel := range map[string]bool{"sequential": false, "parallel": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			g := pipeline.Group("g",
+				pipeline.Effect("signal", signals(errors.Join(pipeline.ErrSkipGroup, pipeline.ErrSkipRun))),
+				pipeline.Effect("skipped", ok()),
+			)
+			if parallel {
+				g = g.Parallel(1)
+			}
+
+			out := runPlan(t, t.Context(), mustPlan(t, g, pipeline.Effect("after", ok())))
+
+			require.NoError(t, out.err)
+			assert.Equal(t, pipeline.OutcomePassed, out.res.Outcome)
+			assert.Equal(t, pipeline.SkipRun, out.state.Element("p/g/signal").Skip)
+			assert.Equal(t, []string{
+				"group.started p/g",
+				"step.started p/g/signal",
+				"step.running p/g/signal",
+				"step.finished p/g/signal passed",
+				"step.finished p/g/skipped skipped/run-skipped",
+				"group.finished p/g passed",
+				"step.finished p/after skipped/run-skipped",
+			}, trace(out.events))
+		})
+	}
+}
+
+func TestSkip_AFailureHandlerThatJoinsASkipWithAFailureFails(t *testing.T) {
+	t.Parallel()
+
+	failure := errors.New("cleanup broke")
+
+	out := runPlan(t, t.Context(), mustPlan(t,
+		pipeline.Group("g",
+			pipeline.Effect("broken", fail("boom")),
+		).OnFailure(pipeline.Effect("cleanup", signals(joinedSkip(failure, pipeline.ErrSkipGroup)))),
+	))
+
+	require.ErrorContains(t, out.err, "p/g/broken: boom")
+	require.ErrorIs(t, out.err, failure)
+	assert.Equal(t, pipeline.StatusFailed, out.state.Element("p/g/cleanup").Status)
+	assert.Equal(t, []string{
+		"group.started p/g",
+		"step.started p/g/broken",
+		"step.running p/g/broken",
+		"step.finished p/g/broken failed",
+		"step.started p/g/cleanup",
+		"step.running p/g/cleanup",
+		"step.finished p/g/cleanup failed",
+		"group.finished p/g failed",
+	}, trace(out.events))
+}
+
+type joinedSkipCheck struct{ err error }
+
+func (c joinedSkipCheck) Check(context.Context, *pipeline.StepContext) (bool, error) {
+	return false, c.err
+}
+
+func (joinedSkipCheck) Run(context.Context, *pipeline.StepContext) error { return nil }
+
+func TestSkip_ACheckThatJoinsASkipWithAFailureFailsWithIt(t *testing.T) {
+	t.Parallel()
+
+	failure := errors.New("check broke")
+
+	out := runPlan(t, t.Context(), mustPlan(t,
+		pipeline.Effect("a", joinedSkipCheck{err: joinedSkip(failure, pipeline.ErrSkipRun)}),
+		pipeline.Effect("b", ok()),
+	))
+
+	require.ErrorIs(t, out.err, failure)
+	require.ErrorContains(t, out.err, "p/a: cleanup failed: check broke")
+	assert.Equal(t, pipeline.StatusFailed, out.state.Element("p/a").Status)
+	assert.Equal(t, pipeline.StatusNotReached, out.state.Element("p/b").Status)
+}
+
+// A DrainOnStop group refuses a skip, but a failure joined with one is a
+// failure like any other, and keeps its own error.
+func TestSkip_JoinedWithAFailureInADrainOnStopGroupFailsWithIt(t *testing.T) {
+	t.Parallel()
+
+	failure := errors.New("real failure")
+
+	out := runPlan(t, t.Context(), mustPlan(t,
+		pipeline.Group("g",
+			pipeline.Effect("signal", signals(joinedSkip(failure, pipeline.ErrSkipGroup))).Timeout(time.Minute),
+			pipeline.Effect("next", ok()).Timeout(time.Minute),
+		).DrainOnStop(),
+	))
+
+	require.ErrorIs(t, out.err, failure)
+	require.ErrorContains(t, out.err, "p/g/signal: cleanup failed: real failure")
+	assert.NotContains(t, out.err.Error(), "DrainOnStop")
+	assert.Equal(t, []string{
+		"group.started p/g",
+		"step.started p/g/signal",
+		"step.running p/g/signal",
+		"step.finished p/g/signal failed",
+		"group.finished p/g failed",
+	}, trace(out.events))
+}
+
+// alreadyDoneError is an error type that says it is ErrSkipRun through an Is
+// method, as errors.Is allows.
+type alreadyDoneError struct{}
+
+func (alreadyDoneError) Error() string { return "already done" }
+
+func (alreadyDoneError) Is(target error) bool { return target == pipeline.ErrSkipRun }
+
+func TestSkip_AnErrorWhoseIsMethodSaysSoSkips(t *testing.T) {
+	t.Parallel()
+
+	out := runPlan(t, t.Context(), mustPlan(t,
+		pipeline.Effect("signal", signals(alreadyDoneError{})),
+		pipeline.Effect("after", ok()),
+	))
+
+	require.NoError(t, out.err)
+	assert.Equal(t, pipeline.SkipRun, out.state.Element("p/signal").Skip)
+	assert.Equal(t, "skipped/run-skipped", statuses(out.state, "p/after")["p/after"])
+}
