@@ -45,6 +45,10 @@ type FollowOptions struct {
 	// Poll is how often to look for new events. Zero means
 	// [DefaultFollowPoll].
 	Poll time.Duration
+	// FlushTimeout is how long Follow waits in all, before it returns, for
+	// observers that are a [Flusher] to catch up. Zero means
+	// [DefaultFlushTimeout]; less than zero means it does not wait.
+	FlushTimeout time.Duration
 }
 
 // Follow delivers the events in the journal file named by journal to the
@@ -72,7 +76,9 @@ type FollowOptions struct {
 // With KeepFollowing set, the first two cases wait for another attempt
 // instead.
 //
-// A panic in an observer ends Follow with an error.
+// A panic in an observer ends Follow with an error. Before it returns,
+// Follow waits for observers that are a [Flusher], such as an
+// [AsyncObserver], to deliver what they were given, even when ctx is done.
 func Follow(ctx context.Context, journal string, opts FollowOptions, observers ...Observer) (*State, error) {
 	f := &follower{
 		reader:    journalReader{path: journal},
@@ -83,6 +89,13 @@ func Follow(ctx context.Context, journal string, opts FollowOptions, observers .
 	}
 
 	err := f.run(ctx)
+
+	timeout := opts.FlushTimeout
+	if timeout == 0 {
+		timeout = DefaultFlushTimeout
+	}
+
+	flushObservers(ctx, observers, timeout)
 
 	f.state.LastSeq = f.seq
 	f.state.Live = f.locked(journal)

@@ -80,6 +80,10 @@ type Result struct {
 // The Result is nil when Run refuses the journal, or fails before an attempt
 // has started. Once an attempt has started, Run returns its Result whatever
 // the error, and its Outcome says how the attempt ended.
+//
+// Before it returns, Run waits for observers that are a [Flusher], such as an
+// [AsyncObserver], to deliver the events they were given, for up to
+// [DefaultFlushTimeout] or what [WithFlushTimeout] sets.
 func Run(ctx context.Context, plan *Plan, j *Journal, opts ...Option) (*Result, error) {
 	return attempt(ctx, plan, j, opts, false)
 }
@@ -92,18 +96,27 @@ func attempt(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollbac
 		return nil, err
 	}
 
+	cfg := newConfig(opts)
+
 	if err := j.begin(); err != nil {
 		return nil, err
 	}
-	defer j.end()
 
-	return attemptHeld(ctx, plan, j, opts, rollback)
+	res, err := func() (*Result, error) {
+		defer j.end()
+
+		return attemptHeld(ctx, plan, j, cfg, rollback)
+	}()
+
+	// Observers catch up once the journal is free, so a slow one holds back
+	// only this caller.
+	flushObservers(ctx, cfg.observers, cfg.flushTimeout)
+
+	return res, err
 }
 
 // attemptHeld is attempt, once j is held for it.
-func attemptHeld(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollback bool) (*Result, error) {
-	cfg := newConfig(opts)
-
+func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, rollback bool) (*Result, error) {
 	in, err := newInputs(cfg.inputs)
 	if err != nil {
 		return nil, err

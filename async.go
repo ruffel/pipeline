@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // DefaultChatterLimit is how many output, message, custom and retry events an
@@ -31,21 +32,28 @@ const DefaultChatterLimit = 1024
 // for the same step and key.
 //
 // A panic in the wrapped observer stops delivery; [AsyncObserver.Err] reports
-// it. Call [AsyncObserver.Close] when the run has finished.
+// it.
+//
+// [Run], [Rollback] and [Follow] call [AsyncObserver.Flush] before they
+// return, so the run's last events have been delivered by then, and one
+// AsyncObserver can serve several runs in turn. Delivery runs on a goroutine
+// only while events are waiting, so an AsyncObserver that is never closed
+// holds nothing once it is idle. [AsyncObserver.Close] is for when it should
+// take no more events.
 type AsyncObserver struct {
 	next  Observer
 	limit int
 
 	mu       sync.Mutex
-	wake     *sync.Cond
 	pending  *list.List               // of queued, in delivery order
 	chatter  []*list.Element          // chatter in pending, oldest first
 	progress map[string]*list.Element // latest progress in pending, by step and key
 	dropped  int                      // chatter dropped since the last notice
 	closed   bool
 	err      error
-
-	done chan struct{}
+	// idle is closed when the delivery goroutine has nothing left to do and
+	// ends. It is nil while no goroutine is running.
+	idle chan struct{}
 }
 
 type queued struct {
@@ -53,26 +61,20 @@ type queued struct {
 	event Event
 }
 
-// NewAsyncObserver starts delivering events to next on a new goroutine.
-// chatterLimit caps waiting output, message, custom and retry events; zero
-// or less means [DefaultChatterLimit].
+// NewAsyncObserver returns an observer that delivers events to next on a
+// goroutine of its own. chatterLimit caps waiting output, message, custom and
+// retry events; zero or less means [DefaultChatterLimit].
 func NewAsyncObserver(next Observer, chatterLimit int) *AsyncObserver {
 	if chatterLimit <= 0 {
 		chatterLimit = DefaultChatterLimit
 	}
 
-	a := &AsyncObserver{
+	return &AsyncObserver{
 		next:     next,
 		limit:    chatterLimit,
 		pending:  list.New(),
 		progress: map[string]*list.Element{},
-		done:     make(chan struct{}),
 	}
-	a.wake = sync.NewCond(&a.mu)
-
-	go a.loop()
-
-	return a
 }
 
 // OnEvent implements [Observer]. It queues e and returns at once. Events
@@ -107,7 +109,32 @@ func (a *AsyncObserver) OnEvent(ctx context.Context, e Event) {
 		a.pending.PushBack(item)
 	}
 
-	a.wake.Signal()
+	if a.idle == nil {
+		a.idle = make(chan struct{})
+
+		go a.loop()
+	}
+}
+
+// Flush waits until every event queued has been delivered, or ctx is done.
+// It returns ctx's error if the wrapped observer did not catch up in time;
+// delivery then carries on in the background. The observer keeps taking
+// events after a Flush.
+func (a *AsyncObserver) Flush(ctx context.Context) error {
+	a.mu.Lock()
+	idle := a.idle
+	a.mu.Unlock()
+
+	if idle == nil {
+		return nil
+	}
+
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Close stops accepting events and waits until those queued have been
@@ -116,15 +143,9 @@ func (a *AsyncObserver) OnEvent(ctx context.Context, e Event) {
 func (a *AsyncObserver) Close(ctx context.Context) error {
 	a.mu.Lock()
 	a.closed = true
-	a.wake.Signal()
 	a.mu.Unlock()
 
-	select {
-	case <-a.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return a.Flush(ctx)
 }
 
 // Err returns the panic that stopped delivery, if the wrapped observer
@@ -136,9 +157,8 @@ func (a *AsyncObserver) Err() error {
 	return a.err
 }
 
+// loop delivers queued events until there are none left.
 func (a *AsyncObserver) loop() {
-	defer close(a.done)
-
 	for {
 		item, notice, ok := a.take()
 		if !ok {
@@ -151,30 +171,28 @@ func (a *AsyncObserver) loop() {
 				Message: fmt.Sprintf("observer fell behind: %d output and message events were dropped", notice),
 			}
 
+			// After a panic the queue is empty, and take ends the loop.
 			if !a.deliver(item.ctx, warning) {
-				return
+				continue
 			}
 		}
 
-		if !a.deliver(item.ctx, item.event) {
-			return
-		}
+		a.deliver(item.ctx, item.event)
 	}
 }
 
-// take waits for the next event, and returns it with the number of chatter
-// events dropped since the last notice. It reports false once closed and
-// drained.
+// take returns the next event with the number of chatter events dropped
+// since the last notice. When the queue is empty it reports false, and the
+// loop ends: the next event starts another.
 func (a *AsyncObserver) take() (*queued, int, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	for a.pending.Len() == 0 && !a.closed {
-		a.wake.Wait()
-	}
-
 	front := a.pending.Front()
 	if front == nil {
+		close(a.idle)
+		a.idle = nil
+
 		return nil, 0, false
 	}
 
@@ -224,4 +242,29 @@ func (a *AsyncObserver) deliver(ctx context.Context, e Event) bool {
 	a.mu.Unlock()
 
 	return false
+}
+
+// flushObservers calls Flush on each observer that is a [Flusher], and waits
+// for them all for up to timeout, however ctx ends. A timeout below zero
+// means not to wait.
+func flushObservers(ctx context.Context, observers []Observer, timeout time.Duration) {
+	if timeout < 0 {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+
+	for _, o := range observers {
+		if f, ok := o.(Flusher); ok {
+			flush(ctx, f)
+		}
+	}
+}
+
+// flush calls f.Flush, ignoring its error and recovering a panic in it.
+func flush(ctx context.Context, f Flusher) {
+	defer func() { _ = recover() }()
+
+	_ = f.Flush(ctx)
 }

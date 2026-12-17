@@ -45,3 +45,27 @@ func TestPopChatter_ClearsTheSlot(t *testing.T) {
 	assert.Nil(t, backing[0], "the popped slot no longer references its element")
 	assert.Len(t, a.chatter, 1)
 }
+
+// An idle AsyncObserver has no delivery goroutine, so one that is never
+// closed leaks nothing.
+func TestAsyncObserver_EndsItsGoroutineWhenIdle(t *testing.T) {
+	t.Parallel()
+
+	a := NewAsyncObserver(ObserverFunc(func(context.Context, Event) {}), 0)
+
+	a.mu.Lock()
+	assert.Nil(t, a.idle, "no goroutine before the first event")
+	a.mu.Unlock()
+
+	a.OnEvent(t.Context(), Event{Kind: EventRunStarted})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	require.NoError(t, a.Flush(ctx))
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	assert.Nil(t, a.idle, "the goroutine ended once the queue was empty")
+}
