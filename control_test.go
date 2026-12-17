@@ -147,9 +147,7 @@ func TestRequestStop_StopsARunGracefully(t *testing.T) {
 	assert.Equal(t, pipeline.OutcomeStopped, out.res.Outcome)
 	assert.Zero(t, c.get("b"), "nothing starts after the stop")
 
-	entries, err := os.ReadDir(lr.path + ".control")
-	require.NoError(t, err)
-	assert.Empty(t, entries, "the run took the request")
+	assert.NoDirExists(t, lr.path+".control", "the run took the request, and removed the empty directory")
 }
 
 func TestRequestStop_CancelsARun(t *testing.T) {
@@ -334,11 +332,20 @@ func TestRun_IgnoresRequestsThatAreNotForIt(t *testing.T) {
 	defer func() { _ = j.Close() }()
 
 	// a lets the run take the requests, and a few more looks besides, before
-	// b is due to start.
+	// b is due to start. It notes the directory's mode while the run has it.
+	var mode os.FileMode
+
 	taken := pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 		for {
 			if entries, err := os.ReadDir(dir); err == nil && len(entries) == 0 {
 				time.Sleep(50 * time.Millisecond)
+
+				info, err := os.Stat(dir)
+				if err != nil {
+					return err
+				}
+
+				mode = info.Mode().Perm()
 
 				return nil
 			}
@@ -357,13 +364,89 @@ func TestRun_IgnoresRequestsThatAreNotForIt(t *testing.T) {
 	assert.Equal(t, pipeline.OutcomePassed, res.Outcome)
 	assert.Equal(t, 1, c.get("b"))
 
-	info, err := os.Stat(dir)
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+	assert.Equal(t, os.FileMode(0o700), mode, "made private")
+	assert.NoDirExists(t, dir, "removed once empty")
+}
 
-	entries, err := os.ReadDir(dir)
+// A run that was asked nothing leaves no control directory behind.
+func TestRun_RemovesTheControlDirectory(t *testing.T) {
+	t.Parallel()
+
+	for _, rollback := range []bool{false, true} {
+		path := journalPath(t)
+
+		j, err := pipeline.OpenJournal(path)
+		require.NoError(t, err)
+
+		plan := mustPlan(t, pipeline.Effect("a", ok()))
+
+		_, err = pipeline.Run(t.Context(), plan, j)
+		require.NoError(t, err)
+		assert.NoDirExists(t, path+".control")
+
+		if rollback {
+			_, err = pipeline.Rollback(t.Context(), plan, j)
+			require.NoError(t, err)
+			assert.NoDirExists(t, path+".control")
+		}
+
+		require.NoError(t, j.Close())
+	}
+}
+
+// A request left in the control directory keeps it: it is never emptied.
+func TestRun_KeepsAControlDirectoryThatIsNotEmpty(t *testing.T) {
+	t.Parallel()
+
+	path := journalPath(t)
+	dir := path + ".control"
+	left := filepath.Join(dir, ".stop.r-next-123")
+
+	j, err := pipeline.OpenJournal(path)
 	require.NoError(t, err)
-	assert.Empty(t, entries)
+
+	defer func() { _ = j.Close() }()
+
+	// A request still being written, as the attempt ends.
+	write := pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
+		return os.WriteFile(left, []byte(`{}`), 0o600)
+	})
+
+	_, err = pipeline.Run(t.Context(), mustPlan(t, pipeline.Effect("a", write)), j)
+	require.NoError(t, err)
+
+	assert.FileExists(t, left)
+}
+
+// A symlink put in the control directory's place during a run is neither
+// followed nor removed.
+func TestRun_LeavesASymlinkInPlaceOfTheControlDirectory(t *testing.T) {
+	t.Parallel()
+
+	path := journalPath(t)
+	dir := path + ".control"
+	target := t.TempDir()
+
+	j, err := pipeline.OpenJournal(path)
+	require.NoError(t, err)
+
+	defer func() { _ = j.Close() }()
+
+	swap := pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
+		if err := os.Remove(dir); err != nil {
+			return err
+		}
+
+		return os.Symlink(target, dir)
+	})
+
+	_, err = pipeline.Run(t.Context(), mustPlan(t, pipeline.Effect("a", swap)), j)
+	require.NoError(t, err)
+
+	info, err := os.Lstat(dir)
+	require.NoError(t, err)
+	assert.Equal(t, os.ModeSymlink, info.Mode().Type(), "the symlink is left")
+	assert.DirExists(t, target, "its target is left")
 }
 
 func TestRun_RefusesAControlPathThatIsNotADirectory(t *testing.T) {
@@ -437,9 +520,7 @@ func TestApprove_ReleasesAWaitingGate(t *testing.T) {
 	assert.Equal(t, "alice", released[0].Who)
 	assert.Equal(t, uid(), released[0].UID)
 
-	entries, err := os.ReadDir(lr.path + ".control")
-	require.NoError(t, err)
-	assert.Empty(t, entries, "the run took the approval")
+	assert.NoDirExists(t, lr.path+".control", "the run took the approval, and removed the empty directory")
 }
 
 func TestApprove_ErrGateNotWaiting(t *testing.T) {
