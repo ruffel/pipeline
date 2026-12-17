@@ -97,12 +97,12 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error
 		return errors.New("already published: roll it back, or use a new journal to publish again")
 	case errors.Is(err, pipeline.ErrRollbackUnfinished):
 		return errors.New("a rollback has not finished: run rollback again")
-	case errors.Is(err, pipeline.ErrStopped):
-		return errors.New("stopped: run again to resume")
-	case res != nil:
-		return errors.New("failed: fix the cause and run again to resume, or roll back")
-	default:
+	case res == nil:
 		return err // refused before anything ran: a changed plan, or a busy journal
+	case res.Outcome == pipeline.OutcomeStopped, res.Outcome == pipeline.OutcomeCancelled:
+		return fmt.Errorf("%s: run again to resume: %w", res.Outcome, err)
+	default:
+		return fmt.Errorf("failed: fix the cause and run again to resume, or roll back: %w", err)
 	}
 }
 

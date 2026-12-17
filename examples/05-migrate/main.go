@@ -126,12 +126,12 @@ func run(args []string) error {
 		return errors.New("a rollback has not finished; run rollback again first")
 	case errors.Is(err, pipeline.ErrInputsChanged):
 		return fmt.Errorf("%s is a migration of another database; use its -state", o.journal)
-	case errors.Is(err, pipeline.ErrStopped):
-		return errors.New("stopped; run again to carry on, or roll back")
-	case res != nil:
-		return errors.New("failed; fix the cause and run again to carry on, or roll back")
+	case res == nil:
+		return err // refused before anything ran
+	case res.Outcome == pipeline.OutcomeStopped, res.Outcome == pipeline.OutcomeCancelled:
+		return fmt.Errorf("%s; run again to carry on, or roll back: %w", res.Outcome, err)
 	default:
-		return err
+		return fmt.Errorf("failed; fix the cause and run again to carry on, or roll back: %w", err)
 	}
 }
 
@@ -144,7 +144,7 @@ func rollback(args []string) error {
 
 	res, err := attempt(o, faults{}, pipeline.Rollback)
 	if err != nil && res != nil {
-		return errors.New("the rollback did not finish; run rollback again to carry on")
+		return fmt.Errorf("the rollback did not finish; run rollback again to carry on: %w", err)
 	}
 
 	return err
