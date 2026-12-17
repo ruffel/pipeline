@@ -193,8 +193,12 @@ func halt(err error) error {
 }
 
 // Inspect replays the journal file named by journal without locking it, so it
-// works while a run is writing the journal, from this or any other process. A
-// journal that does not exist yet is an empty state. A journal is a regular
+// works while a run is writing the journal, from this or any other process.
+// When there is no file at the path, Inspect returns an error that matches
+// [ErrNoJournal] and [io/fs.ErrNotExist]; a journal file that is empty, as
+// [OpenJournal] leaves one, is an empty state, with no attempts. A status
+// command can tell the two apart: no journal at a mistyped path is not
+// nothing having run yet. A journal is a regular
 // file: Inspect refuses a path that is a symlink, a named pipe or anything
 // else, as OpenJournal does, rather than follow it or wait on it.
 //
@@ -214,8 +218,8 @@ func Inspect(journal string) (*State, error) {
 	// A line that doesn't decode or doesn't follow the last one is damage,
 	// reported as OpenJournal reports it.
 	_, err := scanJournal(journal, state.addLine)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	if err != nil {
+		return nil, noJournal(err)
 	}
 
 	state.Live = journalLocked(journal)
@@ -227,8 +231,9 @@ func Inspect(journal string) (*State, error) {
 // [Inspect] does, and returns every event in it with the state they replay
 // to. The two come from one reading, so they agree: the state's LastSeq is
 // the last event's, which an Inspect and a separate read of a journal that a
-// run is writing can't promise. A journal that does not exist yet has no
-// events, and an empty state.
+// run is writing can't promise. A journal file that is empty has no events,
+// and an empty state; when there is no file at the path, ReadEvents returns
+// an error that matches [ErrNoJournal], as Inspect does.
 //
 // It is for a tool that wants a run's events as data: a report, or a status
 // that shows what the state does not keep, such as messages and output. The
@@ -257,8 +262,8 @@ func ReadEvents(journal string) ([]Event, *State, error) {
 
 		return nil
 	})
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, nil, err
+	if err != nil {
+		return nil, nil, noJournal(err)
 	}
 
 	state.Live = journalLocked(journal)

@@ -374,7 +374,8 @@ Nobody wrote a reverse plan. `Rollback` reads the journal, and:
   `Check` found already done when it was first reached was never run, so it is
   left alone: a rollback undoes what the operation did, and nothing else. That
   is why this one started from nothing. Rolling back the operation before it,
-  which wrote no files, removes none.
+  which wrote no files, is refused with `ErrNothingToRollBack`: there is
+  nothing to roll back, and nothing is written to the journal.
 - **A step with no `Undo` is reported and stays done.** The rollback carries
   on, and still passes. Mark a step `Irreversible()` if a rollback must not
   go back past it.
@@ -448,24 +449,38 @@ func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) 
 	defer j.Close()
 
 	_, err = pipeline.Rollback(ctx, plan, j, pipeline.WithObservers(view))
+	if errors.Is(err, pipeline.ErrNothingToRollBack) {
+		return errors.New("nothing to roll back: nothing was published, or it has been rolled back")
+	}
 
 	return err // if an Undo failed, rollback again carries on from it
 }
 ```
 
+`rollback` tells the operator when there is nothing to undo. `Rollback`
+refuses, with `ErrNothingToRollBack`, a journal with no attempts, or one
+whose attempts ran no step that hasn't been undone since, and writes nothing
+to it.
+
 `status` needs no plan and no lock. `Inspect` reads the journal, even while a
 run is writing it, and `DescribeState` renders what it finds: every attempt,
 the plan with where each group and step stands, the warnings, and what to do
-next:
+next. No journal at the path is not the same as nothing having run yet: a
+mistyped path, or the wrong directory, gets an error that matches
+`ErrNoJournal`, and `status` says so:
 
 ```go
 func status() error {
 	st, err := pipeline.Inspect(journal)
-	if err != nil {
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return fmt.Errorf("no journal at %s: nothing has been published from here", journal)
+	case err != nil:
 		return err
 	}
 
-	fmt.Print(pipeline.DescribeState(st))
+	fmt.Print(pipeline.DescribeState(st)) // "nothing has run yet" for an empty journal
 
 	return nil
 }
@@ -986,7 +1001,11 @@ func Install(ctx context.Context, journal string, hosts []string, password strin
 // password given now.
 func load(journal string, password pipeline.Secret) (inputs, bool, error) {
 	st, err := pipeline.Inspect(journal)
-	if err != nil {
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return inputs{Password: password}, false, nil // a first run
+	case err != nil:
 		return inputs{}, false, err
 	}
 
@@ -1002,8 +1021,10 @@ func load(journal string, password pipeline.Secret) (inputs, bool, error) {
 `run` builds the plan with `newPlan` and runs it, as above. The hosts come
 back from the journal, so the plan has the same steps with the same names.
 The password comes back empty, and is the one given now. A journal that
-doesn't exist yet, or has no attempts, has no inputs to read: `found` is
-false, and `Install` uses what it was given.
+doesn't exist yet is a first run: `Inspect` returns an error that matches
+`ErrNoJournal`, and `load` finds no inputs. One that exists and has no
+attempts has none to read either. Either way `found` is false, and `Install`
+uses what it was given.
 
 ### Changing an input
 
@@ -1077,6 +1098,14 @@ Any process can read the journal while a run writes it:
   outcome.
 - **`Inspect`** replays it into a `State`: every attempt, and where each
   element stands.
+
+When there is no journal file at the path, `Inspect`, `ReadEvents` and
+`Follow` return an error that matches `ErrNoJournal`, and `fs.ErrNotExist`
+too, while a journal that exists and is empty, as `OpenJournal` leaves one,
+is an empty `State` with no attempts. `Follow` with `KeepFollowing` waits
+for the journal to appear instead. `Approve` and `RequestStop` return
+`ErrNotRunning` either way, matching `ErrNoJournal` too when there is no
+journal.
 
 A viewer often needs something the plan does not say before any step has
 reported, such as the layout of the cluster it is to draw. `WithRunData` records

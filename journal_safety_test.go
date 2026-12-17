@@ -3,6 +3,7 @@
 package pipeline_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -189,21 +190,43 @@ func TestOpenJournal_CreatesAMissingJournalPrivate(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o600), mode(t, path))
 }
 
-func TestInspect_AMissingJournalIsStillAnEmptyState(t *testing.T) {
+// No journal at a path is not a journal that nothing has run on yet: the
+// readers say which, and create nothing.
+func TestInspect_AMissingJournalIsNotAnEmptyOne(t *testing.T) {
 	t.Parallel()
 
 	path := journalPath(t)
 
 	state, err := pipeline.Inspect(path)
-	require.NoError(t, err)
-	assert.Empty(t, state.Attempts)
-	assert.False(t, state.Live)
+	require.ErrorIs(t, err, pipeline.ErrNoJournal)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	assert.Nil(t, state)
 
 	events, state, err := pipeline.ReadEvents(path)
+	require.ErrorIs(t, err, pipeline.ErrNoJournal)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	assert.Nil(t, events)
+	assert.Nil(t, state)
+
+	_, err = pipeline.Inspect(filepath.Join(path, "below", "a.journal"))
+	require.ErrorIs(t, err, pipeline.ErrNoJournal, "nor is its directory")
+
+	assert.NoFileExists(t, path)
+
+	j, err := pipeline.OpenJournal(path)
+	require.NoError(t, err)
+	require.NoError(t, j.Close())
+
+	state, err = pipeline.Inspect(path)
+	require.NoError(t, err, "an empty journal is an empty state")
+	assert.Empty(t, state.Attempts)
+	assert.False(t, state.Live)
+	assert.Equal(t, "nothing has run yet\n", pipeline.DescribeState(state))
+
+	events, state, err = pipeline.ReadEvents(path)
 	require.NoError(t, err)
 	assert.Empty(t, events)
 	assert.Empty(t, state.Attempts)
-	assert.NoFileExists(t, path)
 }
 
 // The readers refuse what OpenJournal refuses, rather than follow a symlink

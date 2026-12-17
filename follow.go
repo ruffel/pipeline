@@ -66,15 +66,18 @@ type FollowOptions struct {
 // Its error is:
 //
 //   - nil, when it has delivered the end of the latest attempt and no process
-//     holds the journal. A journal with no attempts, or none yet, counts.
+//     holds the journal. A journal file with no attempts, or none yet, counts.
+//   - an error that matches [ErrNoJournal] and [io/fs.ErrNotExist], when
+//     there has been no journal file at the path while Follow looked, and no
+//     process holds one there.
 //   - [ErrRunnerGone], when the latest attempt never finished and no process
 //     holds the journal. Everything written has been delivered.
 //   - the context's error, when ctx is done.
 //   - [ErrJournalCorrupt], for a journal that is damaged, or
 //     [ErrJournalTooNew], for one a newer release wrote.
 //
-// With KeepFollowing set, the first two cases wait for another attempt
-// instead.
+// With KeepFollowing set, the first three cases wait for another attempt
+// instead: a viewer started before the run waits for its journal to appear.
 //
 // A panic in an observer ends Follow with an error. Before it returns,
 // Follow waits for observers that are a [Flusher], such as an
@@ -118,6 +121,9 @@ type follower struct {
 	// attempt has started and not finished.
 	seq  int64
 	open bool
+	// missing is the error that found no journal file at the path, as long
+	// as none has been found there.
+	missing error
 	// state is the journal replayed so far.
 	state *State
 }
@@ -146,6 +152,8 @@ func (f *follower) run(ctx context.Context) error {
 			continue
 		case next == followEnd && f.open:
 			return ErrRunnerGone
+		case next == followEnd && f.missing != nil:
+			return noJournal(f.missing)
 		case next == followEnd:
 			return nil
 		}
@@ -193,8 +201,9 @@ func (f *follower) afterRead(ctx context.Context) (int, error) {
 }
 
 // read delivers the complete events written since the last read. A journal
-// that does not exist yet has none. It returns the context's error as soon
-// as the context is done, leaving the rest unread.
+// that does not exist yet has none: missing says so, until one does. It
+// returns the context's error as soon as the context is done, leaving the
+// rest unread.
 func (f *follower) read(ctx context.Context) error {
 	err := f.reader.next(func(line []byte) error {
 		if err := ctx.Err(); err != nil {
@@ -235,8 +244,15 @@ func (f *follower) read(ctx context.Context) error {
 		return f.deliver(ctx, e)
 	})
 
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if f.seq == 0 {
+			f.missing = err
+		}
+	case err != nil:
 		return err
+	default:
+		f.missing = nil
 	}
 
 	return ctx.Err()

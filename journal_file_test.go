@@ -121,13 +121,16 @@ func TestInspect_ReadsWithoutTheLockAndReportsAWriter(t *testing.T) {
 
 	path := journalPath(t)
 
-	state, err := pipeline.Inspect(path)
-	require.NoError(t, err, "a journal that doesn't exist yet is an empty state")
-	assert.Empty(t, state.Attempts)
-	assert.False(t, state.Live)
+	_, err := pipeline.Inspect(path)
+	require.ErrorIs(t, err, pipeline.ErrNoJournal, "a journal that doesn't exist yet")
 
 	j, err := pipeline.OpenJournal(path)
 	require.NoError(t, err)
+
+	state, err := pipeline.Inspect(path)
+	require.NoError(t, err, "a journal that is empty is an empty state")
+	assert.Empty(t, state.Attempts)
+	assert.True(t, state.Live)
 
 	_, err = pipeline.Run(t.Context(), mustPlan(t, pipeline.Effect("a", ok())), j)
 	require.NoError(t, err)
@@ -589,8 +592,15 @@ func TestReadEvents_ReadsWhatARunHasWrittenSoFar(t *testing.T) {
 
 	path := journalPath(t)
 
+	_, _, err := pipeline.ReadEvents(path)
+	require.ErrorIs(t, err, pipeline.ErrNoJournal, "a journal that doesn't exist yet")
+
+	created, err := pipeline.OpenJournal(path)
+	require.NoError(t, err)
+	require.NoError(t, created.Close())
+
 	events, state, err := pipeline.ReadEvents(path)
-	require.NoError(t, err, "a journal that doesn't exist yet has no events")
+	require.NoError(t, err, "a journal that is empty has no events")
 	assert.Empty(t, events)
 	assert.Empty(t, state.Attempts)
 	assert.False(t, state.Live)
