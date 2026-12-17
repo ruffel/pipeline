@@ -500,7 +500,9 @@ func (o *Observer) item(e pipeline.Event) {
 		icon = o.muted("?")
 	}
 
-	o.detail(e.Path, icon+" "+e.Item+dash(e.Message), false)
+	// The ID is kept on one line, so it can't be taken for its message's
+	// lines, which are written one per line under the step.
+	o.detail(e.Path, icon+" "+oneLine(e.Item)+dash(e.Message), false)
 }
 
 // output writes a line a step printed: as it is in a sequential group, so it

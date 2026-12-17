@@ -360,7 +360,9 @@ func detailText(e Event) string {
 
 		return e.Message
 	case EventItem:
-		return fmt.Sprintf("%s %s%s", e.Item, e.ItemStatus, dash(e.Message))
+		// The ID is kept on one line, so it can't be taken for its
+		// message's lines, which are written one per line.
+		return fmt.Sprintf("%s %s%s", oneLine(e.Item), e.ItemStatus, dash(e.Message))
 	case EventCustom:
 		return fmt.Sprintf("[%s] %s", e.Type, e.Data)
 	case EventStepRetry:

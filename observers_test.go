@@ -547,6 +547,28 @@ func TestPlainObserver_KeepsAWarnedItemOnOneLine(t *testing.T) {
 `, lastLines(buf.String(), 2))
 }
 
+// A live item's ID is kept on one line too, while its message's lines are
+// written one per line, as other details' are.
+func TestPlainObserver_KeepsALiveItemOnOneLine(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	obs := pipeline.NewPlainObserver(&buf)
+
+	for _, e := range []pipeline.Event{
+		{Kind: pipeline.EventRunStarted, Path: "p"},
+		{Kind: pipeline.EventItem, Path: "p/a", Item: "first\nsecond", ItemStatus: pipeline.ItemPassed, Message: "a\nb"},
+	} {
+		obs.OnEvent(t.Context(), e)
+	}
+
+	assert.Equal(t, `▶ p
+    │ a: first; second passed — a
+    │ a: b
+`, buf.String())
+}
+
 // An item's warning is listed where its latest result put it: one that
 // warns again moves after those recorded since, and those of many items
 // that warn and then pass are all gone.
