@@ -195,14 +195,8 @@ func (r *runner) undo(ctx context.Context, n *node) error {
 		return err
 	}
 
-	uctx := ctx
-
-	if n.timeout > 0 {
-		var cancel context.CancelFunc
-
-		uctx, cancel = context.WithTimeout(ctx, n.timeout)
-		defer cancel()
-	}
+	uctx, cancel := r.withTimeout(ctx, n.timeout)
+	defer cancel()
 
 	sc := &StepContext{r: r, n: n}
 	err := safely(func() error { return undoer.Undo(uctx, sc) })

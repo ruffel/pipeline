@@ -73,7 +73,8 @@ func newStepConfig(tb testing.TB, opts []StepOption) stepConfig {
 	return cfg
 }
 
-// StepRun is what one step did when [RunStep] ran it.
+// StepRun is what one step did when [RunStep] ran it, or what a rollback
+// did to it when [RunUndo] undid it.
 type StepRun struct {
 	// Path is the step's path.
 	Path string
@@ -114,21 +115,11 @@ func runOn(tb testing.TB, cfg stepConfig, plan *pipeline.Plan, path string, j *p
 
 	_, runErr := pipeline.Run(cfg.ctx, plan, j, cfg.opts...)
 
-	events, err := j.Events()
-	if err != nil {
-		tb.Fatalf("pipelinetest: %v", err)
-	}
+	r, events := replayed(tb, path, runErr, j)
 
-	state, err := pipeline.Replay(events)
-	if err != nil {
-		tb.Fatalf("pipelinetest: %v", err)
-	}
-
-	if el := state.Element(path); el.Status == pipeline.StatusNotReached {
+	if r.Element().Status == pipeline.StatusNotReached {
 		tb.Fatalf("pipelinetest: %s was not run: %v", path, runErr)
 	}
-
-	r := &StepRun{Path: path, Err: runErr, Journal: j, state: state}
 
 	for _, e := range events {
 		if e.Path == path {
@@ -137,6 +128,24 @@ func runOn(tb testing.TB, cfg stepConfig, plan *pipeline.Plan, path string, j *p
 	}
 
 	return r
+}
+
+// replayed returns the step at path as j now has it, with err as its error
+// and no events yet, and j's events.
+func replayed(tb testing.TB, path string, err error, j *pipeline.Journal) (*StepRun, []pipeline.Event) {
+	tb.Helper()
+
+	events, jerr := j.Events()
+	if jerr != nil {
+		tb.Fatalf("pipelinetest: %v", jerr)
+	}
+
+	state, jerr := pipeline.Replay(events)
+	if jerr != nil {
+		tb.Fatalf("pipelinetest: %v", jerr)
+	}
+
+	return &StepRun{Path: path, Err: err, Journal: j, state: state}, events
 }
 
 // Element returns where the step stands: its status, reason and error.

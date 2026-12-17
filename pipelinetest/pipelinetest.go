@@ -1,7 +1,7 @@
 // Package pipelinetest helps test plans and steps built with pipeline: it runs
-// one step on its own, checks that a step survives a crash, simulates a crash
-// at any point of a run, controls the clock, and renders a journal compactly
-// for assertions.
+// one step on its own, and its Undo, checks that a step and its Undo survive
+// a crash, simulates a crash at any point of a run, controls the clock, and
+// renders a journal compactly for assertions.
 //
 // [RunStep] tests one step without its plan. It runs the step as a real run
 // would, Check before Run, and returns what the step recorded:
@@ -24,6 +24,12 @@
 //	}, func(sys *fakeNode) pipeline.StepNode {
 //		return pipeline.Effect("packages", installStep(sys))
 //	})
+//
+// [RunUndo] and [CheckUndoIdempotent] do the same for a step's Undo. RunUndo
+// runs the step and rolls it back, and returns what the Undo did.
+// CheckUndoIdempotent crashes the rollback after each event the Undo writes,
+// and the run just as Run is called, and checks that a rollback after the
+// restart still passes.
 //
 // A crash is simulated by a journal that stops accepting writes right after
 // a chosen event is stored. The run then stops at its next write, exactly as
@@ -63,12 +69,14 @@ package pipelinetest
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/internal/clockhook"
 	"github.com/ruffel/pipeline/internal/journalhook"
 )
 
@@ -184,8 +192,13 @@ func matches(e pipeline.Event, p Point) bool {
 }
 
 // FakeClock is a [pipeline.Clock] that only moves when told to. Retry
-// backoffs wait on it, so a test advances past them instead of sleeping.
-// Per-try timeouts use real time, because they are context deadlines.
+// backoffs, gate timeouts and step timeouts wait on it, so a test advances
+// past them instead of sleeping.
+//
+// A step timed on a FakeClock finds its context ends, with
+// [context.DeadlineExceeded], once the clock has been advanced past its
+// timeout, and not before, however long it really takes. Its context has no
+// deadline of its own, since the clock's time is not the real one.
 type FakeClock struct {
 	mu      sync.Mutex
 	now     time.Time
@@ -252,12 +265,31 @@ func (c *FakeClock) Advance(d time.Duration) {
 }
 
 // Waiters returns how many waits have not fallen due, so a test can tell
-// when a step has started its backoff.
+// when a step has started its backoff. A step with a timeout has a wait
+// for it while each try, or its Undo, runs.
 func (c *FakeClock) Waiters() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	return len(c.waiters)
+}
+
+// release forgets the wait that returned ch, if it has not fallen due.
+func (c *FakeClock) release(ch <-chan time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.waiters = slices.DeleteFunc(c.waiters, func(w waiter) bool { return w.ch == ch })
+}
+
+// A step's timeout is a wait the run gives up once the try ends: see the
+// internal clockhook package.
+func init() { //nolint:gochecknoinits // The only way to reach a FakeClock without exporting the hook.
+	clockhook.Release = func(clock any, ch <-chan time.Time) {
+		if c, ok := clock.(*FakeClock); ok {
+			c.release(ch)
+		}
+	}
 }
 
 // Trace renders a journal's lifecycle events as "kind path [outcome[/reason]]"

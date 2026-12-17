@@ -361,7 +361,7 @@ func (s StepNode) Retry(n int, backoff time.Duration) StepNode {
 // it runs on. When it does return, the try has failed with a timeout,
 // whatever it returns, because a step that took too long has not done what
 // the plan allowed for. A step that returns after a cancel has failed in the
-// same way.
+// same way. The timeout is timed on the run's [Clock].
 func (s StepNode) Timeout(d time.Duration) StepNode {
 	s.timeout = d
 

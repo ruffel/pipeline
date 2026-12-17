@@ -7,7 +7,10 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/ruffel/pipeline/internal/clockhook"
 )
 
 // step runs a step's tries: Check, then Run if the work isn't done. A fresh
@@ -244,14 +247,8 @@ func (r *runner) untried(n *node) {
 // try runs one Check and, if the work isn't done, Run, within the step's
 // timeout. It reports whether Check found the work done.
 func (r *runner) try(ctx context.Context, n *node, sc *StepContext, ranOnce *bool) (bool, error) {
-	tctx := ctx
-
-	if n.timeout > 0 {
-		var cancel context.CancelFunc
-
-		tctx, cancel = context.WithTimeout(ctx, n.timeout)
-		defer cancel()
-	}
+	tctx, cancel := r.withTimeout(ctx, n.timeout)
+	defer cancel()
 
 	done, err := r.checkAndRun(tctx, n, sc, ranOnce)
 	if late := returnedLate(ctx, tctx, n.timeout, err); late != nil {
@@ -267,6 +264,146 @@ func (r *runner) try(ctx context.Context, n *node, sc *StepContext, ranOnce *boo
 	}
 
 	return done, err
+}
+
+// withTimeout bounds ctx by a step's timeout, if it has one, timed on the
+// run's clock. Cancel releases the timer.
+//
+// The system clock times it with [context.WithTimeout], so the step sees its
+// deadline. Another clock, such as a test's fake, has its own idea of time,
+// so the context it gives has no deadline of its own, and ends once the
+// clock reads the timeout's end. Either way, a step that outlives its timeout finds its
+// context's Err is [context.DeadlineExceeded].
+func (r *runner) withTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		return ctx, func() {}
+	}
+
+	if _, ok := r.clock.(systemClock); ok {
+		return context.WithTimeout(ctx, timeout)
+	}
+
+	return clockTimeout(ctx, r.clock, timeout)
+}
+
+// clockCtx is a context that ends when its parent does, when its clock
+// reads its deadline or later, or when it is cancelled, whichever comes
+// first. Its Err is then its parent's error, [context.DeadlineExceeded] or
+// [context.Canceled], and [context.Cause] gives its parent's cause,
+// [context.DeadlineExceeded] or [context.Canceled], as for a context made
+// by [context.WithTimeout].
+//
+// Its Err and Done read the clock, so a step that moves the clock past its
+// timeout finds its context has ended at once, and so does the run when
+// the step returns: a timeout is never missed because the goroutine
+// waiting on the clock has yet to run.
+//
+// It wraps a context made by [context.WithCancelCause] from its parent,
+// which gives its Value, its Deadline (its parent's) and its cause, and
+// which it cancels with [context.DeadlineExceeded] when its time is up. Its
+// Done is a channel of its own, closed once its Err is set, so a context
+// derived from it learns that it ended through its Done channel and its
+// Err, as the context package does for any context it did not make, and
+// sees [context.DeadlineExceeded] rather than the inner context's
+// [context.Canceled].
+type clockCtx struct {
+	context.Context //nolint:containedctx // The inner context, for Value, Deadline and the cause.
+
+	cancel   context.CancelCauseFunc
+	clock    Clock
+	deadline time.Time
+	done     chan struct{}
+
+	mu  sync.Mutex
+	err error
+}
+
+// clockTimeout returns a clockCtx that ends once clock has moved on by
+// timeout, and a cancel that ends it, if it has not ended, and releases the
+// clock's wait.
+func clockTimeout(parent context.Context, clock Clock, timeout time.Duration) (context.Context, context.CancelFunc) {
+	inner, cancel := context.WithCancelCause(parent)
+	c := &clockCtx{
+		Context:  inner,
+		cancel:   cancel,
+		clock:    clock,
+		deadline: clock.Now().Add(timeout),
+		done:     make(chan struct{}),
+	}
+	due := clock.After(timeout)
+
+	go func() {
+		select {
+		case <-inner.Done():
+			c.end(nil)
+		case <-due:
+			c.end(context.DeadlineExceeded)
+		case <-c.done:
+		}
+	}()
+
+	return c, func() {
+		c.end(context.Canceled)
+		cancel(context.Canceled)
+
+		if release := clockhook.Release; release != nil {
+			release(clock, due)
+		}
+	}
+}
+
+func (c *clockCtx) Done() <-chan struct{} {
+	c.poll()
+
+	return c.done
+}
+
+func (c *clockCtx) Err() error {
+	c.poll()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.err
+}
+
+// poll ends c if its parent has ended or its clock reads its deadline, so
+// that neither waits on the goroutine to be noticed.
+func (c *clockCtx) poll() {
+	c.mu.Lock()
+	ended := c.err != nil
+	c.mu.Unlock()
+
+	switch {
+	case ended:
+	case c.Context.Err() != nil:
+		c.end(nil)
+	case !c.clock.Now().Before(c.deadline):
+		c.end(context.DeadlineExceeded)
+	}
+}
+
+// end ends c, unless it has ended already: with its parent's error if its
+// parent has ended, and otherwise with err, cancelling the inner context
+// with err as its cause. A nil err only takes its parent's.
+func (c *clockCtx) end(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.err != nil {
+		return
+	}
+
+	if perr := c.Context.Err(); perr != nil {
+		err = perr
+	} else if err == nil {
+		return
+	} else {
+		c.cancel(err)
+	}
+
+	c.err = err
+	close(c.done)
 }
 
 // returnedLate is what a try, or an Undo, fails with when it claimed to

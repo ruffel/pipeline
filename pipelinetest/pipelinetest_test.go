@@ -153,6 +153,60 @@ func TestFakeClock_DrivesBackoffAndTimestamps(t *testing.T) {
 	assert.Equal(t, start.Add(time.Hour), events[len(events)-1].TS)
 }
 
+func TestFakeClock_TimesStepTimeouts(t *testing.T) {
+	t.Parallel()
+
+	clock := pipelinetest.NewFakeClock(time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC))
+	seen := make(chan error, 1)
+
+	plan, err := pipeline.NewPlan("p", pipeline.Effect("wait", pipeline.StepFunc(
+		func(ctx context.Context, _ *pipeline.StepContext) error {
+			<-ctx.Done()
+
+			seen <- ctx.Err()
+
+			return ctx.Err()
+		})).Timeout(time.Hour))
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	began := time.Now()
+
+	go func() {
+		_, err := pipeline.Run(t.Context(), plan, pipeline.MemoryJournal(), pipeline.WithClock(clock))
+		done <- err
+	}()
+
+	// The try's timeout is the clock's one wait: a minute short of it, the
+	// step is still waiting.
+	require.Eventually(t, func() bool { return clock.Waiters() == 1 }, 5*time.Second, time.Millisecond)
+	clock.Advance(59 * time.Minute)
+
+	select {
+	case err := <-seen:
+		t.Fatalf("the step's context ended early: %v", err)
+	case <-time.After(10 * time.Millisecond):
+	}
+
+	clock.Advance(time.Minute)
+
+	require.ErrorIs(t, <-seen, context.DeadlineExceeded)
+	require.ErrorIs(t, <-done, context.DeadlineExceeded)
+	assert.Less(t, time.Since(began), 5*time.Second)
+}
+
+func TestFakeClock_ReleasesATimeoutOnceTheTryEnds(t *testing.T) {
+	t.Parallel()
+
+	clock := pipelinetest.NewFakeClock(time.Unix(0, 0))
+
+	r := pipelinetest.RunStep(t, pipeline.Effect("quick", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return nil })).Timeout(time.Hour),
+		pipelinetest.WithRunOptions(pipeline.WithClock(clock)))
+
+	require.NoError(t, r.Err)
+	assert.Zero(t, clock.Waiters())
+}
+
 func TestFakeClock_AfterZeroFiresAtOnce(t *testing.T) {
 	t.Parallel()
 
@@ -294,4 +348,55 @@ func TestCrashAfter_ResumeFromEveryPoint(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A step that moves the clock past its own timeout and then returns has
+// returned late, however quickly it really did: what the clock reads is
+// what counts, not whether the run has yet noticed its wait fall due.
+func TestFakeClock_ARunThatReturnsPastItsTimeoutTimesOut(t *testing.T) {
+	t.Parallel()
+
+	clock := pipelinetest.NewFakeClock(time.Unix(0, 0))
+
+	r := pipelinetest.RunStep(t, pipeline.Effect("slow", pipeline.StepFunc(
+		func(context.Context, *pipeline.StepContext) error {
+			clock.Advance(2 * time.Hour)
+
+			return nil
+		})).Timeout(time.Hour),
+		pipelinetest.WithRunOptions(pipeline.WithClock(clock)))
+
+	require.ErrorIs(t, r.Err, context.DeadlineExceeded)
+	assert.Equal(t, pipeline.StatusFailed, r.Element().Status)
+}
+
+// slowCheck is a step whose Check uses up its try's time.
+type slowCheck struct {
+	clock *pipelinetest.FakeClock
+	ran   *bool
+}
+
+func (s slowCheck) Check(context.Context, *pipeline.StepContext) (bool, error) {
+	s.clock.Advance(2 * time.Hour)
+
+	return false, nil
+}
+
+func (s slowCheck) Run(context.Context, *pipeline.StepContext) error {
+	*s.ran = true
+
+	return nil
+}
+
+func TestFakeClock_RunNeverStartsAfterCheckUsesUpTheTimeout(t *testing.T) {
+	t.Parallel()
+
+	clock := pipelinetest.NewFakeClock(time.Unix(0, 0))
+	ran := false
+
+	r := pipelinetest.RunStep(t, pipeline.Effect("slow", slowCheck{clock: clock, ran: &ran}).Timeout(time.Hour),
+		pipelinetest.WithRunOptions(pipeline.WithClock(clock)))
+
+	require.ErrorIs(t, r.Err, context.DeadlineExceeded)
+	assert.False(t, ran, "Run started after the try's time was up")
 }
