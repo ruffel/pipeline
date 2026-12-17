@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -522,6 +523,67 @@ func TestPlainObserver_ListsOnlyWarningsThatStand(t *testing.T) {
   ↶ d undone
 ✗ p failed
 `, buf.String())
+}
+
+// A warned item's ID is kept on one line, as its message is, so its warning
+// isn't split across lines.
+func TestPlainObserver_KeepsAWarnedItemOnOneLine(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	obs := pipeline.NewPlainObserver(&buf)
+
+	for _, e := range []pipeline.Event{
+		{Kind: pipeline.EventRunStarted, Path: "p"},
+		{Kind: pipeline.EventItem, Path: "p/a", Item: "first\nsecond", ItemStatus: pipeline.ItemWarned, Message: "slow"},
+		{Kind: pipeline.EventRunFinished, Path: "p", Outcome: pipeline.OutcomePassed},
+	} {
+		obs.OnEvent(t.Context(), e)
+	}
+
+	assert.Equal(t, `! 1 warning
+  a: first; second — slow
+`, lastLines(buf.String(), 2))
+}
+
+// An item's warning is listed where its latest result put it: one that
+// warns again moves after those recorded since, and those of many items
+// that warn and then pass are all gone.
+func TestPlainObserver_ListsAnItemByItsLatestResult(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	obs := pipeline.NewPlainObserver(&buf)
+
+	events := []pipeline.Event{
+		{Kind: pipeline.EventRunStarted, Path: "p"},
+		{Kind: pipeline.EventItem, Path: "p/a", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "one"},
+		{Kind: pipeline.EventItem, Path: "p/a", Item: "y", ItemStatus: pipeline.ItemWarned, Message: "two"},
+		{Kind: pipeline.EventItem, Path: "p/b", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "three"},
+	}
+
+	for i := range 100 {
+		item := fmt.Sprintf("n%d", i)
+		events = append(events,
+			pipeline.Event{Kind: pipeline.EventItem, Path: "p/a", Item: item, ItemStatus: pipeline.ItemWarned},
+			pipeline.Event{Kind: pipeline.EventItem, Path: "p/a", Item: item, ItemStatus: pipeline.ItemPassed})
+	}
+
+	events = append(events,
+		pipeline.Event{Kind: pipeline.EventItem, Path: "p/a", Item: "x", ItemStatus: pipeline.ItemWarned, Message: "four"},
+		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "p", Outcome: pipeline.OutcomePassed})
+
+	for _, e := range events {
+		obs.OnEvent(t.Context(), e)
+	}
+
+	assert.Equal(t, `! 3 warnings
+  a: y — two
+  b: x — three
+  a: x — four
+`, lastLines(buf.String(), 4))
 }
 
 // lastLines returns the last n lines of s.

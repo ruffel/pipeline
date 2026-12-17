@@ -184,7 +184,7 @@ func (o *PlainObserver) started(e Event) {
 
 	o.root = e.Path
 	o.rollback = e.Rollback
-	o.warnings = nil
+	o.warnings = warnings{}
 	o.capture(e.Plan)
 
 	rollback := ""
@@ -198,16 +198,17 @@ func (o *PlainObserver) started(e Event) {
 // warned writes the warnings recorded in this attempt, after the run's last
 // line, one line each.
 func (o *PlainObserver) warned() {
-	if len(o.warnings) == 0 {
+	standing := o.warnings.standing()
+	if len(standing) == 0 {
 		return
 	}
 
-	o.printf("! %s\n", count(len(o.warnings), "warning"))
+	o.printf("! %s\n", count(len(standing), "warning"))
 
-	for _, w := range o.warnings {
+	for _, w := range standing {
 		path := strings.TrimPrefix(w.path, o.root+"/")
 		if w.item != "" {
-			path += ": " + w.item
+			path += ": " + oneLine(w.item)
 		}
 
 		o.printf("  %s%s\n", path, dash(oneLine(w.message)))
@@ -217,11 +218,24 @@ func (o *PlainObserver) warned() {
 // warnings is what an observer keeps of the warnings recorded in the attempt
 // it watches, in the order they were recorded, as [State] keeps them: a
 // step's warnings, and its items whose latest result is [ItemWarned].
-type warnings []warning
+type warnings struct {
+	// list holds the warnings in the order they were recorded. An item's
+	// warning its next result replaced stays in it, marked gone, until
+	// enough are gone to compact it.
+	list []warning
+	// items finds an item's warning in list by its step's path and the
+	// item, so an item's result needs no search.
+	items map[itemKey]int
+	// gone counts the warnings in list that are marked gone.
+	gone int
+}
 
 type warning struct {
 	path, item, message string
+	gone                bool
 }
+
+type itemKey struct{ path, item string }
 
 // note applies an event to the warnings: it keeps a warning a step
 // recorded, and an item's latest result, and drops those that no longer
@@ -235,19 +249,59 @@ func (ws *warnings) note(e Event) {
 
 	switch e.Kind { //nolint:exhaustive // Only these change what stands.
 	case EventWarning:
-		*ws = append(*ws, warning{path: e.Path, message: e.Message})
+		ws.list = append(ws.list, warning{path: e.Path, message: e.Message})
 	case EventItem:
-		*ws = slices.DeleteFunc(*ws, func(w warning) bool { return w.path == e.Path && w.item == e.Item })
+		key := itemKey{e.Path, e.Item}
+
+		if i, ok := ws.items[key]; ok {
+			ws.list[i].gone = true
+			ws.gone++
+			delete(ws.items, key)
+		}
+
 		if e.ItemStatus == ItemWarned {
-			*ws = append(*ws, warning{path: e.Path, item: e.Item, message: e.Message})
+			if ws.items == nil {
+				ws.items = map[itemKey]int{}
+			}
+
+			ws.items[key] = len(ws.list)
+			ws.list = append(ws.list, warning{path: e.Path, item: e.Item, message: e.Message})
+		}
+
+		if ws.gone > len(ws.list)/2 {
+			ws.drop(nil)
 		}
 	case EventUndoFinished:
 		if e.Outcome == OutcomeUndone {
-			*ws = slices.DeleteFunc(*ws, func(w warning) bool { return w.path == e.Path })
+			ws.drop(func(w warning) bool { return w.path == e.Path })
 		}
 	case EventGroupReset:
-		*ws = slices.DeleteFunc(*ws, func(w warning) bool { return strings.HasPrefix(w.path, e.Path+"/") })
+		ws.drop(func(w warning) bool { return strings.HasPrefix(w.path, e.Path+"/") })
 	}
+}
+
+// drop removes the warnings marked gone, and those gone says no longer
+// stand, if it is not nil, and finds the items' warnings again.
+func (ws *warnings) drop(gone func(warning) bool) {
+	ws.list = slices.DeleteFunc(ws.list, func(w warning) bool { return w.gone || gone != nil && gone(w) })
+	ws.gone = 0
+	clear(ws.items)
+
+	for i, w := range ws.list {
+		if w.item != "" {
+			ws.items[itemKey{w.path, w.item}] = i
+		}
+	}
+}
+
+// standing returns the warnings that stand, in the order they were
+// recorded.
+func (ws *warnings) standing() []warning {
+	if ws.gone > 0 {
+		ws.drop(nil)
+	}
+
+	return ws.list
 }
 
 // count says how many of something there are, such as "1 warning" or
