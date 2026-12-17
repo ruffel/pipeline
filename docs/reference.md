@@ -13,6 +13,7 @@ examples build on the plan in [Bigger plans](../README.md#bigger-plans).
 - [A status command](#a-status-command)
 - [Following a run](#following-a-run)
 - [Observers that deliver later](#observers-that-deliver-later)
+- [Logging a run through slog](#logging-a-run-through-slog)
 - [Testing what a step reads](#testing-what-a-step-reads)
 - [Testing an Undo](#testing-an-undo)
 - [Answering a gate from a terminal](#answering-a-gate-from-a-terminal)
@@ -622,6 +623,58 @@ delivered it when the attempt ends. Such an observer is a `Flusher`: its
   taking events, so one `AsyncObserver` can serve several runs in turn.
   `Close` is for when it should take no more. Its goroutine runs only while
   events are waiting, so one that is never closed holds nothing once idle.
+
+## Logging a run through slog
+
+`NewSlogObserver` writes each event as a record to a `*slog.Logger`, for a
+program that already ships its logs somewhere:
+
+```go
+logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+
+_, err := pipeline.Run(ctx, plan, journal,
+	pipeline.WithObservers(pipeline.NewSlogObserver(logger, pipeline.SlogOptions{})))
+```
+
+```text
+time=2026-12-17T10:00:00.000Z level=INFO msg=run.started run=3f9c1e0a5b7d2e48 path=deploy attempt=1 pid=4242 host=web1
+time=2026-12-17T10:00:00.104Z level=INFO msg="applying 3 migrations" run=3f9c1e0a5b7d2e48 path=deploy/migrate kind=message
+time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48 path=deploy/release outcome=failed ms=212 error="registry unreachable" error_kind=error
+```
+
+- **The record's time is the event's,** not the time it is logged, so a log
+  written from `Follow` or behind an `AsyncObserver` says when things
+  happened.
+- **The message is the event's kind,** such as `step.finished`. A message, a
+  warning and an output line have their own text as the message, and their
+  kind in a `kind` attribute.
+- **The level** is Error for a run, group, step or undo that failed or was
+  cancelled, and for a failed item; Warn for one that was stopped, a retry, a
+  warning, a warned item, a warn message and a change of plan; Debug for
+  `step.running`, custom events, output and progress; Info for the rest. The
+  handler's level decides what is written, and nothing is built for a record
+  it leaves out.
+- **The attributes** are `run`, the attempt, and `path`, then the event's
+  fields under their journal names in snake_case, left out when empty as the
+  journal leaves them out: `attempt`, `pid`, `host`, `forced` and `rollback`
+  on `run.started`; `outcome`, `reason`, `skip` and `ms` on what finished;
+  `try` on a retry; `key` on a value; `item`, `item_status` and `message` on
+  an item; `key`, `message`, `current`, `total` and `started` on progress; `stream` and
+  `continued` on output; `type` and `data` on a custom event; `prompt` and
+  `deadline` on `gate.waiting`; `by`, `who`, `uid` and `policy` on
+  `gate.released`; `mode`, `by`, `who` and `uid` on `stop.requested`; `added`
+  and `removed` on `plan.changed`; `order` on `group.started`. An error is
+  `error`, its message, `error_kind`, and `error_stack` for a panic.
+- **`SlogOptions`** turns on `Output` and `Progress`, logged at Debug, and
+  `Values`, which adds a recorded value as JSON, cut to `ValueLimit` bytes:
+  300 unless it says otherwise, and no limit if it is negative.
+- **It never logs what redaction passes over:** the plan, the inputs, labels,
+  run data, an item's data, or a recorded value unless `Values` is on.
+  Recorded values are not redacted, so turn `Values` on only where every one
+  may be logged. Messages, output, errors and custom data arrive redacted.
+- **It writes on the run's goroutine,** as every observer is called. Put it
+  behind `NewAsyncObserver` if its handler can block. It keeps nothing
+  between events, so one can serve several runs at once.
 
 ## Testing what a step reads
 
