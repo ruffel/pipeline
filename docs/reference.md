@@ -201,6 +201,13 @@ The `StepContext` is the step's way into the run:
   step's allowance is dropped. Nothing a later attempt or an `Undo` needs
   goes here. Each `Progress` report says when its task was first reported, so
   a viewer that joins late can show how long it has run.
+- `Heartbeat(key, interval, fn)` calls `fn`, a call that may be silent for
+  minutes, such as applying a configuration or a large schema change, and
+  until it returns reports every interval that it is "still running (2m0s)",
+  as `Progress` on `key` with no total, so it can be told from a hung one. The
+  interval is timed on the run's clock, and zero or less is a minute. It
+  returns `fn`'s error unchanged, and reports nothing once it has returned. A
+  panic in `fn` goes on up to the step.
 - `Record` stores a small value durably, and `Recorded` reads it from a later
   step, a later attempt or an `Undo`, by the path of the step that stored it.
   `Load` reads the step's own: it is `Recorded(sc.Path(), …)`. Both decode the
