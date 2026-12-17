@@ -39,7 +39,8 @@ func Under(parent string) StepOption {
 // Given has the step at path record value under key before the step under
 // test runs, so the step under test can read it with Recorded. The path must
 // be in the same plan as the step under test: it starts with the same group
-// as [Under]'s parent.
+// as [Under]'s parent. The plan has no step at a path nothing is given for,
+// so Recorded refuses such a path with [pipeline.ErrUnknownPath].
 func Given(path, key string, value any) StepOption {
 	return func(c *stepConfig) {
 		c.given = append(c.given, given{path: path, key: key, value: value})

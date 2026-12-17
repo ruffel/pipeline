@@ -63,10 +63,10 @@ func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	return b.c.archive(ctx, archive)
 }
 
-// Undo reads what its own Run recorded.
+// Undo loads what its own Run recorded.
 func (b backup) Undo(_ context.Context, sc *pipeline.StepContext) error {
 	var archive string
-	if found, err := sc.Recorded(sc.Path(), "archive", &archive); err != nil || !found {
+	if found, err := sc.Load("archive", &archive); err != nil || !found {
 		return err
 	}
 

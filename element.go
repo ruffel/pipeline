@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"time"
@@ -341,6 +342,24 @@ func Ensure(name string, step Step) StepNode {
 // Undo.
 func Observe(name string, step Step) StepNode {
 	return newStepNode(name, KindObserve, step)
+}
+
+// EffectFunc returns an [Effect] step that runs run, for a step that needs
+// neither Check nor Undo. It is Effect(name, [StepFunc](run)).
+func EffectFunc(name string, run func(ctx context.Context, s *StepContext) error) StepNode {
+	return Effect(name, StepFunc(run))
+}
+
+// EnsureFunc returns an [Ensure] step that runs run, for a step that needs
+// neither Check nor Undo. It is Ensure(name, [StepFunc](run)).
+func EnsureFunc(name string, run func(ctx context.Context, s *StepContext) error) StepNode {
+	return Ensure(name, StepFunc(run))
+}
+
+// ObserveFunc returns an [Observe] step that runs run. It is
+// Observe(name, [StepFunc](run)).
+func ObserveFunc(name string, run func(ctx context.Context, s *StepContext) error) StepNode {
+	return Observe(name, StepFunc(run))
 }
 
 func newStepNode(name string, kind Kind, step Step) StepNode {
