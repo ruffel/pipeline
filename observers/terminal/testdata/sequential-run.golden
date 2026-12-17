@@ -1,0 +1,32 @@
+╭────────────────────────────────────────────────────────────────────────╮
+│                           Pipeline: upgrade                            │
+│                          Upgrade the cluster                           │
+│                               attempt 2                                │
+│                       prechecks ➔ backup ➔ apply                       │
+╰────────────────────────────────────────────────────────────────────────╯
+▶ prechecks — Read-only checks
+│ ✓ ring (1.8s)
+│ · disks
+│ │ ✓ node1
+│ │ ✗ node2 — 92% full
+│ │ ✓ node2 — cleaned
+│ │ ⊘ node3 — down
+│ ✓ disks · 2 passed, 1 skipped (900ms)
+✓ prechecks (2.7s)
+⊘ backup — done
+· apply — Install the packages
+│ Unpacking app-core (2.4) ...
+│ E: dpkg was interrupted
+│ [WARN] careful
+│ ◷ configuring (2/3)
+│ [deploy.ready] {"port":443}
+│ ↻ try 1 failed — flaky; retrying
+✗ apply — exit status 1 (400ms)
+╭────────────────────────────────────────────────────────────────────────╮
+│ Pipeline failed                                                        │
+│                                                                        │
+│ Failed:                                                                │
+│   ✗ apply — exit status 1                                              │
+│                                                                        │
+│ Total time: 3.1s                                                       │
+╰────────────────────────────────────────────────────────────────────────╯

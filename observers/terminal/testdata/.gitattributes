@@ -1,0 +1,4 @@
+# Golden files and recorded journals are compared byte for byte: keep
+# their line ends as they are written, on every platform.
+*.golden -text
+*.jsonl -text

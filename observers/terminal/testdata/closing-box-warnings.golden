@@ -1,0 +1,14 @@
+╭────────────────────────────────────────────────────────────────────────╮
+│ Pipeline failed                                                        │
+│                                                                        │
+│ Failed:                                                                │
+│   ✗ apply — exit status 1                                              │
+│                                                                        │
+│ 3 warnings:                                                            │
+│   ! backup — the snapshot is                                           │
+│     40% larger                                                         │
+│   ! apply: node2 — held back                                           │
+│   ! apply: node3                                                       │
+│                                                                        │
+│ Total time: 400ms                                                      │
+╰────────────────────────────────────────────────────────────────────────╯

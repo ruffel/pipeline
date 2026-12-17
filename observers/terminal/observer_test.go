@@ -13,6 +13,7 @@ import (
 
 	"github.com/ruffel/pipeline"
 	"github.com/ruffel/pipeline/observers/terminal"
+	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -96,39 +97,7 @@ func TestObserver_SequentialRun(t *testing.T) {
 		},
 	)
 
-	assert.Equal(t, `╭────────────────────────────────────────────────────────────────────────╮
-│                           Pipeline: upgrade                            │
-│                          Upgrade the cluster                           │
-│                               attempt 2                                │
-│                       prechecks ➔ backup ➔ apply                       │
-╰────────────────────────────────────────────────────────────────────────╯
-▶ prechecks — Read-only checks
-│ ✓ ring (1.8s)
-│ · disks
-│ │ ✓ node1
-│ │ ✗ node2 — 92% full
-│ │ ✓ node2 — cleaned
-│ │ ⊘ node3 — down
-│ ✓ disks · 2 passed, 1 skipped (900ms)
-✓ prechecks (2.7s)
-⊘ backup — done
-· apply — Install the packages
-│ Unpacking app-core (2.4) ...
-│ E: dpkg was interrupted
-│ [WARN] careful
-│ ◷ configuring (2/3)
-│ [deploy.ready] {"port":443}
-│ ↻ try 1 failed — flaky; retrying
-✗ apply — exit status 1 (400ms)
-╭────────────────────────────────────────────────────────────────────────╮
-│ Pipeline failed                                                        │
-│                                                                        │
-│ Failed:                                                                │
-│   ✗ apply — exit status 1                                              │
-│                                                                        │
-│ Total time: 3.1s                                                       │
-╰────────────────────────────────────────────────────────────────────────╯
-`, out)
+	pipelinetest.Golden(t, "sequential-run", []byte(out))
 }
 
 func rolling() *pipeline.NodeSpec {
@@ -422,21 +391,7 @@ func TestObserver_TheClosingBoxListsWarnings(t *testing.T) {
 		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomeFailed, DurationMs: 400},
 	)
 
-	assert.Equal(t, `╭────────────────────────────────────────────────────────────────────────╮
-│ Pipeline failed                                                        │
-│                                                                        │
-│ Failed:                                                                │
-│   ✗ apply — exit status 1                                              │
-│                                                                        │
-│ 3 warnings:                                                            │
-│   ! backup — the snapshot is                                           │
-│     40% larger                                                         │
-│   ! apply: node2 — held back                                           │
-│   ! apply: node3                                                       │
-│                                                                        │
-│ Total time: 400ms                                                      │
-╰────────────────────────────────────────────────────────────────────────╯
-`, out[strings.LastIndex(out, "╭"):])
+	pipelinetest.Golden(t, "closing-box-warnings", []byte(out[strings.LastIndex(out, "╭"):]))
 }
 
 // A run that passes or is cancelled lists its warnings too, and one with
