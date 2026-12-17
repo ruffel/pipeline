@@ -75,6 +75,7 @@ func (r *redactor) event(e Event) Event {
 		info := *e.Error
 		info.Message = r.text(info.Message)
 		info.Stack = r.text(info.Stack)
+		r.errorExtras(&info)
 		e.Error = &info
 	}
 

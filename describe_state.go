@@ -211,7 +211,7 @@ func (v stateView) line(n NodeSpec, prefix, role string) {
 	}
 
 	if el.UndoError != nil {
-		notes = append(notes, "undo failed: "+oneLine(el.UndoError.Message))
+		notes = append(notes, "undo failed: "+errorLine(el.UndoError))
 	}
 
 	if el.Waiting {
@@ -252,7 +252,7 @@ func outcomeNote(n NodeSpec, el ElementState, st *State) string {
 		// A group's error is usually its children's, which say it
 		// themselves; one that failed before any child could, such as an
 		// OrderFrom group with no order to run in, says it here.
-		return oneLine(el.Error.Message)
+		return errorLine(el.Error)
 	}
 
 	return ""

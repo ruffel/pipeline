@@ -1065,6 +1065,12 @@ A failure that another try can't fix, such as bad input, can be wrapped in
 `pipeline.Permanent(err)`. The step then fails at once with `err`, however many
 tries it has left. A later attempt runs it again as usual.
 
+An error with an `ErrorCode() string` method has its code, such as
+`SSH_AUTH_FAILED`, recorded with the failure, and one with an
+`ErrorDetails() any` method its details, as JSON, so an operator's tool can
+act on them without parsing the message: see
+[What a step can do](./docs/reference.md#what-a-step-can-do).
+
 ### Laying out a plan
 
 A plan written as one nested expression gets hard to read. The plan above is

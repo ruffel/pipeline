@@ -186,12 +186,33 @@ A step given `Tries(n, backoff)` has up to `n` tries in each attempt, waiting
 error from either is tried again while tries are left, except one wrapped with
 `Permanent(err)`: the step then fails with `err` straight away. `errors.As`
 finds the `*PermanentError` through further wrapping, and `errors.Is` finds
-`err` through it. Permanent ends only this attempt's tries, and is not
-recorded: a resumed run tries the step again from its first try. It doesn't
+`err` through it. Permanent ends only this attempt's tries: the failure's
+error is marked `permanent` in the journal, for a viewer to show, but a
+resumed run tries the step again from its first try. It doesn't
 change what is a skip: `Permanent(ErrSkipGroup)` still ends the group, and a
 skip joined with a permanent error fails, as a skip joined with any failure
 does. A try that passes its timeout is tried again, as any failure is, unless
 it returned a permanent error. A failure handler's tries work the same way.
+
+A failure is recorded with its error's message, and with a code and details
+if the error has them, for an operator or a tool to act on without parsing
+the message. An error with an `ErrorCode() string` method, an `ErrorCoder`,
+gives a stable code such as `SSH_AUTH_FAILED`, and one with an
+`ErrorDetails() any` method, an `ErrorDetailer`, gives structured details,
+such as what was checked and what to try next. They are in the journal's
+`error`, and in `ErrorInfo.Code` and `ErrorInfo.Details` on the step's
+`ElementState.Error` and `UndoError`, and `DescribeState` shows the code
+after the message. Each is found as `errors.As` finds an error, through
+`fmt.Errorf("…: %w", err)` and `errors.Join`, and looked for on its own, so
+a wrapper can add a code to an error that has details. The one closest to
+the outside wins. A code is up to 64 ASCII letters, digits and `_-.:/`,
+and is left out if it isn't one, or if redaction would change it. The
+details are encoded as JSON, up to 4 KiB, and their strings redacted as a
+message is; details that can't be encoded, are too large, or hold an input
+secret in a key or a number are left out. A method that panics leaves the
+failure without what it would have given; the failure itself is always
+recorded. A group's and a run's error don't repeat their steps' codes: each
+step's own event has them.
 
 `StepFunc` turns a plain function into a step with neither `Check` nor `Undo`,
 and `EffectFunc`, `EnsureFunc` and `ObserveFunc` make a plan's step of one:
@@ -266,7 +287,8 @@ The `StepContext` is the step's way into the run:
   order they were kept, the failures and any error recording a result
   returned, such as one matching `ErrSecretRecorded` or a journal that can't
   be written, for the step to return. The items are records like any other:
-  what fails the step is that it returns `Err`.
+  what fails the step is that it returns `Err`. A failed item keeps its
+  error, with its code and details, in `ItemState.Error`.
 - `RecordWarning` records, durably, that something is wrong which does not
   fail the step, and an item can have the status `ItemWarned`. The run takes
   no notice of either. `State.Warnings()` lists those that stand, which is how

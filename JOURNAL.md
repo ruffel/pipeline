@@ -50,7 +50,7 @@ one can't be written. The rest are best-effort: a crash can lose the last few.
 | `gate.waiting`   | yes     | a gate       | `prompt`, `deadline`                                                                                                               |
 | `gate.released`  | yes     | a gate       | `by`, `who`, `uid`, `policy`                                                                                                       |
 | `value`          | yes     | a step       | `key`, `value`                                                                                                                     |
-| `item`           | yes     | a step       | `item`, `itemStatus`, `message`, `data`                                                                                            |
+| `item`           | yes     | a step       | `item`, `itemStatus`, `message`, `data`, `error`                                                                                   |
 | `warning`        | yes     | a step       | `message`                                                                                                                          |
 | `message`        | no      | a step       | `level`, `message`                                                                                                                 |
 | `progress`       | no      | a step       | `key`, `message`, `current`, `total`, `started`                                                                                    |
@@ -93,7 +93,9 @@ What each one means:
   a stop interrupts is never released.
 - **`value`** is a `Record`, and **`item`** a result for one target of a step.
   An item's `data` is JSON of the step's own about that result, if it gave
-  any. The latest `item` for a target replaces the one before, `data` and all.
+  any. A `failed` item recorded with `Items.Add` has the `error` it failed
+  with. The latest `item` for a target replaces the one before, `data`,
+  `error` and all.
 - **`progress`** reports on the task its `key` names. `started` is when the
   step first reported on that task in this attempt, and every report of the
   task repeats it: a viewer that joins late shows how long the task has run
@@ -150,6 +152,22 @@ An `error` is an object, never a string:
 Its `kind` is `error`, `cancelled`, `timeout`, `panic` or `declined`, and a
 panic also has its `stack`. A step cut short by a cancel finishes as `failed`
 with an error of kind `cancelled`.
+
+An error can also carry what the step's own error said of itself:
+
+```json
+{"kind":"error","message":"ssh: handshake failed","code":"SSH_AUTH_FAILED","details":{"checked":["publickey"]},"permanent":true}
+```
+
+| Field       | Meaning                                                                                       |
+| ----------- | --------------------------------------------------------------------------------------------- |
+| `code`      | A stable code for the failure, up to 64 of the characters `A-Z`, `a-z`, `0-9` and `_-.:/`     |
+| `details`   | JSON of the error's own about the failure, at most 4 KiB, its strings redacted as a message's |
+| `permanent` | The error was marked `Permanent`, so the step was not tried again                             |
+
+Each is left out when the error has none. A `run.finished` and a
+`group.finished` have them only from an error of their own, never from a
+failed step's: that step's `step.finished` has its own.
 
 ## The plan
 

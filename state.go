@@ -194,7 +194,10 @@ type ItemState struct {
 	Message string
 	// Data is what the step gave with [StepContext.ItemWith], if anything.
 	Data json.RawMessage
-	Run  string
+	// Error is the error of a failed item recorded with [Items.Add] or
+	// [Items.AddWith]: its code and details, if it has them.
+	Error *ErrorInfo
+	Run   string
 }
 
 // Replay computes the state recorded by events, which must be in journal
@@ -581,7 +584,9 @@ func (s *State) apply(e Event) {
 			s.items[e.Path] = map[string]ItemState{}
 		}
 
-		s.items[e.Path][e.Item] = ItemState{Status: e.ItemStatus, Message: e.Message, Data: e.Data, Run: e.Run}
+		s.items[e.Path][e.Item] = ItemState{
+			Status: e.ItemStatus, Message: e.Message, Data: e.Data, Error: e.Error, Run: e.Run,
+		}
 	case EventWarning:
 		s.warnings[e.Path] = append(s.warnings[e.Path], stepWarning{message: e.Message, run: e.Run})
 	case EventOutput, EventProgress, EventMessage, EventCustom, EventStepRetry, EventPlanChanged:
