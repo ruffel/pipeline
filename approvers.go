@@ -239,6 +239,10 @@ func StdinApprover() Approver {
 //   - Otherwise the read goes on after Wait returns, until r has a byte for
 //     it, and takes that byte: whoever reads r next misses it.
 //
+// The run waits for the approver's Wait to return before it goes on, so in
+// the first two cases nothing is reading r once the run goes on past the
+// gate, or [Run] returns.
+//
 // A line read once no gate is asking for it is dropped, and the rest of a
 // line begun for a gate that has gone asks again, so an answer typed for
 // one gate never approves another. A line longer than 4 KiB can't be an
