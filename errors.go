@@ -66,9 +66,10 @@ var (
 
 	// ErrStopped is matched by the error [Run] and [Rollback] return when
 	// the attempt was stopped or cancelled before its work was done: by a
-	// [Stopper], by [RequestStop], or by cancelling its context. The
-	// attempt is unfinished, and a later one carries on from it. The
-	// Result's Outcome says whether it was stopped or cancelled.
+	// [Stopper], by [RequestStop], by [WithStopAfter], or by cancelling its
+	// context. The attempt is unfinished, and a later one carries on from
+	// it. The Result's Outcome says whether it was stopped or cancelled, and
+	// [StoppedCleanly] whether it was stopped with no failure besides.
 	ErrStopped = errors.New("pipeline: the run was stopped")
 
 	// ErrStepReturned is returned by [StepContext] methods called after the

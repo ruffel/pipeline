@@ -518,9 +518,20 @@ func (o *Observer) output(e pipeline.Event) {
 	o.detail(e.Path, text, stderr)
 }
 
+// byStopAfter is the By of the stop a run makes itself, after the element
+// that core's WithStopAfter names, whose path is the Who. It is spelled
+// out, not taken from core, so that this module builds against core
+// releases that do not have the option.
+const byStopAfter = "stop-after"
+
+// stopRequested says that the run was asked to stop, by whom, and how.
 func (o *Observer) stopRequested(e pipeline.Event) {
 	by := ""
-	if e.Who != "" {
+
+	switch {
+	case e.By == byStopAfter:
+		by = " after " + e.Who
+	case e.Who != "":
 		by = " by " + e.Who
 	}
 

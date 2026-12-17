@@ -107,7 +107,10 @@ What each one means:
 - **`output`** is one line a step wrote. A line too long for one event is split,
   and every piece but the first has `continued`.
 - **`custom`** carries a step's own event: `type` names it, and `data` is JSON.
-- **`stop.requested`** records who asked a run to stop, and how.
+- **`stop.requested`** records who asked a run to stop, and how. One with
+  `by` `stop-after` is the run stopping itself after the element at `who`,
+  as `WithStopAfter` asked: it follows that element's `step.finished` or
+  `group.finished`.
 - **`plan.changed`** follows the `run.started` of an attempt made with
   `WithPlanChange` and a plan of a different shape. `added` and `removed` are
   the paths the new plan has and the old one had, in plan order. It is there to
@@ -134,12 +137,13 @@ ended before reaching.
 | `level`      | `message`                      | `info`, `warn`                                                                                              |
 | `stream`     | `output`                       | `stdout`, `stderr`                                                                                          |
 | `mode`       | `stop.requested`               | `graceful`, `cancel`                                                                                        |
-| `by`         | `stop.requested`               | `stopper`, `control` for `RequestStop`, `timeout` for a gate's timeout                                      |
+| `by`         | `stop.requested`               | `stopper`, `control` for `RequestStop`, `timeout` for a gate's timeout, `stop-after` for `WithStopAfter`    |
 | `by`         | `gate.released`                | The approver's name, `control` for `Approve`, `timeout` for a gate's timeout                                |
 | `policy`     | `gate.released`                | `continue`, `decline`: the timeout policy applied, when a timeout released it                               |
 
-`who` is whoever asked or approved, as they named themselves, and `uid` the
-user that owned a request made from another process.
+`who` is whoever asked or approved, as they named themselves, or the full
+path of the element for `stop-after`, and `uid` the user that owned a request
+made from another process.
 
 An `error` is an object, never a string:
 

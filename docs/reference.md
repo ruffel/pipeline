@@ -9,6 +9,7 @@ examples build on the plan in [Bigger plans](../README.md#bigger-plans).
 - [Typed recorded values and inputs](#typed-recorded-values-and-inputs)
 - [An order decided during the run](#an-order-decided-during-the-run)
 - [A group that finishes before a stop](#a-group-that-finishes-before-a-stop)
+- [Stopping after an element](#stopping-after-an-element)
 - [Keeping an incompatible build out](#keeping-an-incompatible-build-out)
 - [A status command](#a-status-command)
 - [Following a run](#following-a-run)
@@ -425,6 +426,45 @@ pipeline.Group("node1", stop, install, start, verify).DrainOnStop()
 An attempt whose plan has such a group is written as schema version 2. A
 program built with a release before the option refuses that journal, where
 it would otherwise resume it with a plan that stops in the middle of a node.
+
+## Stopping after an element
+
+`WithStopAfter(path)` stops a run once the step or group at `path` has
+finished: a tool's `--stop-after prechecks`, or a test that stops a run at
+each element in turn and resumes it each time.
+
+- **The path is in full or from below the root:** `upgrade/dc1/node1` or
+  `dc1/node1`. `Run` refuses, with an error that matches `ErrBadStopAfter`
+  and a nil `Result`, before it writes anything: a path that names no
+  element, or names one in full and another from below the root; the root; a
+  gate, whose release is leave to carry on, so name the element before it;
+  and a group's failure handler. `Rollback` refuses the option.
+- **The run makes the stop itself,** as the element finishes and before its
+  group goes on, so nothing after it starts, not even a sibling in a parallel
+  group with a free slot. An observer that calls `Stopper.Stop` when it sees
+  the element finish can't promise that. The element's finished event is
+  followed by a `stop.requested` with `by` `stop-after` and `who` the
+  element's path, which `DescribeState` shows as "asked to stop after" it.
+- **From there it is a graceful stop like any other.** Siblings already
+  running finish. A `DrainOnStop` group that has started runs to its end
+  first. The outcome is `stopped`, the error matches `ErrStopped`, and the
+  next `Run`, without the option, carries on.
+- **Finishing means passed or skipped.** An element skipped because an
+  earlier attempt finished it counts, and so does one inside a group skipped
+  as settled: a run given the same path again stops at the same place, and
+  does nothing past it. So does one skipped because a step before it
+  returned `ErrSkipGroup`.
+- **Otherwise the option changes nothing.** An element that fails fails the
+  run as usual. A run that never reaches the element, after a failure or a
+  step's `ErrSkipRun`, ends as it would have. With nothing left to do after
+  the element, the run passes.
+
+`StoppedCleanly(res, err)` is true when the outcome is `stopped` and the
+error is `ErrStopped` alone. It is false for a stop whose error also has a
+failure in it, such as a parallel sibling that failed while the run stopped;
+for a cancel, whose error matches `ErrStopped` too; for a failure; and for a
+run that passed. A tool uses it to tell "stopped where you asked" from
+everything that needs someone to look.
 
 ## Keeping an incompatible build out
 

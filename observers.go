@@ -155,16 +155,7 @@ func (o *PlainObserver) OnEvent(_ context.Context, e Event) {
 	case EventOutput, EventMessage, EventWarning, EventProgress, EventItem, EventCustom, EventStepRetry:
 		o.detail(indent, e.Path, detailText(e))
 	case EventStopRequested:
-		by := ""
-		if e.Who != "" {
-			by = " by " + e.Who
-		}
-
-		if e.Mode == StopCancel {
-			o.printf("■ cancel requested%s; running steps are cancelled\n", by)
-		} else {
-			o.printf("■ stop requested%s; running steps will finish\n", by)
-		}
+		o.printf("%s\n", stopText(e))
 	case EventGateWaiting:
 		o.printf("%s⏸ %s%s%s\n", indent, o.name(e.Path), dash(e.Prompt), deadline(e.Deadline))
 	case EventGateReleased:
@@ -330,6 +321,24 @@ func deadline(t time.Time) string {
 	}
 
 	return " (waiting until " + t.Format(time.RFC3339) + ")"
+}
+
+// stopText says that the run was asked to stop, by whom, and how.
+func stopText(e Event) string {
+	by := ""
+
+	switch {
+	case e.By == byStopAfter:
+		by = " after " + e.Who
+	case e.Who != "":
+		by = " by " + e.Who
+	}
+
+	if e.Mode == StopCancel {
+		return "■ cancel requested" + by + "; running steps are cancelled"
+	}
+
+	return "■ stop requested" + by + "; running steps will finish"
 }
 
 // releasedText says what released a gate.

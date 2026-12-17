@@ -134,10 +134,12 @@ func WithStopper(s *Stopper) Option {
 type StopRequest struct {
 	Mode StopMode
 	// By is how the request was made: "stopper" for a [Stopper], "control"
-	// for [RequestStop], "timeout" for a gate's [TimeoutStop].
+	// for [RequestStop], "timeout" for a gate's [TimeoutStop], "stop-after"
+	// for [WithStopAfter].
 	By string
 	// Who is who or what asked, as they said: for a gate's timeout, its
-	// path.
+	// path, and for WithStopAfter, the full path of the element the run
+	// stopped after.
 	Who string
 	// UID is the user that owned a [RequestStop] request's file. It is nil
 	// for a Stopper.
@@ -147,9 +149,10 @@ type StopRequest struct {
 // How a stop was requested, or a gate released, other than by an approver:
 // what [StopRequest].By and an [Event]'s By say.
 const (
-	byStopper = "stopper"
-	byControl = "control"
-	byTimeout = "timeout"
+	byStopper   = "stopper"
+	byControl   = "control"
+	byTimeout   = "timeout"
+	byStopAfter = "stop-after"
 )
 
 // stopSignal is a run's graceful stop: the first request wins, and is

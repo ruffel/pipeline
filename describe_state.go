@@ -122,7 +122,10 @@ func describeAttempt(b *strings.Builder, st *State, i int) {
 			stop = "asked to cancel"
 		}
 
-		if a.Stop.Who != "" {
+		switch {
+		case a.Stop.By == byStopAfter:
+			stop += " after " + a.Stop.Who
+		case a.Stop.Who != "":
 			stop += " by " + a.Stop.Who
 		}
 
