@@ -52,7 +52,8 @@ work.
 
 - **The condition reads, and writes nothing.** Its `SkipContext` has `Prior`,
   `Recorded` (as `StepContext.Recorded`, `ErrUnknownPath` and all), `Inputs`,
-  `Attempt`, `Labels` and `Path`. A condition that panics fails the element,
+  `Attempt`, `Labels` and `Path`, and it reads a `Record[T]` with
+  `FromSkipContext(c)`. A condition that panics fails the element,
   with a `PanicError`, without starting it.
 - **A skipped group is skipped whole**, as a settled one is: nothing beneath
   it starts or is recorded, and its children keep what earlier attempts
@@ -382,6 +383,12 @@ var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
 - **`Store(sc, v)` and `StoreOnce(sc, v)`** are `Record` and `RecordOnce`,
   with the same rules: the value is stored before they return, counts towards
   `MaxRecordBytes`, and is refused if it holds a secret.
+- **`FromSkipContext(c)`** reads the value for a `SkipWhen` condition, as
+  `Load` does for a step: it is `SkipContext.Recorded` at `Step`, with the
+  same errors. A private `Record` is the value of the step the condition is
+  for, as earlier attempts left it, since the condition is asked before the
+  step starts; read by a group's condition it is an error matching
+  `ErrUnknownPath`, as a group records nothing.
 - **`FromState(st)`** reads the value from a `State`, such as the one
   `Inspect` returns, for a status command or a test. It needs a `Step`. A
   `Step` that the latest attempt's plan does not have, and where nothing was

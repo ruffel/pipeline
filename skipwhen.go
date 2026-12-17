@@ -72,7 +72,7 @@ func (g GroupNode) SkipWhen(fn func(c *SkipContext) (why string, skip bool)) Gro
 // SkipContext is what a SkipWhen condition reads to decide whether to skip
 // its element: where earlier attempts got to, what steps have recorded, and
 // the run's inputs. It writes nothing: a condition decides, and the step
-// does the work.
+// does the work. A condition reads a [Record] with [Record.FromSkipContext].
 //
 // A zero SkipContext belongs to no run: it reads nothing, and Recorded
 // returns an error.
