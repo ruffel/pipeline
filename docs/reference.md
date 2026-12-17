@@ -402,9 +402,10 @@ next: run resumes it, or rollback undoes it
 ```
 
 - **Every attempt and how it ended.** One with no outcome is running if
-  `State.Live` says a process holds the journal, and interrupted if not. One
-  made with `Force` says so, as `AttemptState.Forced` does, and so does one
-  that was asked to stop.
+  `State.Live` says a process holds the journal, and interrupted if not,
+  during the steps it was in the middle of, as in `interrupted during
+  release/publish/upload`. One made with `Force` says so, as
+  `AttemptState.Forced` does, and so does one that was asked to stop.
 - **The plan as `Describe` draws it,** with where each element stands. A
   skipped element says why, and whether its work is done. A failed step gives
   its error, as does a failed group that no failed child explains, and a
@@ -419,6 +420,27 @@ next: run resumes it, or rollback undoes it
 
 It has no times in it, so the same journal always gives the same text, and a
 test can compare it. A state with no attempts gives `nothing has run yet`.
+
+A status or approve command that wants more than the text reads the same
+`State`:
+
+- **`AttemptState.InFlight`** lists the steps and gates an attempt started
+  and did not finish, in the order it started them, and for a rollback the
+  steps whose `Undo` it started and did not finish. It is empty once the
+  attempt has an `Outcome`. One that was interrupted keeps what it was in the
+  middle of, and later attempts don't change that. It
+  is worked out from the `step.started`, `step.finished`, `undo.started` and
+  `undo.finished` events, so journals written before it have it too.
+- **`State.WaitingGates()`** returns the gates that the latest attempt is
+  waiting at for approval, in plan order. An approve command can approve the
+  only one without being told which, and list them when a parallel group has
+  several. Check `State.Live`: if the runner has gone, they wait for nothing
+  until a resume reaches them again.
+- **`NodeSpec.Element(path)`** finds the element at a path anywhere in a
+  spec, its failure handlers' included, with everything beneath it:
+  `st.Plan.Element(path)` looks up an element a user named, or one a `State`
+  method returned, in the plan the journal keeps. `p.Spec().Element(path)`
+  does the same for a `Plan`.
 
 `DescribeSpec(*st.Plan)` draws the plan alone, from the spec the journal
 keeps, for a tool that has the journal but not the steps.

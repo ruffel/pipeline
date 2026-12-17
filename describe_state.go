@@ -21,8 +21,9 @@ import (
 //	next: nothing to do; rollback undoes it
 //
 // An attempt with no outcome is running if a process holds the journal, as
-// [State.Live] says, and was interrupted if not; one made with [Force], or
-// asked to stop, says so. A skipped element says why, and whether its work
+// [State.Live] says, and was interrupted if not, during the steps it was in
+// the middle of, as [AttemptState.InFlight] lists them; one made with
+// [Force], or asked to stop, says so. A skipped element says why, and whether its work
 // is done. A failed step gives its error, as does a failed group that no
 // failed child explains, such as an OrderFrom group with no order to run in,
 // and a step whose Undo failed gives that error. A gate waiting for
@@ -99,6 +100,8 @@ func describeAttempt(b *strings.Builder, st *State, i int) {
 	case outcome != "":
 	case st.Live && i == len(st.Attempts)-1:
 		outcome = "running"
+	case len(a.InFlight) > 0:
+		outcome = "interrupted during " + strings.Join(a.InFlight, ", ")
 	default:
 		outcome = "interrupted"
 	}

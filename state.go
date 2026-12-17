@@ -127,6 +127,13 @@ type AttemptState struct {
 	// Data is what the attempt was given with [WithRunData], encoded, if
 	// anything: its own, whatever the attempts around it were given.
 	Data json.RawMessage
+	// InFlight are the steps and gates the attempt started and has not
+	// finished, by path, in the order it started them. In a rollback, they
+	// are the steps whose Undo it started and has not finished. It is empty
+	// once the attempt has an Outcome. One that was interrupted keeps what
+	// it was in the middle of when it stopped, and later attempts don't
+	// change that. It is worked out from the events every journal has.
+	InFlight []string
 }
 
 // ElementState is where one group or step stands. The plan's root is a group
@@ -378,6 +385,36 @@ func (s *State) Draining() []string {
 	return groups
 }
 
+// WaitingGates returns the gates of the latest attempt's plan that are
+// waiting for approval in the latest attempt, as [ElementState.Waiting]
+// says, in plan order, each without its children. A tool that approves gates
+// can pick the gate to approve when only one is waiting, and list them when a
+// parallel group has several.
+//
+// A gate is waiting from its gate.waiting event until it is released or
+// finishes. One that an earlier attempt left waiting is not listed: the
+// latest attempt has not reached it yet. If the latest attempt's runner has
+// gone, its gates are waiting for nothing until a resume reaches them again;
+// see [State.Live].
+func (s *State) WaitingGates() []NodeSpec {
+	n := len(s.Attempts)
+	if n == 0 || s.Plan == nil {
+		return nil
+	}
+
+	last := s.Attempts[n-1].Run
+
+	var gates []NodeSpec
+
+	for _, spec := range flatten(*s.Plan) {
+		if el := s.elements[spec.Path]; spec.Kind == KindGate && el.Waiting && el.Run == last {
+			gates = append(gates, spec)
+		}
+	}
+
+	return gates
+}
+
 // Unfinished reports whether the latest attempt did anything but pass: it is
 // still running, crashed, failed, was stopped or was cancelled. Any of these
 // can leave the system part-way through the plan.
@@ -509,6 +546,8 @@ func (s *State) addLine(line []byte) error {
 }
 
 func (s *State) apply(e Event) {
+	s.track(e)
+
 	switch e.Kind {
 	case EventRunStarted, EventRunFinished, EventStopRequested:
 		s.applyAttempt(e)
@@ -548,6 +587,30 @@ func (s *State) apply(e Event) {
 	case EventOutput, EventProgress, EventMessage, EventCustom, EventStepRetry, EventPlanChanged:
 		// Best-effort chatter: viewers render it, but it changes no state.
 		// So do they a change of plan, which run.started has applied.
+	}
+}
+
+// track keeps the open attempt's InFlight: a step or gate starting, or an
+// Undo, adds its path, and its finishing takes it out. Only the attempt's
+// own events count.
+func (s *State) track(e Event) {
+	n := len(s.Attempts)
+	if n == 0 || s.Attempts[n-1].Run != e.Run {
+		return
+	}
+
+	a := &s.Attempts[n-1]
+
+	switch e.Kind { //nolint:exhaustive // Only a step's start and finish count.
+	case EventStepStarted, EventUndoStarted:
+		if !slices.Contains(a.InFlight, e.Path) {
+			a.InFlight = append(a.InFlight, e.Path)
+		}
+	case EventStepFinished, EventUndoFinished:
+		a.InFlight = slices.DeleteFunc(a.InFlight, func(p string) bool { return p == e.Path })
+		if len(a.InFlight) == 0 {
+			a.InFlight = nil
+		}
 	}
 }
 
