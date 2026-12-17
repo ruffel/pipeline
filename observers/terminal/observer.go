@@ -44,7 +44,25 @@
 //
 // An observer sees only the attempt it renders, so these are the warnings
 // recorded in that attempt. [pipeline.State.Warnings] lists every warning
-// that still stands, from earlier attempts as well.
+// that still stands, from earlier attempts as well. A run that
+// [pipeline.WithStopAfter] stopped says after what, in place of the stop's
+// error.
+//
+// An error shows its code, if it has one, in brackets after its message, and
+// "(permanent)" if it was wrapped with [pipeline.Permanent], so its step
+// wasn't tried again. Its details are left to tools that read them. A skip on
+// a SkipWhen condition gives the condition's reason, and a rollback gives the
+// reason a step marked NoUndo has nothing to undo:
+//
+//	⊘ ring — condition: the upgrade has started
+//	✗ connect — ssh: handshake failed [SSH_AUTH_FAILED] (permanent)
+//	⊘ edit not undone — no undo: archive's Undo restores /etc/app
+//
+// A viewer that replays a journal, or follows it from one attempt to the
+// next, sees an attempt that never finished, because its runner crashed or
+// was killed, closed as the next one starts: ↯ marks each step it was in the
+// middle of, as [pipeline.AttemptState.InFlight] lists them, and a box headed
+// "Pipeline interrupted" lists them again.
 //
 // The observer writes as it is called. Wrap it in [pipeline.AsyncObserver] so
 // a slow or lost terminal cannot hold up a run, unless gates are answered at
@@ -82,8 +100,18 @@ type Observer struct {
 	// The run being rendered, reset by each run.started.
 	layout   layout
 	rollback bool
-	steps    map[string]*stepState
-	failures []string
+	// attempting is whether an attempt has started and not finished. One
+	// still unfinished when the next starts was interrupted.
+	attempting bool
+	steps      map[string]*stepState
+	// inFlight is the steps and gates the attempt started and hasn't
+	// finished, or in a rollback the steps whose Undo it started, in the
+	// order it started them, as [pipeline.AttemptState.InFlight] has them.
+	inFlight []string
+	// stopAfter is the path of the element the attempt stopped after, as
+	// [pipeline.WithStopAfter] asked, if it did.
+	stopAfter string
+	failures  []string
 	// cancelled is the steps a cancel cut short, which didn't fail on
 	// their own.
 	cancelled []string
@@ -123,6 +151,11 @@ type stepState struct {
 	opened bool
 	// items holds the latest status for each target the step reported on.
 	items map[string]pipeline.ItemStatus
+	// started records that the element has started, and not finished.
+	started bool
+	// why is a SkipWhen condition's reason for skipping the element, kept
+	// for the line that says it was skipped.
+	why string
 }
 
 // Option configures an [Observer].
@@ -160,6 +193,7 @@ func (o *Observer) OnEvent(_ context.Context, e pipeline.Event) {
 	defer o.mu.Unlock()
 
 	o.warned(e)
+	o.track(e)
 
 	switch e.Kind {
 	case pipeline.EventRunStarted, pipeline.EventPlanChanged:
@@ -169,12 +203,14 @@ func (o *Observer) OnEvent(_ context.Context, e pipeline.Event) {
 	case pipeline.EventGroupStarted:
 		// This is the group's line, so a message for the group goes under
 		// it without another: the note that a stop is waiting for it.
-		o.step(e.Path).opened = true
+		o.start(e.Path).opened = true
 		o.line(e.Path, o.color("▶", o.p.Primary)+" "+o.layout.name(e.Path)+o.description(e.Path))
 	case pipeline.EventGroupReset:
 		o.line(e.Path, o.color("↺ "+o.layout.name(e.Path)+" reset", o.p.Warning)+
 			o.muted(": a resume runs it again from the start"))
 	case pipeline.EventStepStarted, pipeline.EventUndoStarted:
+		o.start(e.Path)
+
 		if o.layout.descriptions[e.Path] != "" {
 			o.open(e.Path)
 		}
@@ -187,7 +223,7 @@ func (o *Observer) OnEvent(_ context.Context, e pipeline.Event) {
 	case pipeline.EventOutput:
 		o.output(e)
 	case pipeline.EventMessage, pipeline.EventWarning, pipeline.EventProgress, pipeline.EventCustom, pipeline.EventStepRetry:
-		o.detail(e.Path, o.detailText(e), false)
+		o.note(e)
 	case pipeline.EventStopRequested:
 		o.stopRequested(e)
 	case pipeline.EventGateWaiting:
@@ -220,9 +256,17 @@ func (o *Observer) runStarted(e pipeline.Event) {
 		return
 	}
 
+	// The attempt before never finished: its runner crashed or was killed.
+	if o.attempting {
+		o.interrupted()
+	}
+
 	o.layout = newLayout(e.Plan, e.Path)
 	o.rollback = e.Rollback
+	o.attempting = true
 	o.steps = map[string]*stepState{}
+	o.inFlight = nil
+	o.stopAfter = ""
 	o.failures = nil
 	o.cancelled = nil
 	o.warnings = warningList{}
@@ -261,19 +305,19 @@ func (o *Observer) runStarted(e pipeline.Event) {
 // runFinished writes the closing box: the outcome, what failed, the
 // warnings recorded, and how long the run took.
 func (o *Observer) runFinished(e pipeline.Event) {
-	what := "Pipeline"
-	if o.rollback {
-		what = "Rollback"
+	o.attempting = false
+
+	lines := []string{o.title(string(e.Outcome), o.outcomeColor(e.Outcome)), ""}
+
+	// A stop the run made itself, as asked, is no error to report.
+	stoppedAfter := e.Outcome == pipeline.OutcomeStopped && o.stopAfter != ""
+	if stoppedAfter {
+		lines = append(lines, o.color("Stopped after "+o.layout.below(o.stopAfter)+", as asked.", o.p.Warning), "")
 	}
 
-	title := o.style().Bold(true).Foreground(o.outcomeColor(e.Outcome)).
-		Render(what + " " + string(e.Outcome))
-	lines := []string{title, ""}
+	lines = append(lines, o.outcomeLists()...)
 
-	lines = append(lines, o.list("Failed:", o.failures, o.p.ErrorIcon, o.p.Error)...)
-	lines = append(lines, o.list("Cancelled:", o.cancelled, "■", o.p.Warning)...)
-
-	if len(o.failures)+len(o.cancelled) == 0 && e.Error != nil {
+	if len(o.failures)+len(o.cancelled) == 0 && e.Error != nil && !stoppedAfter {
 		lines = append(lines, o.color(e.Error.Message, o.p.Error), "")
 	}
 
@@ -287,6 +331,69 @@ func (o *Observer) runFinished(e pipeline.Event) {
 	lines = append(lines, fmt.Sprintf("Total time: %s", time.Duration(e.DurationMs)*time.Millisecond))
 
 	o.box(lipgloss.Left, lines)
+}
+
+// interrupted closes an attempt that never finished, as the next one starts:
+// a line for each step it was in the middle of, and a box that lists them,
+// with what failed and the warnings recorded before it stopped. A viewer
+// that replays the journal, or follows it from one attempt to the next,
+// sees this; the runner itself had no chance to write it.
+func (o *Observer) interrupted() {
+	entries := make([]string, 0, len(o.inFlight))
+
+	for _, path := range o.inFlight {
+		o.line(path, o.color("↯ "+o.layout.name(path)+" interrupted", o.p.Warning))
+
+		entry := o.layout.below(path)
+		if o.rollback {
+			entry = "undo of " + entry
+		}
+
+		entries = append(entries, entry)
+	}
+
+	standing := o.warningEntries()
+	lines := slices.Concat(
+		[]string{o.title("interrupted", o.p.Warning), ""},
+		o.list("Interrupted during:", entries, "↯", o.p.Warning),
+		o.outcomeLists(),
+		o.list(warnings(len(standing)), standing, "!", o.p.Warning),
+	)
+
+	// There is no total time: the attempt never said when it ended.
+	o.box(lipgloss.Left, lines[:len(lines)-1])
+}
+
+// title is the closing box's first line, such as "Pipeline passed".
+func (o *Observer) title(outcome string, c lipgloss.TerminalColor) string {
+	what := "Pipeline"
+	if o.rollback {
+		what = "Rollback"
+	}
+
+	return o.style().Bold(true).Foreground(c).Render(what + " " + outcome)
+}
+
+// outcomeLists is the closing box's lists of what failed and what a cancel
+// cut short.
+func (o *Observer) outcomeLists() []string {
+	lines := o.list("Failed:", o.failures, o.p.ErrorIcon, o.p.Error)
+
+	return append(lines, o.list("Cancelled:", o.cancelled, "■", o.p.Warning)...)
+}
+
+// track keeps the attempt's in-flight steps, as core's State does: a step
+// or gate starting, or an Undo, adds its path, and its finishing takes it
+// out.
+func (o *Observer) track(e pipeline.Event) {
+	switch e.Kind { //nolint:exhaustive // Only a step's start and finish count.
+	case pipeline.EventStepStarted, pipeline.EventUndoStarted:
+		if !slices.Contains(o.inFlight, e.Path) {
+			o.inFlight = append(o.inFlight, e.Path)
+		}
+	case pipeline.EventStepFinished, pipeline.EventUndoFinished:
+		o.inFlight = slices.DeleteFunc(o.inFlight, func(p string) bool { return p == e.Path })
+	}
 }
 
 // warned applies an event to the warnings: it keeps a warning a step
@@ -421,14 +528,23 @@ func (o *Observer) list(heading string, entries []string, icon string, c lipglos
 	return append(out, "")
 }
 
-// finished writes a step's or group's outcome.
+// finished writes a step's or group's outcome. A skip on a SkipWhen
+// condition gives the condition's reason, which held kept for it.
 func (o *Observer) finished(e pipeline.Event) {
-	text := o.mark(e.Outcome) + " " + o.layout.name(e.Path) + dash(string(e.Reason)) + o.errorText(e.Error)
+	reason := string(e.Reason)
+
+	var items string
 
 	if st := o.steps[e.Path]; st != nil {
-		text += o.muted(counts(st.items))
+		if st.why != "" {
+			reason += ": " + st.why
+		}
+
+		items = o.muted(counts(st.items))
 		delete(o.steps, e.Path)
 	}
+
+	text := o.mark(e.Outcome) + " " + o.layout.name(e.Path) + dash(reason) + o.errorText(e.Error) + items
 
 	o.line(e.Path, text+o.elapsed(e.DurationMs))
 
@@ -472,8 +588,55 @@ func (o *Observer) undoFinished(e pipeline.Event) {
 		o.failures = append(o.failures, "undo of "+o.layout.below(e.Path)+message(e.Error))
 	}
 
-	o.line(e.Path, o.mark(e.Outcome)+" "+o.layout.name(e.Path)+" "+done+dash(string(e.Reason))+
+	// A step marked NoUndo says why it has nothing to undo, which its plan
+	// gives, in place of the message held back for it.
+	reason := string(e.Reason)
+	if why := o.layout.noUndo[e.Path]; e.Reason == pipeline.ReasonNoUndo && why != "" {
+		reason = noUndoPrefix + why
+	}
+
+	o.line(e.Path, o.mark(e.Outcome)+" "+o.layout.name(e.Path)+" "+done+dash(reason)+
 		o.errorText(e.Error)+items+o.elapsed(e.DurationMs))
+}
+
+// noUndoPrefix begins the message a rollback writes for a step marked
+// NoUndo, before the step's reason.
+const noUndoPrefix = "no undo: "
+
+// note writes a message, recorded warning, progress report, custom event
+// or retry under its step, unless it is held for the step's last line.
+func (o *Observer) note(e pipeline.Event) {
+	if !o.held(e) {
+		o.detail(e.Path, o.detailText(e), false)
+	}
+}
+
+// held reports whether a message is held back for the line that ends its
+// element, which says the same: a SkipWhen condition's reason, which comes
+// before the element has started, and a rollback's note that a step marked
+// NoUndo has nothing to undo. Each is written just before that line.
+func (o *Observer) held(e pipeline.Event) bool {
+	if e.Kind != pipeline.EventMessage || e.Level != pipeline.LevelInfo || e.Path == "" {
+		return false
+	}
+
+	if why := o.layout.noUndo[e.Path]; o.rollback && why != "" {
+		return e.Message == noUndoPrefix+why
+	}
+
+	// Nothing else messages an element that has not started.
+	if !o.layout.conditional[e.Path] || o.rollback {
+		return false
+	}
+
+	st := o.step(e.Path)
+	if st.started {
+		return false
+	}
+
+	st.why = e.Message
+
+	return true
 }
 
 // item writes a step's result for one target as a row under the step.
@@ -501,8 +664,9 @@ func (o *Observer) item(e pipeline.Event) {
 	}
 
 	// The ID is kept on one line, so it can't be taken for its message's
-	// lines, which are written one per line under the step.
-	o.detail(e.Path, icon+" "+oneLine(e.Item)+dash(e.Message), false)
+	// lines, which are written one per line under the step. A failed item's
+	// message is its error's, whose code follows it.
+	o.detail(e.Path, icon+" "+oneLine(e.Item)+dash(e.Message)+errorMarks(e.Error), false)
 }
 
 // output writes a line a step printed: as it is in a sequential group, so it
@@ -531,6 +695,7 @@ func (o *Observer) stopRequested(e pipeline.Event) {
 	switch {
 	case e.By == byStopAfter:
 		by = " after " + e.Who
+		o.stopAfter = e.Who
 	case e.Who != "":
 		by = " by " + e.Who
 	}
@@ -589,6 +754,14 @@ func (o *Observer) detail(path, text string, stderr bool) {
 	for l := range strings.SplitSeq(text, "\n") {
 		o.println(prefix + l)
 	}
+}
+
+// start records that the element at path has started.
+func (o *Observer) start(path string) *stepState {
+	st := o.step(path)
+	st.started = true
+
+	return st
 }
 
 // open writes the line that names a step before anything under it.
@@ -710,7 +883,7 @@ func (o *Observer) errorText(e *pipeline.ErrorInfo) string {
 		return ""
 	}
 
-	return o.color(dash(e.Message), o.p.Error)
+	return o.color(dash(errorLine(e)), o.p.Error)
 }
 
 func (o *Observer) elapsed(ms int64) string {
@@ -799,7 +972,36 @@ func message(e *pipeline.ErrorInfo) string {
 		return ""
 	}
 
-	return dash(e.Message)
+	return dash(errorLine(e))
+}
+
+// errorLine is an error's message, followed by its marks.
+func errorLine(e *pipeline.ErrorInfo) string {
+	return e.Message + errorMarks(e)
+}
+
+// errorMarks is what an error says besides its message: its code, if it
+// has one, in brackets, as core's plain observer and DescribeState show it,
+// and "(permanent)" if it was wrapped with [pipeline.Permanent], which is
+// why its step wasn't tried again. Its details are left to tools that read
+// them: they are JSON of the error's own, up to 4 KiB, for a program to act
+// on, and would bury the tree.
+func errorMarks(e *pipeline.ErrorInfo) string {
+	if e == nil {
+		return ""
+	}
+
+	var marks string
+
+	if e.Code != "" {
+		marks += " [" + e.Code + "]"
+	}
+
+	if e.Permanent {
+		marks += " (permanent)"
+	}
+
+	return marks
 }
 
 func dash(s string) string {
