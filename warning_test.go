@@ -170,7 +170,7 @@ func TestRecordWarning_StandsUntilTheStepRunsAgain(t *testing.T) {
 		t.Parallel()
 
 		warnings, fails := []string{"the mirror is slow", "the mirror timed out once"}, true
-		plan := mustPlan(t, pipeline.Effect("a", warns{warnings: &warnings, fails: &fails}).Retry(2, 0))
+		plan := mustPlan(t, pipeline.Effect("a", warns{warnings: &warnings, fails: &fails}).Tries(2, 0))
 		j := pipeline.MemoryJournal()
 
 		require.ErrorContains(t, resumeOn(t, j, plan).err, "boom")

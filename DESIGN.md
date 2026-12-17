@@ -224,6 +224,10 @@ A run never goes on by itself sooner than its timeout after it starts waiting.
 `Approve` releases a gate from any process, so nothing has to wait on a
 terminal.
 
+A gate that nothing could release is refused before the run starts, not left
+to wait until someone stops it: on a memory journal, which `Approve` can't
+reach, a gate needs an approver or a timeout (`ErrGateUnreleasable`).
+
 ## A Stop Can Be Made to Wait for a Group
 
 **Decision:** A graceful stop takes effect between two steps, except inside a

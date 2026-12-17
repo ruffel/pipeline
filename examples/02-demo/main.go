@@ -121,7 +121,7 @@ func test() pipeline.GroupNode {
 		pipeline.Observe("integration", pipeline.StepFunc(integration)).
 			Timeout(500*time.Millisecond),
 		pipeline.Observe("flaky-test", flaky()).
-			Retry(3, 200*time.Millisecond),
+			Tries(3, 200*time.Millisecond),
 	).Parallel(4).ContinueOnError()
 }
 

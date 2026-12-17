@@ -60,7 +60,7 @@ func TestRedactor_NothingASecretStepWritesReachesTheJournalOrObservers(t *testin
 			}
 
 			return &secretError{code: 401}
-		})).Retry(2, time.Millisecond),
+		})).Tries(2, time.Millisecond),
 	)
 
 	out := runPlan(t, t.Context(), plan, pipeline.WithRedactor(hideSecret))

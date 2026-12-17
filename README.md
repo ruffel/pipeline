@@ -617,7 +617,60 @@ Every step keeps these, whatever it does:
   messages, output, errors and event data, and nowhere else.
 - **A wrapper forwards `Check` and `Undo`.** They are found on the value given
   to the plan, so a step that wraps another, such as one that adds logging,
-  loses them unless it has them too. `Describe` shows what each step has.
+  loses them unless it has them too. `Wrap` builds one that keeps them, as
+  [Steps from functions](#steps-from-functions) shows. `Describe` shows what
+  each step has.
+
+### Steps from functions
+
+A step need not be a type of its own. `StepFuncs` builds one from a `Run`
+function, and a `Check` and an `Undo` if you set them. The step has only the
+ones set:
+
+```go
+// writeConfig writes a file, unless it is already as it should be.
+func writeConfig(path, content string) pipeline.Step {
+	return pipeline.StepFuncs{
+		Run: func(_ context.Context, sc *pipeline.StepContext) error {
+			sc.Info("writing " + path)
+
+			return os.WriteFile(path, []byte(content), 0o600)
+		},
+		Check: func(context.Context, *pipeline.StepContext) (bool, error) {
+			got, err := os.ReadFile(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				return false, nil
+			}
+
+			return string(got) == content, err
+		},
+	}.Step()
+}
+```
+
+`Wrap` puts something around another step's `Run`, such as logging or a
+metric. The step it returns has the other step's own `Check` and `Undo`, and
+no others:
+
+```go
+// timed reports how long a step's Run takes.
+func timed(inner pipeline.Step) pipeline.Step {
+	return pipeline.Wrap(inner, func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
+		start := time.Now()
+		err := next(ctx, sc)
+		sc.Info(fmt.Sprintf("took %s", time.Since(start).Round(time.Millisecond)))
+
+		return err
+	})
+}
+```
+
+```go
+		pipeline.Effect("config", timed(writeConfig(path, "port = 8080\n"))),
+```
+
+`next` is the inner step's `Run`. The wrapper decides whether to call it, and
+what to return.
 
 ### Running a command
 
@@ -722,7 +775,7 @@ func nodes(name string, c *cluster, batch []string) pipeline.GroupNode {
 func node(c *cluster, name string) pipeline.GroupNode {
 	return pipeline.Group(name,
 		pipeline.Effect("drain", drain{c, name}),
-		pipeline.Effect("packages", packages{c, name}).Retry(3, 10*time.Second),
+		pipeline.Effect("packages", packages{c, name}).Tries(3, 10*time.Second),
 		pipeline.Effect("restart", restart{c, name}).Timeout(2*time.Minute),
 	).
 		RecoverOnFailure(pipeline.Effect("restore", restore{c, name})).
@@ -879,10 +932,15 @@ wait on a terminal. `Timeout` is optional. When it passes, `TimeoutStop` stops
 the run, `TimeoutDecline` fails the gate, and `TimeoutContinue` releases it as
 if approved. A gate released in an earlier attempt doesn't wait again.
 
+A gate needs something that can release it. On a `MemoryJournal`, which
+`Approve` can't reach, a gate with no `Approvers` and no `Timeout` could only
+wait until the run is stopped, so `Run` refuses the plan with
+`ErrGateUnreleasable`, naming the gate, before anything runs.
+
 ### Settings on a step
 
-- **`Retry(3, 10*time.Second)`** allows up to three tries within an attempt,
-  ten seconds apart.
+- **`Tries(3, 10*time.Second)`** allows up to three tries within an attempt,
+  ten seconds apart: the first and two retries.
 - **`Timeout(d)`** bounds each try, by cancelling the step's context. A try that
   returns after its timeout has failed, whatever it returns.
 - **`Irreversible()`** marks a step that can't be undone, such as a schema
@@ -896,6 +954,10 @@ if approved. A gate released in an earlier attempt doesn't wait again.
 
 A step's `Run` can return `ErrSkipGroup` or `ErrSkipRun` to end its group, or
 the run, early and as passed.
+
+A failure that another try can't fix, such as bad input, can be wrapped in
+`pipeline.Permanent(err)`. The step then fails at once with `err`, however many
+tries it has left. A later attempt runs it again as usual.
 
 ### Laying out a plan
 

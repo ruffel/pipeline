@@ -453,7 +453,7 @@ func TestInspect_FastReplayMatchesAFullDecode(t *testing.T) {
 
 				return s.Record("dir", "/var/backups/42")
 			})),
-			pipeline.Effect("flaky", counted(&calls{}, "flaky", &failing)).Retry(2, time.Millisecond),
+			pipeline.Effect("flaky", counted(&calls{}, "flaky", &failing)).Tries(2, time.Millisecond),
 		),
 	)
 

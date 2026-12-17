@@ -172,6 +172,53 @@ func noJournal(err error) error {
 	return fmt.Errorf("%w: %w", ErrNoJournal, err)
 }
 
+// Permanent wraps err, from a step's Check or Run, to say that trying again
+// will not help, such as for bad input or a refused permission. The step is
+// not tried again, whatever tries [StepNode.Tries] has left, and fails with
+// err as any failure does: its group fails, failure handlers run, and the
+// journal and observers show err's own message. Permanent(nil) is nil.
+//
+// The wrapper is found with [errors.As], through further wrapping such as
+// fmt.Errorf("deploy: %w", Permanent(err)) or [errors.Join], and
+// [errors.Is] and errors.As find err through it.
+//
+// Permanent ends only this attempt's tries. It is not recorded, so a later
+// attempt, as [Run] makes when it resumes, runs the step again as usual.
+// Nor does it change what is a skip: Permanent([ErrSkipGroup]) still ends
+// the group as passed, and a skip joined with a permanent error fails, as a
+// skip joined with any failure does.
+func Permanent(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	return &PermanentError{Err: err}
+}
+
+// PermanentError is an error that keeps a step from being tried again: see
+// [Permanent].
+type PermanentError struct {
+	Err error
+}
+
+// Error implements error. It is Err's own message.
+func (e *PermanentError) Error() string {
+	return e.Err.Error()
+}
+
+// Unwrap returns Err.
+func (e *PermanentError) Unwrap() error {
+	return e.Err
+}
+
+// isPermanent reports whether err, or an error it wraps, is a
+// [PermanentError].
+func isPermanent(err error) bool {
+	var p *PermanentError
+
+	return errors.As(err, &p)
+}
+
 // PanicError is a panic recovered from a step's Check or Run.
 type PanicError struct {
 	Value any

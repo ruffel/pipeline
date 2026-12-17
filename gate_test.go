@@ -382,6 +382,62 @@ func TestGate_PlanValidation(t *testing.T) {
 	}
 }
 
+// On a memory journal, a gate with no approvers and no timeout could only
+// wait until the run is stopped: Run refuses it before anything runs.
+func TestGate_NothingCanReleaseIt(t *testing.T) {
+	t.Parallel()
+
+	var c calls
+
+	plan := mustPlan(t,
+		pipeline.Effect("before", counted(&c, "before", nil)),
+		pipeline.Gate("go", pipeline.GateOptions{Prompt: "Go on?"}),
+		pipeline.Group("later", pipeline.Gate("again", pipeline.GateOptions{})),
+	)
+
+	j := pipeline.MemoryJournal()
+	res, err := pipeline.Run(t.Context(), plan, j)
+
+	require.ErrorIs(t, err, pipeline.ErrGateUnreleasable)
+	require.ErrorContains(t, err, "p/go, p/later/again")
+	assert.Nil(t, res)
+	assert.Zero(t, c.get("before"), "nothing runs")
+
+	events, err := j.Events()
+	require.NoError(t, err)
+	assert.Empty(t, events, "nothing is written")
+}
+
+// An approver or a timeout is enough for Run to take a gate on a memory
+// journal. On a file journal Approve can release any gate:
+// TestApprove_ReleasesAWaitingGate.
+func TestGate_SomethingCanReleaseIt(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		opts pipeline.GateOptions
+		j    func(t *testing.T) *pipeline.Journal
+	}{
+		"approver": {
+			opts: pipeline.GateOptions{Approvers: []pipeline.Approver{approves("test", "alice")}},
+			j:    func(*testing.T) *pipeline.Journal { return pipeline.MemoryJournal() },
+		},
+		"timeout": {
+			opts: pipeline.GateOptions{Timeout: time.Hour, OnTimeout: pipeline.TimeoutContinue},
+			j:    func(*testing.T) *pipeline.Journal { return pipeline.MemoryJournal() },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			plan := mustPlan(t, pipeline.Gate("go", tc.opts), pipeline.Effect("after", ok()))
+
+			_, err := pipeline.Run(t.Context(), plan, tc.j(t), pipeline.WithClock(readyClock{}))
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestGate_SpecAndDescribe(t *testing.T) {
 	t.Parallel()
 

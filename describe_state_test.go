@@ -321,7 +321,7 @@ func TestDescribeSpec_AgreesWithDescribe(t *testing.T) {
 			pipeline.Effect("node1", pipeline.StepFunc(nothing)),
 			pipeline.Effect("node2", pipeline.StepFunc(nothing)),
 		).OrderFrom("upgrade/order", "nodes"),
-		pipeline.Effect("backup", reversible{}).Description("Snapshot the data directory").Retry(3, time.Second),
+		pipeline.Effect("backup", reversible{}).Description("Snapshot the data directory").Tries(3, time.Second),
 		pipeline.Group("batch",
 			pipeline.Ensure("maintenance", pipeline.StepFunc(nothing)).Timeout(time.Minute),
 			pipeline.Effect("drain", pipeline.StepFunc(nothing)).Timeout(time.Minute),

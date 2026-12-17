@@ -259,7 +259,7 @@ func TestDrain_AHandlerIsNotTriedAgainUnderAStop(t *testing.T) {
 		during:  map[string]func(){"stop": func() { stopper.Stop("alice") }},
 		failing: map[string]bool{"install": true, "rollback": true},
 		shape: map[string]func(pipeline.StepNode) pipeline.StepNode{
-			"rollback": func(s pipeline.StepNode) pipeline.StepNode { return s.Retry(3, time.Hour) },
+			"rollback": func(s pipeline.StepNode) pipeline.StepNode { return s.Tries(3, time.Hour) },
 		},
 	}
 
@@ -301,7 +301,7 @@ func TestDrain_AStopBetweenTriesIsHandledTheSame(t *testing.T) {
 			r := &rolling{
 				failing: tc.failing,
 				shape: map[string]func(pipeline.StepNode) pipeline.StepNode{
-					tc.waits: func(s pipeline.StepNode) pipeline.StepNode { return s.Retry(3, time.Hour) },
+					tc.waits: func(s pipeline.StepNode) pipeline.StepNode { return s.Tries(3, time.Hour) },
 				},
 			}
 

@@ -347,13 +347,25 @@ func newStepNode(name string, kind Kind, step Step) StepNode {
 	return StepNode{name: name, kind: kind, step: step, tries: 1}
 }
 
-// Retry allows a step up to n tries within one attempt, waiting backoff
-// between them. A try is Check followed by Run.
-func (s StepNode) Retry(n int, backoff time.Duration) StepNode {
+// Tries allows a step up to n tries within one attempt, waiting backoff
+// between them: Tries(3, d) tries it at most three times, which is two
+// retries. A try is Check followed by Run, and a step has one try unless
+// given more. A try that fails with an error wrapped by [Permanent] is the
+// last, whatever tries are left. Each attempt has its own tries: a resumed
+// run tries the step again from the first.
+func (s StepNode) Tries(n int, backoff time.Duration) StepNode {
 	s.tries = n
 	s.backoff = backoff
 
 	return s
+}
+
+// Retry is the old name of [StepNode.Tries].
+//
+// Deprecated: use [StepNode.Tries]; Retry(n, d) is Tries(n, d), n being the
+// number of tries, not retries.
+func (s StepNode) Retry(n int, backoff time.Duration) StepNode {
+	return s.Tries(n, backoff)
 }
 
 // Timeout bounds each try, and Undo, to d, by cancelling the context they
