@@ -3,6 +3,8 @@ package pipeline
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
 )
 
@@ -11,6 +13,13 @@ import (
 const redactionFailed = "[redaction failed]"
 
 // redactor applies a consumer's redaction function, safely.
+//
+// It replaces exact substrings. A secret written in another form, such as
+// URL-encoded ("%40" for "@") or escaped inside a JSON string in free text
+// ("\"" for a quote), is not found in a message or an output line. In the
+// data of an event each string is decoded before it is redacted, so JSON
+// escaping there does not hide a secret, but the keys of objects in that
+// data are not redacted at all.
 type redactor struct {
 	fn func(string) string
 	// secrets are the values of the run's input secrets, longest first. They
@@ -52,7 +61,8 @@ func (r *redactor) text(s string) string {
 // event redacts the free text in e: messages, output lines, errors, and the
 // strings inside the data of a custom event, an item or an attempt. Names,
 // paths, labels, keys and recorded values are left alone: they are the
-// plan's and the step's own data, which must not be secret.
+// plan's and the step's own data, which must not be secret. Record and Item
+// refuse a value or ID that holds an input secret, rather than redact it.
 func (r *redactor) event(e Event) Event {
 	if !r.active() {
 		return e
@@ -78,7 +88,8 @@ func (r *redactor) event(e Event) Event {
 }
 
 // json redacts every string value in raw, leaving keys, numbers and
-// structure as they are. If raw can't be rewritten it is replaced whole.
+// structure as they are: a secret used as a key is kept. If raw can't be
+// rewritten it is replaced whole.
 func (r *redactor) json(raw json.RawMessage) json.RawMessage {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -115,6 +126,59 @@ func (r *redactor) value(v any) any {
 		return x
 	default:
 		return v
+	}
+}
+
+// holds reports whether s contains one of the run's input secrets: one
+// that text would mask.
+func (r *redactor) holds(s string) bool {
+	if r == nil {
+		return false
+	}
+
+	for _, secret := range r.secrets {
+		if strings.Contains(s, secret) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// holdsJSON reports whether raw holds one of the run's input secrets, in a
+// string, an object key or a number. Strings are compared as decoded, so a
+// secret is found however the encoding escaped it. Every token is checked,
+// not a decoded value, so a key that repeats cannot hide an earlier value.
+func (r *redactor) holdsJSON(raw json.RawMessage) bool {
+	if r == nil || len(r.secrets) == 0 {
+		return false
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return false
+		}
+
+		if err != nil {
+			// It was encoded by this package, so this should not happen. Look
+			// at the bytes as they are.
+			return r.holds(string(raw))
+		}
+
+		switch x := tok.(type) {
+		case string:
+			if r.holds(x) {
+				return true
+			}
+		case json.Number:
+			if r.holds(x.String()) {
+				return true
+			}
+		}
 	}
 }
 
