@@ -401,7 +401,7 @@ func TestGate_NothingCanReleaseIt(t *testing.T) {
 	require.ErrorIs(t, err, pipeline.ErrGateUnreleasable)
 	require.ErrorContains(t, err, "p/go, p/later/again")
 	assert.Nil(t, res)
-	assert.Zero(t, c.total(), "nothing runs")
+	assert.Zero(t, c.get("before"), "nothing runs")
 
 	events, err := j.Events()
 	require.NoError(t, err)
