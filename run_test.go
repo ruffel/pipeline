@@ -437,7 +437,7 @@ func TestRun_RetryRecoversWhenCheckFindsTheWorkDone(t *testing.T) {
 		},
 	}
 
-	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", step).Retry(3, time.Millisecond)))
+	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", step).Tries(3, time.Millisecond)))
 
 	require.NoError(t, out.err)
 	assert.Equal(t, int32(1), step.runCalls.Load())
@@ -456,7 +456,7 @@ func TestRun_RetriesThenFails(t *testing.T) {
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(context.Context, *pipeline.StepContext) error {
 			return fmt.Errorf("try %d", calls.Add(1))
-		})).Retry(3, time.Millisecond)))
+		})).Tries(3, time.Millisecond)))
 
 	require.Error(t, out.err)
 	assert.Equal(t, int32(3), calls.Load())
@@ -536,7 +536,7 @@ func TestRun_ATryThatOverrunsIsRetried(t *testing.T) {
 	})
 
 	out := runPlan(t, t.Context(), mustPlan(t,
-		pipeline.Effect("a", step).Timeout(50*time.Millisecond).Retry(2, time.Millisecond)))
+		pipeline.Effect("a", step).Timeout(50*time.Millisecond).Tries(2, time.Millisecond)))
 
 	require.NoError(t, out.err)
 	assert.Equal(t, int32(2), tries.Load())
@@ -575,7 +575,7 @@ func TestRun_AStepThatReturnsAfterACancelFails(t *testing.T) {
 			})
 
 			out := runPlan(t, ctx, mustPlan(t,
-				pipeline.Effect("a", step).Retry(3, 0),
+				pipeline.Effect("a", step).Tries(3, 0),
 				pipeline.Effect("b", noop()),
 			))
 
@@ -1039,7 +1039,7 @@ func TestRun_CancelDuringAStepFailsItAsCancelled(t *testing.T) {
 			<-ctx.Done()
 
 			return ctx.Err()
-		})).Retry(3, time.Hour)))
+		})).Tries(3, time.Hour)))
 
 	require.ErrorIs(t, out.err, context.Canceled)
 	assert.Equal(t, pipeline.ErrorCancelled, out.state.Element("p/a").Error.Kind)

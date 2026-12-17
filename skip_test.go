@@ -215,7 +215,7 @@ func TestSkip_SignalsAreNotRetried(t *testing.T) {
 			calls.Add(1)
 
 			return pipeline.ErrSkipGroup
-		})).Retry(3, time.Millisecond)))
+		})).Tries(3, time.Millisecond)))
 
 	require.NoError(t, out.err)
 	assert.Equal(t, int32(1), calls.Load())
@@ -376,7 +376,7 @@ func TestSkip_JoinedWithAFailureIsRetried(t *testing.T) {
 			calls.Add(1)
 
 			return joinedSkip(errors.New("real failure"), pipeline.ErrSkipRun)
-		})).Retry(2, time.Millisecond)))
+		})).Tries(2, time.Millisecond)))
 
 	require.ErrorContains(t, out.err, "real failure")
 	assert.Equal(t, int32(2), calls.Load())
