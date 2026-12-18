@@ -3,6 +3,160 @@
 What each release changes for a tool built on the one before, newest first.
 [Stability](./README.md#stability) says what is kept between releases.
 
+## Upgrading from v0.9.0
+
+v0.10.0 removes the deprecated API and renames or tightens a few things
+before v1.0, so some code no longer compiles. It changes eight things a
+working tool can see:
+
+- **The deprecated API is gone** (#248). `StepNode.Retry(n, d)` is
+  `Tries(n, d)`, which takes the same arguments. `WithRunLabels`,
+  `State.Labels` and `Event.Labels` are gone: record what a run is for with
+  `WithRunData`, and read it back for each attempt from `AttemptState.Data`.
+  A journal an older release wrote with run labels still reads and resumes,
+  and its labels are ignored. Labels on groups, steps and gates stay, as do
+  `StepContext.Labels`, `SkipContext.Labels` and `NodeSpec.Labels`.
+- **`sc.Items()` is `sc.NewItems()`** (#252). It always returned a new,
+  empty collector, which the old name hid, and the name clashed with
+  `State.Items` and `StepRun.Items`, which return results. Rename the call:
+  it does what it did. Call it once in a try and share what it returns.
+- **`pipelinetest.Attempts` is `pipeline.SplitAttempts`** (#251). It moves
+  to the core package, for a status command as much as a test, and does what
+  it did.
+- **`NewPlan` refuses two failure policies, and `ReasonNotReached` is gone**
+  (#254). `CancelOnError` on a group that isn't `Parallel` did nothing, as
+  nothing else is running when a child fails, and `CancelOnError` with
+  `ContinueOnError` let the last call win, in either order. `NewPlan` now
+  refuses both. Take the `CancelOnError` off, or make the group `Parallel`:
+  the plan's fingerprint doesn't change, so a journal in flight resumes with
+  the fixed plan. `ReasonNotReached` was never written, as an element that a
+  failure, a stop or a cancel kept from starting has no event. Drop any case
+  for it.
+- **A `NoUndo` step is done again once a rollback passes** (#256). A
+  rollback used to leave a step marked `NoUndo(reason)` with its outcome, so
+  the next `Run` skipped it, although the `Undo` that covers it had taken its
+  work back. Now, once a rollback passes, every marked step it reached is
+  back at never started, as a step whose `Undo` passed is: what it recorded
+  is forgotten, the groups around it are no longer settled, and the next
+  `Run` does it again. Until the rollback passes, the step keeps its
+  outcome. `State`, `DescribeState` and `pipelinetest.RunUndo` show it so. A
+  step marked so that `WithStrictUndo` lets it through, though nothing takes
+  its work back, such as one that sends a notification, now runs again after
+  a rollback. A plan that marks no step `NoUndo` is unaffected. A rollback
+  that reaches a marked step is written as schema version 4, which older
+  releases refuse: see the journal, below. A rollback v0.9.0 wrote reads as
+  it did, its marked steps done. To have them done again, `Rollback` once
+  more with v0.10.0: it reaches only those steps, undoes nothing, and passes.
+- **The plain and slog observers say what a resumed attempt carries on
+  from** (#246). The plain observer writes a line under the run's first
+  line, such as
+  `↻ resuming after attempt 1, interrupted during upgrade/apply` or
+  `↻ rolling back after attempt 2, which failed`. The slog observer adds
+  `resumes_run`, `resumes_attempt`, `resumes_rollback`, `resumes_outcome`,
+  `resumes_interrupted` and `resumes_in_flight` to the `run.started` record.
+  Update tests that compare the output of a resumed run, such as a
+  `pipelinetest.Golden` file.
+- **The terminal palette has a colour type of its own** (#249).
+  `observers/terminal` v0.10.0 requires core v0.10.0, which `go get` brings
+  in with it. `Palette`'s fields were lipgloss types, and are now
+  `terminal.Color`, a `Light` and a `Dark` form, each a hex colour or an ANSI
+  code from "0" to "255". Write `lipgloss.Color("63")` as
+  `terminal.Fixed("63")`, `lipgloss.AdaptiveColor{Light: l, Dark: d}` as
+  `terminal.Color{Light: l, Dark: d}`, and `lipgloss.NoColor{}` as
+  `terminal.Color{}`. The default palette draws as before. A palette with no
+  colour that differs between a light background and a dark one no longer
+  asks the terminal for its background. The terminal view doesn't yet draw a
+  step's named targets or what a resumed attempt carries on from: it is built
+  against the core release before its own, so it shows them from v0.11.0.
+- **`ErrorInfo` no longer promises `==`** (#258). A later release may add a
+  slice field to it, such as the codes of a joined error's parts. Compare the
+  fields you need, and don't use an `ErrorInfo` as a map key. The README's
+  Stability section now says what v1.0 will promise.
+
+The journal has new values (#246, #252, #256). A tool that reads the
+events, or switches over their values, must handle them:
+
+- a `targets` event, `EventTargets`, that names targets of a step with no
+  result yet: its `itemStatus` is `pending`, `ItemPending`, or `answered`,
+  `ItemAnswered`. `State.Items` and `sc.PreviousItems` give a target either
+  status until its `item` comes, and keep it if none does: treat both as not
+  done. A switch over `EventKind` or `ItemStatus` that names every value
+  needs the new ones;
+- `resumes` on a `run.started`, `Event.Resumes`, a `ResumeInfo`: the attempt
+  before, when that one did not pass, how it ended and what it was in the
+  middle of. A forced attempt has none;
+- `noUndo` on an `undo.finished`, `Event.NoUndo`: the reason of a step marked
+  `NoUndo`, which goes back to never started once the rollback passes.
+
+A `run.started` no longer has `labels` (#248). v0.9.0 reads a journal
+v0.10.0 wrote, passing over `targets` and `resumes`, and has each target's
+latest result, if it has one, unless a rollback in it reached a `NoUndo`
+step. Such a rollback is written as schema version 4, and `SchemaVersion` is
+now 4: older releases refuse the journal from then on, v0.6.0 to v0.9.0
+with `ErrJournalTooNew`. Upgrade every tool that reads the journal, such as a
+status command or a viewer, before rolling back with v0.10.0 a plan that
+marks a step `NoUndo`. v0.10.0 reads journals written by v0.9.0 as before.
+
+And things worth adopting:
+
+- **`State.Next()` says what comes next, as data** (#255). Its `Situation`
+  is where the latest attempt leaves the journal: `nothing-run`, `running`,
+  `waiting`, `draining`, `stopping`, `rolling-back`, `resume`,
+  `finish-rollback`, `finished` or `rolled-back`. Its `Rollback`, a
+  `RollbackVerdict`, says whether `Rollback` would start, and if not why:
+  `undoes`, `busy`, `nothing-to-undo`, `irreversible` or
+  `removed-with-undo`. It also gives the gates waiting, the groups draining,
+  the point of no return or the removed steps. `DescribeState`'s last line is
+  written from it, and reads as before. A status command that worked this out
+  from `Outcome`, `Rollback`, `Live`, `Draining` and `WaitingGates` can
+  switch on it to say which of its own commands to run. Give the switch a
+  default case: a minor release may add values.
+- **`FollowOptions.Next` follows the attempt a launcher starts** (#251,
+  #253). A launcher that starts a run in another process notes where the
+  journal ends before it starts it, `st.LastSeq` from `Inspect`, or zero on
+  `ErrNoJournal`, and then calls `Follow` with
+  `FollowOptions{After: lastSeq, Next: true}`. `Follow` waits for the first
+  attempt to start after `After`, a rollback as much as a run, and for the
+  journal to appear, until its context is done. It gives the observers that
+  attempt's events alone, and returns at its `run.finished`, or with
+  `ErrRunnerGone` if its runner died or another attempt started after it. It
+  can't be used with `KeepFollowing`. Without it, a viewer started at once
+  could find the attempt before, which has finished, and return with it.
+  [Following a run](./docs/reference.md#following-a-run) has the code.
+- **`sc.NewItems(ids...)` names a fan-out step's targets up front** (#252),
+  all in one `targets` event, as `ItemPending`, so a status command or a
+  viewer has every target before any result comes in. `items.Answered(id)`
+  marks one `ItemAnswered`, replied with its result still to come, and
+  `Add`, `Warn` or `Skip` replace either. `items.Err()` adds an error
+  matching the new `ErrNoResult` for a named or answered target that never
+  got a result, so a step that returns it fails if a target never replied.
+  The plain observer counts the named targets on one line, and
+  `DescribeState` says how many have no result. Use it for a step that acts
+  on many targets at once and waits for their replies.
+- **`sc.Sleep(ctx, d)` and `sc.Now()` wait and tell the time on the run's
+  `Clock`** (#250). `Sleep` returns nil once `d` has passed, and `ctx`'s
+  cause, a cancel's or the step's timeout's, if `ctx` ends first. Under
+  `pipelinetest.FakeClock` a test moves it on with `Advance`, and the wait
+  and the step's `Timeout` agree. Use them in place of `time.Sleep`,
+  `time.After` and `time.Now` in a step that waits or times something. There
+  is no `Poll`: a step that polls is a loop around `Sleep`.
+- **`Interrupted()` closes a terminal view's unfinished attempt** (#244).
+  When the latest attempt's runner crashed or was killed, `Follow` without
+  `KeepFollowing` returns `ErrRunnerGone`, and no next attempt comes to close
+  the view, so it stopped mid-tree. Keep the `*terminal.Observer` and call
+  `view.Interrupted()` once `Follow` returns: it draws what the next
+  attempt's start would, `↯` beside each step in flight and a
+  `Pipeline interrupted` or `Rollback interrupted` box. It does nothing if no
+  attempt is open, so it is safe to call whatever `Follow` returned, and more
+  than once. A replay of a journal that ends on such an attempt can call it
+  too.
+- **`SkipWhen` takes a group of `Observe` steps with a failure handler**
+  (#254), its own or one beneath it, which `NewPlan` refused. A group that
+  its condition skips can't fail, so its handler doesn't run.
+- **[The run model](./docs/model.md) has what an attempt does to any
+  element in one place** (#247): its states, what a resume, a stop and a
+  rollback do, and what may combine.
+
 ## Upgrading from v0.8.0
 
 v0.9.0 adds to the API. It changes four things a working tool can see:
@@ -70,8 +224,9 @@ And things worth adopting:
   `ErrUnknownPath`.
 - **`pipelinetest` compares a replayed journal with a golden file** (#238).
   `ReadJournal(t, path)` reads a journal checked in under `testdata`,
-  `Attempts` splits its events by attempt, and `Play(t, events, observers...)`
-  gives them to observers as a run would, flushing any that buffer.
+  `Attempts` splits its events by attempt (`pipeline.SplitAttempts` from
+  v0.10.0), and `Play(t, events, observers...)` gives them to observers as a
+  run would, flushing any that buffer.
   `Golden(t, name, got)` compares `got` with `testdata/<name>.golden` and
   fails with a line diff. Run `PIPELINETEST_UPDATE=1 go test ./...` to write
   the golden files; it is an environment variable, not a flag, so it doesn't
@@ -121,7 +276,8 @@ v0.8.0 adds to the API. It changes three things a working tool can see:
 
 And things worth adopting, for writing steps:
 
-- **`sc.Items()` collects a fan-out step's results** (#216).
+- **`sc.Items()` collects a fan-out step's results** (#216), as
+  `sc.NewItems()` does from v0.10.0.
   `items.Add(id, err, msg)` records the target as passed, or as failed with
   the error, and keeps the error as `"id: err"`, which `errors.Is` and
   `errors.As` still see through. `Warn` and `Skip` don't fail the step, and
@@ -167,10 +323,11 @@ For plans and runs:
   mark on an `Observe` step, a step with an `Undo` and an `Irreversible` one.
   `Describe` shows `no undo: <reason>`.
 - **`SkipWhen` keeps a precheck from blocking every resume** (#225). An
-  `Observe` step, or a group of nothing but those with no failure handler,
-  runs on every attempt, so a check that holds only before the work starts
-  fails every resume once the work has begun. `SkipWhen(cond)` skips it when
-  `cond` says so, asked each time an attempt reaches it. Its `SkipContext`
+  `Observe` step, or a group of nothing but those with no failure handler
+  (v0.10.0 allows one with a handler), runs on every attempt, so a check
+  that holds only before the work starts fails every resume once the work
+  has begun. `SkipWhen(cond)` skips it when `cond` says so, asked each time
+  an attempt reaches it. Its `SkipContext`
   reads `Prior`, `Recorded`, `Inputs`, `Attempt`, `Labels` and `Path`, and
   changes nothing. The skip is recorded with `ReasonCondition`, after a
   message with the reason, and isn't a pass. `NewPlan` refuses it anywhere
@@ -361,7 +518,8 @@ And six things worth adopting:
   rollback after the restart passes.
 - **`Tries` names a step's tries, and `Permanent` ends them** (#202).
   `Tries(n, backoff)` is `Retry`'s new name: n was always the number of
-  tries, the first and n-1 retries. `Retry` still works, and is deprecated.
+  tries, the first and n-1 retries. `Retry` still works, and is deprecated
+  (removed in v0.10.0).
   `NewPlan`'s error for fewer than one try says `Tries allows 0 tries` where
   it said `retry allows 0 tries`. A `Check` or `Run` that returns
   `Permanent(err)` isn't tried again, whatever tries are left: the step
@@ -460,9 +618,9 @@ adds a schema version, and changes two things in the API:
   `FollowOptions.Result` is gone. Write `_, err := pipeline.Follow(...)`, or
   take the state it returns in place of `Result`.
 - **Run labels are deprecated.** `WithRunLabels` and `State.Labels` still
-  work, and will be removed in a later release. `WithRunData` records any
-  JSON with each attempt, and each attempt reads it back as
-  `AttemptState.Data`.
+  work, and will be removed in a later release (removed in v0.10.0).
+  `WithRunData` records any JSON with each attempt, and each attempt reads
+  it back as `AttemptState.Data`.
 
 Journals written by v0.5 are read as before.
 
