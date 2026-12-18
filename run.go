@@ -224,6 +224,7 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, stopAf
 		rollingBack:   rollback,
 		recorded:      recorded{prev: prev},
 		budget:        cfg.outputBudget,
+		workEnded:     cfg.workEnded,
 	}
 
 	res, err := r.run(runCtx, cfg.data)
@@ -318,6 +319,9 @@ type runner struct {
 
 	// recorded is what the attempt knows of recorded values.
 	recorded recorded
+
+	// workEnded is config.workEnded.
+	workEnded func()
 }
 
 func (r *runner) run(ctx context.Context, given any) (*Result, error) {
@@ -436,9 +440,10 @@ func runData(v any) (json.RawMessage, error) {
 	return raw, nil
 }
 
-// work runs the plan's elements, recording a stop request as soon as it is
-// made, and before the run finishes if it was made at all. While it runs,
-// it reads requests that other processes leave in the control directory.
+// work runs the plan's elements, recording a stop or cancel request as soon
+// as it is made, and before the run finishes if it was made at all. While it
+// runs, it reads requests that other processes leave in the control
+// directory.
 func (r *runner) work(ctx context.Context) error {
 	done := make(chan struct{})
 
@@ -464,6 +469,14 @@ func (r *runner) work(ctx context.Context) error {
 	close(done)
 	watcher.Wait()
 
+	if r.workEnded != nil {
+		r.workEnded()
+	}
+
+	// A Stopper's request that the watcher did not act on, as one made as
+	// the work ended, is recorded all the same, cancel or stop alike, so the
+	// journal and the Result say it was asked for. It holds nothing back now.
+	_ = r.cancelled(ctx)
 	_ = r.stopping()
 
 	return err

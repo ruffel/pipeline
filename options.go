@@ -102,6 +102,10 @@ type config struct {
 
 	// outputBudget is MaxStepOutput, except in tests.
 	outputBudget int
+
+	// workEnded, set only by tests, is called once the work has ended and the
+	// watchers have stopped, before the run's last look for requests.
+	workEnded func()
 }
 
 // newConfig returns the defaults with opts applied, leaving out nil ones.
