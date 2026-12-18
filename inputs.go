@@ -52,9 +52,12 @@ const minMaskedSecret = 4
 // do.
 //
 // Every occurrence of an input Secret's value (of four bytes or more) is
-// also masked in what steps write: messages, output, errors and custom
-// event data. Output is recorded a line at a time, so each line of a secret
-// that spans several, such as a private key, is masked as well.
+// also masked in what steps write: messages, output, errors and the
+// strings in custom event data, item data and run data. Output is recorded
+// a line at a time, so each line of a secret that spans several, such as a
+// private key, is masked as well. Data that holds one where masking does not
+// reach, in an object's key or a number, is refused with an error matching
+// [ErrSecretRecorded].
 //
 // A value given to [StepContext.Record], an item's ID, a label and a path
 // are stored as they are, never masked, so none of them may be secret.

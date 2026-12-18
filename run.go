@@ -331,6 +331,10 @@ func (r *runner) run(ctx context.Context, given any) (*Result, error) {
 		return nil, err
 	}
 
+	if r.redact.keepsJSON(data) {
+		return nil, fmt.Errorf("%w: run data holds an input secret in a key or number", ErrSecretRecorded)
+	}
+
 	start := r.clock.Now()
 	spec := r.plan.Spec()
 	r.version = r.plan.version()

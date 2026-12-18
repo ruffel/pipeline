@@ -349,3 +349,53 @@ func ExampleStepNode_NoUndo() {
 	// error: <nil>
 	// app.conf: port=8080
 }
+
+// A NoUndo step relies on the step whose Undo takes its work back having
+// run. One that its Check found done on the first attempt was never run,
+// so a rollback does not call its Undo: the rollback passes, and puts the
+// marked step back at never started, with its work still in place.
+func TestRollback_NoUndoReliesOnTheCoveringStepHavingRun(t *testing.T) {
+	t.Parallel()
+
+	var c calls
+
+	archive := pipeline.StepFuncs{
+		Check: func(context.Context, *pipeline.StepContext) (bool, error) { return true, nil },
+		Run: func(context.Context, *pipeline.StepContext) error {
+			c.add("archive")
+
+			return nil
+		},
+		Undo: func(context.Context, *pipeline.StepContext) error {
+			c.add("archive.undo")
+
+			return nil
+		},
+	}.Step()
+
+	plan := mustPlan(t,
+		pipeline.Effect("archive", archive),
+		pipeline.Effect("edit", counted(&c, "edit", nil)).NoUndo(restoredWithArchive),
+	)
+	j := pipeline.MemoryJournal()
+
+	_, err := pipeline.Run(t.Context(), plan, j)
+	require.NoError(t, err)
+	assert.Zero(t, c.get("archive"), "Check found it done")
+	assert.Equal(t, 1, c.get("edit"))
+
+	_, err = pipeline.Rollback(t.Context(), plan, j)
+	require.NoError(t, err, "the rollback passes")
+	assert.Zero(t, c.get("archive.undo"), "nothing restored the archive")
+
+	st, err := j.State()
+	require.NoError(t, err)
+	assert.Equal(t, pipeline.StatusNotReached, st.Element("p/edit").Status, "yet the edit is back at never started")
+	assert.False(t, st.Element("p/edit").RunCalled)
+
+	// The next run does the edit again, over the edit already in place.
+	_, err = pipeline.Run(t.Context(), plan, j)
+	require.NoError(t, err)
+	assert.Equal(t, 2, c.get("edit"))
+	assert.Zero(t, c.get("archive"))
+}

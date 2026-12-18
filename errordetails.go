@@ -335,7 +335,7 @@ func (r *redactor) errorExtras(info *ErrorInfo) {
 		info.detailsDropped = "could not be redacted"
 	case len(details) > MaxErrorDetailsBytes:
 		info.detailsDropped = fmt.Sprintf("%d bytes once masked, over the %d limit", len(details), MaxErrorDetailsBytes)
-	case r.holdsJSON(details):
+	case r.keepsJSON(details):
 		info.detailsDropped = "would show an input secret"
 	default:
 		info.Details = DetailsJSON(details)

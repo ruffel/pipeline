@@ -741,7 +741,8 @@ Every step keeps these, whatever it does:
 - **Nothing secret in a recorded value, an item's ID, a label or a path.**
   Input `Secret`s, and what a `WithRedactor` function catches, are masked in
   messages, output, errors and event data, and nowhere else. `Record` and
-  `Item` refuse an input `Secret`'s value with `ErrSecretRecorded`.
+  `Item` refuse an input `Secret`'s value with `ErrSecretRecorded`, as event
+  data does one in an object's key or a number.
 - **A wrapper forwards `Check` and `Undo`.** They are found on the value given
   to the plan, so a step that wraps another, such as one that adds logging,
   loses them unless it has them too. `Wrap` and `WrapWith` build one that
@@ -1662,7 +1663,7 @@ be given other data, or none.
 An observer of your own, or a viewer in another language, reads the events
 themselves. [JOURNAL.md](./JOURNAL.md) lists every kind of event and its fields.
 [examples/06-web](./examples/06-web) is such a viewer: a web page built on
-`Inspect`, `DescribeState`, `Follow`, `Approve` and `RequestStop`.
+`Inspect`, `State.Next`, `Follow`, `Approve` and `RequestStop`.
 
 `Approve` and `RequestStop` leave their requests in a directory that `Run`
 makes beside the journal, named after it with `.control` added, and return

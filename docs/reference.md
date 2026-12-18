@@ -205,6 +205,15 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   marked steps done, and reads that way still; to have them done again,
   roll back once more: the rollback reaches only those steps, undoes
   nothing, and passes.
+- **`NoUndo` relies on the step whose `Undo` covers it having run.** A
+  rollback calls only the `Undo` of a step whose `Run` was called. If that
+  step's `Check` found it done when it was first reached, such as an archive
+  that was already there, its `Undo` is not called, yet the rollback passes
+  and puts the `NoUndo` step back at never started, with its changes still
+  in place. Give the covering step no `Check` that can skip it, and make its
+  `Run` safe to call again instead: an `Effect` with no `Check` that passed
+  is not run again when a later attempt resumes, so it runs once, on the
+  attempt that first reaches it, and its `Undo` is always there to call.
 - A step marked `Irreversible()` is a point of no return. Once any attempt has
   called its `Run`, whether it passed, failed or was interrupted, `Rollback`
   refuses with `ErrIrreversible`, naming the step, and undoes nothing: undoing
@@ -431,8 +440,12 @@ error matching `ErrSecretRecorded`, and record nothing, if the key or the
 value holds the value of an input `Secret` of four bytes or more, however
 JSON escapes it, or if the value holds a
 `Secret` itself, which encodes as `null` and would come back empty. `Item` and
-`ItemWith` refuse an ID that holds an input secret in the same way. A
-shorter secret is neither masked nor refused. Record what names the secret,
+`ItemWith` refuse an ID that holds an input secret in the same way. The data
+of a custom event, an item and `WithRunData` is masked, string by string,
+but an input secret in an object's key or in a number is not a string
+masking rewrites: `Custom`, `ItemWith` and `Items.AddWith` refuse such data
+with `ErrSecretRecorded`, and `Run` refuses it before it starts the attempt.
+A shorter secret is neither masked nor refused. Record what names the secret,
 such as where it is kept, and not the secret.
 
 A `Secret` never shows its value however it is printed. fmt writes
@@ -1346,19 +1359,21 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
   journal leaves them out: `attempt`, `pid`, `host`, `forced` and `rollback`
   on `run.started`, with the attempt it resumes as `resumes_run`,
   `resumes_attempt`, `resumes_rollback`, `resumes_outcome`,
-  `resumes_interrupted` and `resumes_in_flight`; `outcome`, `reason`, `skip` and `ms` on what finished;
-  `try` on a retry; `key` on a value; `item`, `item_status` and `message` on
-  an item; `item_status` and `targets` on `targets`; `key`, `message`, `current`, `total` and `started` on progress; `stream` and
-  `continued` on output; `type` and `data` on a custom event; `prompt` and
-  `deadline` on `gate.waiting`; `by`, `who`, `uid` and `policy` on
-  `gate.released`; `mode`, `by`, `who` and `uid` on `stop.requested`; `added`
-  and `removed` on `plan.changed`; `order` on `group.started`. An error, a
-  failed item's included, is `error`, its message, `error_kind`,
-  `error_stack` for a panic, `error_code` from an `ErrorCoder`,
-  `error_permanent` for a `Permanent` error, and `error_details`, an
-  `ErrorDetailer`'s details as JSON, cut to `ValueLimit` bytes. Details are
-  logged by default: they are recorded redacted, and the limit keeps a
-  record small.
+  `resumes_interrupted` and `resumes_in_flight`; `outcome`, `reason`, `skip`
+  and `ms` on what finished, and `no_undo`, the reason given, on the
+  `undo.finished` of a step marked `NoUndo`; `try` on a retry; `key` on a
+  value; `item`, `item_status` and `message` on an item; `item_status` and
+  `targets` on `targets`; `key`, `message`, `current`, `total` and `started`
+  on progress; `stream` and `continued` on output; `type` and `data` on a
+  custom event; `prompt` and `deadline` on `gate.waiting`; `by`, `who`, `uid`
+  and `policy` on `gate.released`; `mode`, `by`, `who` and `uid` on
+  `stop.requested`; `added` and `removed` on `plan.changed`; `order` on
+  `group.started`. An error, a failed item's included, is `error`, its
+  message, `error_kind`, `error_stack` for a panic, `error_code` from an
+  `ErrorCoder`, `error_permanent` for a `Permanent` error, and
+  `error_details`, an `ErrorDetailer`'s details as JSON, cut to `ValueLimit`
+  bytes. Details are logged by default: they are recorded redacted, and the
+  limit keeps a record small.
 - **`SlogOptions`** turns on `Output` and `Progress`, logged at Debug, and
   `Values`, which adds a recorded value as JSON, cut to `ValueLimit` bytes:
   300 unless it says otherwise, and no limit if it is negative. The same
@@ -1367,6 +1382,10 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
   run data, an item's data, or a recorded value unless `Values` is on.
   Recorded values are not redacted, so turn `Values` on only where every one
   may be logged. Messages, output, errors and custom data arrive redacted.
+  Nor does it log `fingerprint`, `inputsDigest` or `inputsChanged` from
+  `run.started`: the first two only identify the plan and the inputs, and the
+  JSON pointers of `inputsChanged` can hold the inputs' own data, such as a
+  map's keys.
 - **It writes on the run's goroutine,** as every observer is called. Put it
   behind `NewAsyncObserver` if its handler can block. It keeps nothing
   between events, so one can serve several runs at once.

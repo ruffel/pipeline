@@ -133,8 +133,41 @@ function drawAttempts(state) {
   box.className = '';
   box.replaceChildren(table);
 
-  // What can be done next is DescribeState's last line, from the server.
-  $('next').textContent = 'Next: ' + state.next;
+  $('next').textContent = 'Next: ' + describeNext(state.next);
+}
+
+// describeNext words what comes next, from State.Next on the server. More
+// situations and verdicts may come in a minor release, so each switch has
+// a default.
+function describeNext(next) {
+  const undo = rollbackNote(next);
+  switch (next.situation) {
+    case 'nothing-run': return 'run starts it';
+    case 'draining': return 'wait, it is stopping once it has drained ' + next.draining.join(', ');
+    case 'stopping': return 'wait, it is stopping';
+    case 'waiting': return 'approve ' + next.gates.join(', ') + ', or stop it';
+    case 'rolling-back': return 'wait, it is rolling back';
+    case 'running': return 'wait, it is running now';
+    case 'rolled-back': return 'run does again what the rollback undid';
+    case 'finish-rollback': return 'roll back again; run is refused until it passes';
+    case 'finished': return undo ? 'nothing to do; ' + undo : 'nothing to do, and nothing to roll back';
+    case 'resume': return undo ? 'run resumes it, or ' + undo : 'run resumes it; there is nothing to roll back';
+    default: return next.situation;
+  }
+}
+
+// rollbackNote says what a rollback would do: undo it, or be refused, or,
+// with nothing to undo or while an attempt is running, nothing.
+function rollbackNote(next) {
+  switch (next.rollback) {
+    case 'undoes': return 'rollback undoes it';
+    case 'irreversible': return 'rollback is refused: ' + next.pointOfNoReturn + " can't be undone";
+    case 'removed-with-undo':
+      return 'rollback is refused: ' + next.removed.join(', ') +
+        (next.removed.length === 1 ? ' ran and was removed from the plan, with its Undo'
+          : ' ran and were removed from the plan, with their Undo');
+    default: return '';
+  }
 }
 
 function drawElement(el) {
