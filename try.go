@@ -253,7 +253,7 @@ func (r *runner) try(ctx context.Context, n *node, sc *StepContext, ranOnce *boo
 	// Sleep reads it, so a context the step derives from tctx can't hide
 	// the timeout from it: see StepContext.Sleep.
 	sc.setTry(tctx)
-	defer sc.setTry(nil) //nolint:contextcheck // Clears the try's context; nothing is called with it.
+	defer sc.clearTry()
 
 	done, err := r.checkAndRun(tctx, n, sc, ranOnce)
 	if late := returnedLate(ctx, tctx, n.timeout, err); late != nil {

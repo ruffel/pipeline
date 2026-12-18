@@ -465,13 +465,20 @@ func (s *StepContext) Stderr() io.Writer {
 	return s.writer(&s.stderr, "stderr")
 }
 
-// setTry records the context of the step's current try, or nil once it
-// has ended.
+// setTry records the context of the step's current try.
 func (s *StepContext) setTry(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	s.try = ctx
+}
+
+// clearTry forgets the context of a try that has ended.
+func (s *StepContext) clearTry() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.try = nil
 }
 
 // tryContext returns the context of the step's current try, if one runs.
