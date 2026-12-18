@@ -182,8 +182,18 @@ type ElementState struct {
 }
 
 // stepWarning is a warning a step recorded, and the attempt that recorded it.
+// One with an item is a warned item that an Undo which passed recorded: the
+// step's items went with the rest of what it did, and the warning stands as
+// one of the step's own.
 type stepWarning struct {
-	message, run string
+	message, run, item string
+	// undo marks a warning that an Undo which passed recorded, which only a
+	// step's next Run, a recovery handler's reset or a forced attempt
+	// forgets.
+	undo bool
+	// try is the try that recorded it, or 0 if the journal does not say:
+	// it was written before v0.11.0, or by an Undo.
+	try int
 }
 
 // Warning is something a step recorded as wrong that did not fail it: with
@@ -310,11 +320,17 @@ func (s *State) Values(path string) map[string]json.RawMessage {
 //
 // They come in plan order: for each step its own warnings, as it recorded
 // them, and then its warned items, by target. A step's own warnings stand
-// until a later attempt calls its Run again, and an item until its target's
-// next result. So a step that an earlier attempt finished with a warning
+// until its Run is called again, by a later try or a later attempt, and an
+// item until its target's next result. So of a step whose first try failed
+// and whose second passed, what the second said stands, and what the first
+// said does not. So a step that an earlier attempt finished with a warning
 // still has it after the attempts that skipped it as done. Both are
 // forgotten with the step's other records: when a rollback undoes it, a
-// recovery step resets its group, or a forced attempt starts over.
+// recovery step resets its group, or a forced attempt starts over. What
+// the Undo that undid it recorded is about the undoing, and stands: its own
+// warnings, and then its warned items, by target, as warnings of the step's
+// own, as the step has no items once undone. They stand until an attempt
+// calls the step's Run again, or it is forgotten as above.
 func (s *State) Warnings() []Warning {
 	var (
 		paths []string
@@ -352,7 +368,7 @@ func (s *State) Warnings() []Warning {
 
 	for _, path := range paths {
 		for _, w := range s.warnings[path] {
-			out = append(out, Warning{Path: path, Message: w.message, Run: w.run})
+			out = append(out, Warning{Path: path, Item: w.item, Message: w.message, Run: w.run})
 		}
 
 		for _, id := range slices.Sorted(maps.Keys(s.items[path])) {
@@ -622,7 +638,7 @@ func (s *State) apply(e Event) {
 	case EventGroupFinished, EventStepFinished:
 		s.finish(e)
 	case EventGroupReset:
-		s.reset(e.Path)
+		s.reset(e.Path, false)
 	case EventUndoFinished:
 		s.undone(e)
 	case EventUndoStarted:
@@ -641,7 +657,7 @@ func (s *State) apply(e Event) {
 	case EventItem, EventTargets:
 		s.item(e)
 	case EventWarning:
-		s.warnings[e.Path] = append(s.warnings[e.Path], stepWarning{message: e.Message, run: e.Run})
+		s.warnings[e.Path] = append(s.warnings[e.Path], stepWarning{message: e.Message, run: e.Run, try: e.Try})
 	case EventOutput, EventProgress, EventMessage, EventCustom, EventStepRetry, EventPlanChanged:
 		// Best-effort chatter: viewers render it, but it changes no state.
 		// So do they a change of plan, which run.started has applied.
@@ -721,9 +737,10 @@ func (s *State) start(e Event) {
 	}
 }
 
-// running applies a step's Run being called. What the step was when it ran
-// is settled here, from the plan of the attempt that ran it, and not from
-// whatever plan a later attempt brings.
+// running applies a step's Run being called, by any of an attempt's tries.
+// What the step was when it ran is settled here, from the plan of the
+// attempt that first ran it, and not from whatever plan a later attempt
+// brings.
 func (s *State) running(e Event) {
 	path := e.Path
 
@@ -732,8 +749,13 @@ func (s *State) running(e Event) {
 	s.elements[path] = el
 
 	// The step is doing its work again, and says afresh what is wrong: what
-	// it warned of in earlier attempts no longer stands.
-	if kept := slices.DeleteFunc(s.warnings[path], func(w stepWarning) bool { return w.run != e.Run }); len(kept) > 0 {
+	// it warned of in earlier attempts, and in this attempt's earlier tries,
+	// no longer stands. What this try's Check has just said does. A journal
+	// written before v0.11.0 numbers neither, and has one step.running an
+	// attempt: there, the attempt's warnings all stand.
+	if kept := slices.DeleteFunc(s.warnings[path], func(w stepWarning) bool {
+		return w.run != e.Run || w.try < e.Try
+	}); len(kept) > 0 {
 		s.warnings[path] = kept
 	} else {
 		delete(s.warnings, path)
@@ -949,13 +971,33 @@ func (s *State) startOver() {
 // rollback leaves the group to its recovery handler. The group has nothing
 // left of what it did, so the order it settled goes too, with those of the
 // groups beneath it: each reads its order again when it next starts.
-func (s *State) reset(path string) {
+//
+// A rollback that leaves a group with nothing done beneath it resets the
+// group too, as unwound: it is not the group starting over, and what the
+// Undos beneath it that passed recorded stands, as for the step undone.
+func (s *State) reset(path string, unwound bool) {
 	beneath := func(p string) bool { return strings.HasPrefix(p, path+"/") }
 
 	maps.DeleteFunc(s.elements, func(p string, _ ElementState) bool { return beneath(p) })
 	maps.DeleteFunc(s.values, func(p string, _ map[string]json.RawMessage) bool { return beneath(p) })
 	maps.DeleteFunc(s.items, func(p string, _ map[string]ItemState) bool { return beneath(p) })
-	maps.DeleteFunc(s.warnings, func(p string, _ []stepWarning) bool { return beneath(p) })
+
+	for p, ws := range s.warnings {
+		if !beneath(p) {
+			continue
+		}
+
+		if unwound {
+			ws = slices.DeleteFunc(ws, func(w stepWarning) bool { return !w.undo })
+		}
+
+		if !unwound || len(ws) == 0 {
+			delete(s.warnings, p)
+		} else {
+			s.warnings[p] = ws
+		}
+	}
+
 	maps.DeleteFunc(s.begun, func(p string, _ bool) bool { return beneath(p) })
 
 	within := func(p string, _ []string) bool { return p == path || beneath(p) }
@@ -982,7 +1024,8 @@ func (s *State) gate(e Event) {
 
 // undone applies a rollback's undo of a step. A step undone goes back to
 // never started, with its recorded values and items forgotten, and the
-// groups around it are no longer settled. One whose undo was skipped keeps
+// groups around it are no longer settled, but the warnings its Undo recorded
+// stand. One whose undo was skipped keeps
 // its outcome, and so does one whose undo failed, with the error beside it.
 // A step marked NoUndo keeps it only until the rollback passes.
 func (s *State) undone(e Event) {
@@ -999,8 +1042,40 @@ func (s *State) undone(e Event) {
 			s.passedOver = append(s.passedOver, path)
 		}
 	case OutcomeUndone:
+		kept := s.undoWarnings(path, e.Run)
 		s.forget(path)
+
+		if len(kept) > 0 {
+			s.warnings[path] = kept
+		}
 	}
+}
+
+// undoWarnings returns the warnings of the step at path that the Undo which
+// has just passed recorded, in the rollback whose run is run: its own, as it
+// recorded them, and then its warned items, by target. A rollback calls a
+// step's Undo once, so they are what the step has from that run. They are
+// about the undoing, so they stand once the step has gone back to never
+// started, where what its Run recorded goes with the work the Undo took
+// back. A warned item stays a warning, and not an item: a later attempt that
+// reads the step's items is to find none, as for any step undone.
+func (s *State) undoWarnings(path, run string) []stepWarning {
+	var kept []stepWarning
+
+	for _, w := range s.warnings[path] {
+		if w.run == run {
+			w.undo = true
+			kept = append(kept, w)
+		}
+	}
+
+	for _, id := range slices.Sorted(maps.Keys(s.items[path])) {
+		if item := s.items[path][id]; item.Status == ItemWarned && item.Run == run {
+			kept = append(kept, stepWarning{message: item.Message, run: run, item: id, undo: true})
+		}
+	}
+
+	return kept
 }
 
 // forget takes a step back to never started, as an Undo that passed does:
@@ -1045,7 +1120,7 @@ func (s *State) unwind(path string) {
 		path = path[:i]
 
 		if !s.workBeneath(path) {
-			s.reset(path)
+			s.reset(path, true)
 			delete(s.elements, path)
 
 			continue

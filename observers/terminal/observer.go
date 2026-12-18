@@ -152,7 +152,9 @@ type warningList struct {
 // [pipeline.ItemWarned].
 type warning struct {
 	path, item, message string
-	gone                bool
+	// try is the try that recorded a step's own warning, if the event says.
+	try  int
+	gone bool
 }
 
 type itemKey struct{ path, item string }
@@ -448,9 +450,18 @@ func (o *Observer) track(e pipeline.Event) {
 
 // warned applies an event to the warnings: it keeps a warning a step
 // recorded, and an item's latest result, and drops those that no longer
-// stand: of a step a rollback undid, or beneath a group its recovery
-// handler resets. A run's start, which starts them afresh, clears them in
-// runStarted.
+// stand: a step's own from the tries before the one that calls its Run
+// again, and those beneath a group its recovery handler resets. A run's
+// start, which starts them afresh, clears them in runStarted.
+//
+// A core before v0.11.0 neither numbers a warning's try nor writes a
+// step.running for any try but the first, so there every try's warnings
+// stand, as its State has them.
+//
+// A step that a rollback undoes keeps what its Undo recorded, as in
+// [pipeline.State.Warnings]: the undoing is what they are about. The
+// rollback is an attempt of its own, and calls each step's Undo once, so
+// the Undo recorded all the step has in it.
 func (o *Observer) warned(e pipeline.Event) {
 	// Only a step records a warning.
 	if e.Path == "" {
@@ -461,7 +472,9 @@ func (o *Observer) warned(e pipeline.Event) {
 
 	switch e.Kind { //nolint:exhaustive // Only these change what stands.
 	case pipeline.EventWarning:
-		ws.list = append(ws.list, warning{path: e.Path, message: e.Message})
+		ws.list = append(ws.list, warning{path: e.Path, message: e.Message, try: e.Try})
+	case pipeline.EventStepRunning:
+		ws.drop(func(w warning) bool { return w.path == e.Path && w.item == "" && w.try < e.Try })
 	case pipeline.EventItem:
 		key := itemKey{e.Path, e.Item}
 
@@ -482,10 +495,6 @@ func (o *Observer) warned(e pipeline.Event) {
 
 		if ws.gone > len(ws.list)/2 {
 			ws.drop(nil)
-		}
-	case pipeline.EventUndoFinished:
-		if e.Outcome == pipeline.OutcomeUndone {
-			ws.drop(func(w warning) bool { return w.path == e.Path })
 		}
 	case pipeline.EventGroupReset:
 		ws.drop(func(w warning) bool { return strings.HasPrefix(w.path, e.Path+"/") })

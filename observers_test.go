@@ -486,6 +486,7 @@ func TestPlainObserver_ListsWarningsOfARunThatDoesNotPass(t *testing.T) {
 
 // A run without warnings ends with its last line, and an observer forgets
 // the warnings of the attempt before, and those its steps no longer have.
+// What an Undo records is about the undoing, and stands once it passes.
 func TestPlainObserver_ListsOnlyWarningsThatStand(t *testing.T) {
 	t.Parallel()
 
@@ -502,9 +503,12 @@ func TestPlainObserver_ListsOnlyWarningsThatStand(t *testing.T) {
 		{Kind: pipeline.EventGroupReset, Path: "p/g"},
 		{Kind: pipeline.EventItem, Path: "p/c", Item: "x", ItemStatus: pipeline.ItemWarned},
 		{Kind: pipeline.EventItem, Path: "p/c", Item: "x", ItemStatus: pipeline.ItemFailed, Message: "worse"},
-		{Kind: pipeline.EventWarning, Path: "p/d", Message: "undone"},
-		{Kind: pipeline.EventUndoFinished, Path: "p/d", Outcome: pipeline.OutcomeUndone},
 		{Kind: pipeline.EventRunFinished, Path: "p", Outcome: pipeline.OutcomeFailed},
+		{Kind: pipeline.EventRunStarted, Path: "p", Rollback: true},
+		{Kind: pipeline.EventUndoStarted, Path: "p/d"},
+		{Kind: pipeline.EventWarning, Path: "p/d", Message: "said by its undo"},
+		{Kind: pipeline.EventUndoFinished, Path: "p/d", Outcome: pipeline.OutcomeUndone},
+		{Kind: pipeline.EventRunFinished, Path: "p", Outcome: pipeline.OutcomePassed},
 	} {
 		obs.OnEvent(t.Context(), e)
 	}
@@ -519,9 +523,13 @@ func TestPlainObserver_ListsOnlyWarningsThatStand(t *testing.T) {
   ↺ g reset: a resume runs it again from the start
     │ c: x warned
     │ c: x failed — worse
-    │ d: [WARN] undone
-  ↶ d undone
 ✗ p failed
+▶ p (rollback)
+    │ d: [WARN] said by its undo
+  ↶ d undone
+✓ p rolled back
+! 1 warning
+  d — said by its undo
 `, buf.String())
 }
 

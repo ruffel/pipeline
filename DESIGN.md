@@ -393,10 +393,14 @@ writes after its output, replay passes over them without decoding them, and a
 durable write is a sync to disk. A warning that something acts on is rarer, and
 worth that cost, so the step says which it means.
 
-A step's own warnings stand until an attempt calls its `Run` again, not until
-the next attempt. The attempts that resume an operation skip the steps already
-done, and a warning about work that was done still applies when the operation
-finally passes.
+A step's own warnings stand until its `Run` is called again, by a later try or
+a later attempt, not until the next attempt. The attempts that resume an
+operation skip the steps already done, and a warning about work that was done
+still applies when the operation finally passes. A try that calls `Run` again
+does the work afresh, so what the try before it said is about work that is
+being done again, and goes; it is the next try's `step.running`, which is
+durable, that says so, not the best-effort `step.retry`. A rollback that undoes the step takes its `Run`'s warnings
+with the work, but what its `Undo` recorded is about the undoing, and stands.
 
 ## Control Requests Are Acknowledged Through the Journal
 

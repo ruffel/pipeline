@@ -367,7 +367,7 @@ func TestObserver_RecordedWarningsAndItemsThatWarned(t *testing.T) {
 
 // The closing box lists the warnings recorded in the attempt, a step's and
 // its items' alike, after what failed. An item counts by its latest result,
-// and a step a rollback undid, or one in a group that was reset, has none.
+// and a step in a group that was reset has none.
 func TestObserver_TheClosingBoxListsWarnings(t *testing.T) {
 	t.Parallel()
 
@@ -380,8 +380,6 @@ func TestObserver_TheClosingBoxListsWarnings(t *testing.T) {
 		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "node1", ItemStatus: pipeline.ItemPassed},
 		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "node2", ItemStatus: pipeline.ItemWarned, Message: "held back"},
 		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/apply", Item: "node3", ItemStatus: pipeline.ItemWarned},
-		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/gone", Message: "undone"},
-		pipeline.Event{Kind: pipeline.EventUndoFinished, Path: "upgrade/gone", Outcome: pipeline.OutcomeUndone},
 		pipeline.Event{
 			Kind: pipeline.EventStepFinished, Path: "upgrade/apply", Outcome: pipeline.OutcomeFailed,
 			Error: &pipeline.ErrorInfo{Message: "exit status 1"},
@@ -390,6 +388,59 @@ func TestObserver_TheClosingBoxListsWarnings(t *testing.T) {
 	)
 
 	pipelinetest.Golden(t, "closing-box-warnings", []byte(out[strings.LastIndex(out, "╭"):]))
+}
+
+// A rollback's closing box lists what each Undo that passed recorded: it is
+// about the undoing, and stands.
+func TestObserver_TheClosingBoxListsAnUndosWarnings(t *testing.T) {
+	t.Parallel()
+
+	out := render(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade(), Rollback: true},
+		pipeline.Event{Kind: pipeline.EventUndoStarted, Path: "upgrade/apply"},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/apply", Message: "left a lock file"},
+		pipeline.Event{Kind: pipeline.EventUndoFinished, Path: "upgrade/apply", Outcome: pipeline.OutcomeUndone},
+		pipeline.Event{Kind: pipeline.EventUndoStarted, Path: "upgrade/backup"},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/backup", Message: "could not remove a temp archive"},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/backup", Item: "node1", ItemStatus: pipeline.ItemWarned, Message: "restored by hand"},
+		pipeline.Event{Kind: pipeline.EventUndoFinished, Path: "upgrade/backup", Outcome: pipeline.OutcomeUndone},
+		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomePassed},
+	)
+
+	box := out[strings.LastIndex(out, "╭"):]
+	assert.Contains(t, box, "3 warnings:")
+	assert.Contains(t, box, "apply — left a lock file")
+	assert.Contains(t, box, "backup — could not remove a temp archive")
+	assert.Contains(t, box, "backup: node1 — restored by hand")
+}
+
+// What a try that failed recorded no longer stands once the next try calls
+// Run, but what that try's Check recorded before does. A core before
+// v0.11.0 numbers no try, and every try's warnings stand.
+func TestObserver_TheClosingBoxListsTheLastTrysWarnings(t *testing.T) {
+	t.Parallel()
+
+	out := render(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
+		pipeline.Event{Kind: pipeline.EventStepRunning, Path: "upgrade/backup", Try: 1},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/backup", Message: "the mirror timed out", Try: 1},
+		pipeline.Event{Kind: pipeline.EventStepRetry, Path: "upgrade/backup", Try: 1},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/backup", Message: "the clock is out", Try: 2},
+		pipeline.Event{Kind: pipeline.EventStepRunning, Path: "upgrade/backup", Try: 2},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/backup", Message: "the mirror is slow", Try: 2},
+		pipeline.Event{Kind: pipeline.EventStepRunning, Path: "upgrade/apply"},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/apply", Message: "held back"},
+		pipeline.Event{Kind: pipeline.EventStepRetry, Path: "upgrade/apply", Try: 1},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/apply", Message: "held back"},
+		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomePassed},
+	)
+
+	box := out[strings.LastIndex(out, "╭"):]
+	assert.Contains(t, box, "4 warnings:")
+	assert.NotContains(t, box, "timed out")
+	assert.Contains(t, box, "backup — the clock is out")
+	assert.Contains(t, box, "backup — the mirror is slow")
+	assert.Equal(t, 2, strings.Count(box, "apply — held back"))
 }
 
 // A run that passes or is cancelled lists its warnings too, and one with

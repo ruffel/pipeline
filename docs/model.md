@@ -38,9 +38,9 @@ stateDiagram-v2
 
 - **Every arrow into `started`, `running`, `waiting` or a final state is a
   durable journal event**, written before the run goes on, except a retry's:
-  `running` is written once per attempt, and the return to `started` for
-  another try is recorded only by `step.retry`, which is best-effort and can be
-  lost in a crash. A crash leaves the element where it stood: `started` with no
+  the return to `started` for another try is recorded only by `step.retry`,
+  which is best-effort and can be lost in a crash. `running` is written by
+  each try that calls `Run`, with the try's number. A crash leaves the element where it stood: `started` with no
   finish is *interrupted*.
 - **Skipped without starting**, by reason: `settled` and `earlier-attempt`
   (the resume table), `condition` (`SkipWhen`), `group-skipped` and
@@ -52,6 +52,9 @@ stateDiagram-v2
   event.** It stays as the attempt before left it.
 - **A try** is `Check`, then `Run` if the work isn't done. `Check` finding done
   the work of a `Run` that failed or was interrupted is `passed`, as `recovered`.
+  A step's warnings stand until its `Run` is called again: what a try that
+  failed recorded goes once the next try calls `Run`, and what the try whose
+  `Check` found the work done recorded stands.
 - **Done** is what a resume goes by: the element passed, was skipped as `done`,
   `earlier-attempt` or `settled`, or is a gate that was released. A later
   failure clears it. Any other skip leaves it as it was.
@@ -109,7 +112,7 @@ was removed with its `Undo`, and with `ErrNothingToRollBack`.
 
 | The step                              | The rollback                                            | Once the rollback has passed                         |
 | ------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------- |
-| Has an `Undo`                         | Calls it: `undone`                                      | Never started; its values, items and warnings forgotten |
+| Has an `Undo`                         | Calls it: `undone`                                      | Never started; its values, items and warnings forgotten, but for the warnings and warned items its `Undo` recorded |
 | `NoUndo(reason)`                      | Records `skipped`, `no-undo`, with the reason; `WithStrictUndo` allows it | The same: never started                  |
 | Has no `Undo`, and no `NoUndo`        | Records `skipped`, `no-undo`; `WithStrictUndo` refuses  | As it was: done if it had passed, and reached by every later rollback |
 | `Irreversible()`, and its `Run` called | The whole rollback is refused                          | —                                                    |

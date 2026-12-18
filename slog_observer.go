@@ -69,13 +69,14 @@ type SlogOptions struct {
 //     undo.finished of a step marked [StepNode.NoUndo], no_undo, the reason
 //     it was given.
 //   - step.retry: try, and the error's.
+//   - step.running: try.
 //   - value: key, and value as JSON where [SlogOptions.Values] turns it on.
 //   - item: item, item_status, message.
 //   - targets: item_status, and targets, the ids. A step's targets are
 //     named in one record, at Info, and each that answers has one, at Debug.
 //   - progress: key, message, current and total (always there).
 //   - output: kind, stream, continued.
-//   - message, warning: kind.
+//   - message, warning: kind, and a warning's try.
 //   - custom: type, and data as JSON.
 //   - gate.waiting: prompt, deadline.
 //   - gate.released: by, who, uid, policy.
@@ -248,8 +249,10 @@ func (o *SlogObserver) attrs(e Event) []slog.Attr {
 		a.str("skip", string(e.Skip))
 		a.str("no_undo", e.NoUndo)
 		a = append(a, slog.Int64("ms", e.DurationMs))
-	case EventStepRetry:
-		a = append(a, slog.Int("try", e.Try))
+	case EventStepRetry, EventStepRunning:
+		// A retry always has one. A step.running written before v0.11.0
+		// has none.
+		a.num("try", e.Try)
 	case EventValue:
 		a.str("key", e.Key)
 
@@ -273,12 +276,13 @@ func (o *SlogObserver) attrs(e Event) []slog.Attr {
 		}
 	case EventOutput, EventMessage, EventWarning:
 		a.text(e)
+		a.num("try", e.Try) // Only a warning has one.
 	case EventCustom:
 		a.str("type", e.Type)
 		a.str("data", slogCut(string(e.Data), o.opts.ValueLimit))
 	case EventGateWaiting, EventGateReleased, EventStopRequested:
 		a.gate(e)
-	case EventGroupReset, EventStepStarted, EventStepRunning, EventUndoStarted:
+	case EventGroupReset, EventStepStarted, EventUndoStarted:
 	}
 
 	a.err(e.Error, o.opts.ValueLimit)
@@ -293,6 +297,12 @@ type slogAttrs []slog.Attr
 func (a *slogAttrs) str(key, v string) {
 	if v != "" {
 		*a = append(*a, slog.String(key, v))
+	}
+}
+
+func (a *slogAttrs) num(key string, v int) {
+	if v != 0 {
+		*a = append(*a, slog.Int(key, v))
 	}
 }
 

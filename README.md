@@ -1722,7 +1722,9 @@ A run that passed may still have something to say. `State.Warnings()` lists
 what its steps recorded as wrong without failing, with `RecordWarning` or as
 items with the status `warned`, so a tool can exit differently for a run that
 passed with warnings. A step that an earlier attempt finished with a warning
-still has it after the attempts that skipped it. The plain and terminal
+still has it after the attempts that skipped it, what a try that failed
+recorded goes once the next try calls `Run`, and what a step's `Undo`
+recorded still stands after the rollback that undid it. The plain and terminal
 observers list the warnings recorded in the attempt they show, after its
 outcome; `State.Warnings()` has those of earlier attempts as well.
 
