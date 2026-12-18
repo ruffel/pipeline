@@ -454,9 +454,9 @@ func (o *Observer) track(e pipeline.Event) {
 // again, and those beneath a group its recovery handler resets. A run's
 // start, which starts them afresh, clears them in runStarted.
 //
-// A core before v0.11.0 neither numbers a warning's try nor writes a
-// step.running for any try but the first, so there every try's warnings
-// stand, as its State has them.
+// A journal written by a core before v0.11.0 neither numbers a warning's
+// try nor has a step.running for any try but the first, so there every
+// try's warnings stand, as its State has them.
 //
 // A step that a rollback undoes keeps what its Undo recorded, as in
 // [pipeline.State.Warnings]: the undoing is what they are about. The
@@ -745,9 +745,8 @@ func (o *Observer) output(e pipeline.Event) {
 }
 
 // byStopAfter is the By of the stop a run makes itself, after the element
-// that core's WithStopAfter names, whose path is the Who. It is spelled
-// out, not taken from core, so that this module builds against core
-// releases that do not have the option.
+// that core's WithStopAfter names, whose path is the Who. Core documents
+// the value but does not export it.
 const byStopAfter = "stop-after"
 
 // stopRequested says that the run was asked to stop, by whom, and how.

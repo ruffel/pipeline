@@ -58,7 +58,7 @@ func TestObserver_CatchupErrorCodesAndPermanence(t *testing.T) {
 			return nil
 		}).Tries(2, 0),
 		pipeline.EffectFunc("hosts", func(_ context.Context, sc *pipeline.StepContext) error {
-			items := catchupItems(sc)
+			items := sc.NewItems()
 			items.Add("web1", nil, "")
 			items.Add("web2", catchupCodedError{code: "SSH_AUTH_FAILED", msg: "ssh: handshake failed"}, "")
 
@@ -362,19 +362,4 @@ func TestObserver_CatchupNoUndoGivesItsReasonOnRollback(t *testing.T) {
 		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomePassed},
 	)
 	assert.Contains(t, out, "[INFO] no undo: archive's Undo restores /etc/app whole\n")
-}
-
-// catchupItems returns a new Items for sc, through whichever method the core
-// this module builds against has: NewItems from v0.10.0, Items before it. CI
-// builds the module against the released core and lints it against the one
-// beside it, so the test must compile against both until it requires
-// v0.10.0; then call sc.NewItems directly.
-func catchupItems(sc *pipeline.StepContext) *pipeline.Items {
-	if c, ok := any(sc).(interface {
-		NewItems(ids ...string) *pipeline.Items
-	}); ok {
-		return c.NewItems()
-	}
-
-	return any(sc).(interface{ Items() *pipeline.Items }).Items()
 }
