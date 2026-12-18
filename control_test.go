@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,22 +48,25 @@ func startRun(t *testing.T, plan *pipeline.Plan, opts ...pipeline.Option) *liveR
 // done: a request made after it returns is not read.
 //
 // A request for another run, left before the run starts, is deleted unread
-// by that first read, so once it is gone the read is done.
+// by that first read, so once the directory is empty the read is done. Not
+// once the request's name is gone: the run moves it aside, to a name that
+// starts with a dot, before it reads and deletes it, so it is still there,
+// under that name, while the read goes on.
 func startUnreadRun(t *testing.T, plan *pipeline.Plan, opts ...pipeline.Option) *liveRun {
 	t.Helper()
 
 	path := journalPath(t)
-	other := filepath.Join(path+".control", "stop.another-run")
+	dir := path + ".control"
 
-	require.NoError(t, os.Mkdir(path+".control", 0o700))
-	require.NoError(t, os.WriteFile(other, []byte(`{}`), 0o600))
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "stop.another-run"), []byte(`{}`), 0o600))
 
 	lr := startRunAt(t, path, plan, append([]pipeline.Option{pipeline.WithControlPoll(time.Hour)}, opts...)...)
 
 	require.Eventually(t, func() bool {
-		_, err := os.Stat(other)
+		entries, err := os.ReadDir(dir)
 
-		return errors.Is(err, os.ErrNotExist)
+		return err == nil && len(entries) == 0
 	}, 10*time.Second, time.Millisecond, "the run's first read of its control directory")
 
 	return lr
@@ -601,11 +605,14 @@ func TestApprove_AGateAStopInterrupted(t *testing.T) {
 	go func() { done <- pipeline.Approve(t.Context(), lr.path, "p/go", "alice") }()
 
 	// The run won't read the approval for an hour; a stop ends the wait
-	// first, and the run.
+	// first, and the run. The approval is in place once it has its name:
+	// one that starts with a dot is still being written.
 	require.Eventually(t, func() bool {
 		entries, err := os.ReadDir(lr.path + ".control")
 
-		return err == nil && len(entries) == 1
+		return err == nil && slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+			return strings.HasPrefix(e.Name(), "approve.")
+		})
 	}, 10*time.Second, time.Millisecond, "the approval was written")
 
 	stopper.Stop("bob")
