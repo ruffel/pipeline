@@ -151,12 +151,12 @@ func TestReplay_FailureClearsDone(t *testing.T) {
 	assert.False(t, s.Element("p/a").Done)
 }
 
-func TestReplay_SkippedBecauseTheRunEndedKeepsDoneAsItWas(t *testing.T) {
+func TestReplay_SkippedBecauseAStepSkippedTheRunKeepsDoneAsItWas(t *testing.T) {
 	t.Parallel()
 
 	s := replay(t,
 		runStarted("r1", 1),
-		finished("r1", "p/a", pipeline.OutcomeSkipped, pipeline.ReasonNotReached),
+		finished("r1", "p/a", pipeline.OutcomeSkipped, pipeline.ReasonRunSkipped),
 	)
 
 	el := s.Element("p/a")

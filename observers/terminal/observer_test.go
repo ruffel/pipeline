@@ -321,7 +321,6 @@ func TestObserver_StopsGatesAndResets(t *testing.T) {
 		pipeline.Event{Kind: pipeline.EventStepFinished, Path: "upgrade/approve", Outcome: pipeline.OutcomePassed},
 		pipeline.Event{Kind: pipeline.EventGroupReset, Path: "upgrade/prechecks"},
 		pipeline.Event{Kind: pipeline.EventStopRequested, Who: who},
-		pipeline.Event{Kind: pipeline.EventStepFinished, Path: "upgrade/apply", Outcome: pipeline.OutcomeSkipped, Reason: pipeline.ReasonNotReached},
 		pipeline.Event{
 			Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomeStopped,
 			Error: &pipeline.ErrorInfo{Message: "pipeline: stopped"}, DurationMs: 60000,
@@ -333,7 +332,6 @@ func TestObserver_StopsGatesAndResets(t *testing.T) {
 ✓ approve
 ↺ prechecks reset: a resume runs it again from the start
 ■ stop requested by alice; running steps will finish
-⊘ apply — not-reached
 `, between(t, out))
 	assert.Contains(t, lines(out), `│ Pipeline stopped
 │

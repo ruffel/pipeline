@@ -68,7 +68,7 @@ first row that matches an element decides it:
 | Element                              | The journal says                        | The attempt                                                     |
 | ------------------------------------ | --------------------------------------- | --------------------------------------------------------------- |
 | `Observe` step or group with `SkipWhen` | anything                             | Asks the condition. True: `skipped`, `condition`, Done unchanged |
-| Group                                | Done, with more than `Observe` beneath  | `skipped`, `settled`: nothing beneath it runs, not even `Check` |
+| Group                                | Done, with more than `Observe` beneath (handlers aside) | `skipped`, `settled`: nothing beneath it runs, not even `Check` |
 | Group                                | anything else                           | Starts, and decides each child                                  |
 | `Effect`                             | Done, and has no `Check`, or `ResumeTrust` is given | `skipped`, `earlier-attempt`                                    |
 | `Effect`                             | anything else                           | `Check` if it has one, then `Run` if not done                   |
@@ -80,7 +80,8 @@ first row that matches an element decides it:
 The exceptions:
 
 1. **A group with nothing but `Observe` steps beneath it never settles**, so it
-   runs on every attempt. So does an empty group.
+   runs on every attempt. So does an empty group. Failure handlers do not
+   count, and the same rule says which groups may have `SkipWhen`.
 2. **A skip is replayed.** A step skipped as done gives its `ErrSkipGroup` or
    `ErrSkipRun` again, and a settled group gives again an `ErrSkipRun` from
    inside it.
@@ -131,14 +132,16 @@ was removed with its `Undo`, and with `ErrNothingToRollBack`.
 | ------------------------ | ----------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------- |
 | As built                 | Starts no more children, and fails                          | Starts no more children; `stopped` if none failed         | Settled if it passed, else entered  |
 | `Parallel(n)`            | Running children finish; the rest don't start               | The same                                                  | The same                            |
-| `CancelOnError()`        | Running children are cancelled too, and fail                | —                                                         | —                                   |
+| `Parallel(n).CancelOnError()` | Running children are cancelled too, and fail           | —                                                         | —                                   |
 | `ContinueOnError()`      | Every child still runs; the group fails at the end          | Starts no more children                                   | —                                   |
 | `OnFailure(step)`        | The step runs once the children have ended; the group still fails | The step does not run, even if a child failed      | Carries on from where it failed     |
 | `RecoverOnFailure(step)` | Everything in it is reset to never started, then the step runs | The same as `OnFailure`                                   | Runs from its first step            |
 | `DrainOnStop()`          | Fails at once                                               | Once started, runs to its end; then the stop takes effect | As any group                        |
 
-- **`CancelOnError` only changes a `Parallel` group**, and the cancel is the
-  group's failure, not the run's. Called with `ContinueOnError`, the last wins.
+- **`CancelOnError` only changes a `Parallel` group**, so `NewPlan` refuses it
+  on a sequential one, where nothing else is running when a child fails. The
+  cancel is the group's failure, not the run's. `NewPlan` refuses it with
+  `ContinueOnError` too: a group has one failure policy.
 - **A reset forgets** what the group's steps recorded and that they ran, so a
   rollback leaves them to the handler. The reset is recorded as the handler
   starts, whatever becomes of it.
@@ -196,19 +199,21 @@ gate fails when the last of them withdraws (`ErrGateUnreleasable`).
 
 ## What may combine
 
-`NewPlan` refuses ✗, and ! works with the special case below. The rest combine
-freely.
+`NewPlan` refuses ✗, needs ●, and ! works with the special case below. The
+rest combine freely.
 
 |                    | `OrderFrom` | `CancelOnError` | `ContinueOnError` | `OnFailure` | `RecoverOnFailure` | `DrainOnStop` | `SkipWhen` |
 | ------------------ | :---------: | :-------------: | :---------------: | :---------: | :----------------: | :-----------: | :--------: |
-| `Parallel`         | ✗           |                 |                   |             |                    | ✗             |            |
+| `Parallel`         | ✗           | ●               |                   |             |                    | ✗             |            |
 | `OrderFrom`        |             |                 |                   | !           | !                  |               |            |
-| `CancelOnError`    |             |                 | !                 |             |                    | ✗             |            |
+| `CancelOnError`    |             |                 | ✗                 |             |                    | ✗             |            |
 | `ContinueOnError`  |             |                 |                   |             |                    | ✗             |            |
-| `OnFailure`        |             |                 |                   |             | ✗                  | ✗ !           | ✗          |
-| `RecoverOnFailure` |             |                 |                   |             |                    | ✗ !           | ✗          |
+| `OnFailure`        |             |                 |                   |             | ✗                  | ✗ !           |            |
+| `RecoverOnFailure` |             |                 |                   |             |                    | ✗ !           |            |
 | `DrainOnStop`      |             |                 |                   |             |                    |               | ✗          |
 
+- **`CancelOnError` needs `Parallel`**, before or after it in the chain of
+  calls, and excludes `ContinueOnError`: a group has one failure policy.
 - **`OrderFrom` with a handler:** a group with no usable order fails without
   starting, and its own handler does not run. A reset forgets the order.
 - **A handler and `DrainOnStop`:** refused on the group and inside it. On a
@@ -217,7 +222,8 @@ freely.
   its first failure. Every step in it needs a `Timeout`. It holds no gate, no
   handler, no `SkipWhen` and no other `DrainOnStop` group.
 - **`SkipWhen`** is for an `Observe` step, or a group with nothing beneath it
-  but those and no handler at any depth.
+  but those: one that never settles. A failure handler, on the group or
+  beneath it, does not count; a skipped group cannot fail, so it does not run.
 - **The root** may not have `OrderFrom`, `DrainOnStop` or `SkipWhen`.
 - **A step:** `Observe` may have no `Check`, `Undo`, `Irreversible` or
   `NoUndo`. `Irreversible`, `NoUndo` and an `Undo` exclude each other, and

@@ -99,3 +99,37 @@ func TestJournalDoc_MatchesTheEventModel(t *testing.T) {
 		assert.Contains(t, doc, "`"+name+"`", "NodeSpec's %q is not in JOURNAL.md", name)
 	}
 }
+
+// The Values table lists every reason, and only those.
+func TestJournalDoc_ListsEveryReason(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile("JOURNAL.md")
+	require.NoError(t, err)
+
+	var row string
+
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if strings.HasPrefix(line, "| `reason` ") {
+			row = line
+		}
+	}
+
+	require.NotEmpty(t, row, "the Values table has no row for reason")
+
+	cells := strings.Split(row, "|")
+	require.Len(t, cells, 5)
+
+	matches := regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(cells[3], -1)
+	listed := make([]string, 0, len(matches))
+
+	for _, m := range matches {
+		listed = append(listed, m[1])
+	}
+
+	assert.ElementsMatch(t, []string{
+		string(pipeline.ReasonDone), string(pipeline.ReasonEarlierAttempt), string(pipeline.ReasonRecovered),
+		string(pipeline.ReasonSettled), string(pipeline.ReasonGroupSkipped), string(pipeline.ReasonRunSkipped),
+		string(pipeline.ReasonNoUndo), string(pipeline.ReasonCondition),
+	}, listed)
+}

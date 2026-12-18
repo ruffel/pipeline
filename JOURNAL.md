@@ -139,8 +139,10 @@ What each one means:
   has a `message` with the reason before it.
 
 A step that is skipped without being started has a `step.finished` and no
-`step.started`: one an earlier attempt finished, one its group or the run
-ended before reaching, or one its condition skipped.
+`step.started`: one an earlier attempt finished, one that a step's
+`ErrSkipGroup` or `ErrSkipRun` skipped (`group-skipped`, `run-skipped`), or
+one its condition skipped. An element that a failure, a stop or a cancel kept
+from starting has no event at all, and stays as the attempt before left it.
 
 An element with `skipWhen` in the plan, an `observe` step or a group of only
 those, asks its condition each time an attempt reaches it, before it starts. One
@@ -163,7 +165,7 @@ what it is, so it raises no `v`.
 | `outcome`    | `group.finished`               | `passed`, `skipped`, `failed`, `stopped`                                                                                 |
 | `outcome`    | `step.finished`                | `passed`, `skipped`, `failed`, and `stopped` for a gate a stop interrupted                                               |
 | `outcome`    | `undo.finished`                | `undone`, `skipped`, `failed`                                                                                            |
-| `reason`     | a skipped or recovered outcome | `done`, `earlier-attempt`, `recovered`, `settled`, `not-reached`, `group-skipped`, `run-skipped`, `no-undo`, `condition` |
+| `reason`     | a skipped or recovered outcome | `done`, `earlier-attempt`, `recovered`, `settled`, `group-skipped`, `run-skipped`, `no-undo`, `condition`                |
 | `skip`       | `step.finished`                | `skip-group`, `skip-run`: what the step's `Run` asked for                                                                |
 | `itemStatus` | `item`                         | `passed`, `failed`, `skipped`, `warned`                                                                                  |
 | `itemStatus` | `targets`                      | `pending`, `answered`                                                                                                    |
