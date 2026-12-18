@@ -142,10 +142,19 @@ was removed with its `Undo`, and with `ErrNothingToRollBack`.
 - **A reset forgets** what the group's steps recorded and that they ran, so a
   rollback leaves them to the handler. The reset is recorded as the handler
   starts, whatever becomes of it.
+- **`DrainOnStop` is for work that a graceful stop must not leave half
+  done**, such as one node of a rolling upgrade: take the node out of
+  rotation, stop its services, upgrade it, start it, and put it back. A stop
+  asked for in the middle finishes that node, so none is left drained with its
+  services down. Its rules below follow from that promise: every step needs a
+  `Timeout`, so the stop can't wait forever, and nothing in it may wait at a
+  gate, skip, or be handled by a handler of its own.
 - **Under a stop a `DrainOnStop` group is finished, not worked at:** a step
   that fails is not tried again. If the group fails then, the handlers of the
-  groups around it run all the same, and the run has failed, not stopped,
-  unless the stop goes on to keep something else from starting.
+  groups around it run all the same, since the stop waited for the group to
+  end and a failure there is handled as it would have been. The run has then
+  failed, not stopped, unless the stop goes on to keep something else from
+  starting.
 - **`ErrSkipGroup` and `ErrSkipRun`** pass the step, and record what has not
   started in its group, or in the run, as `skipped`. In a `DrainOnStop` group
   they fail the step.
