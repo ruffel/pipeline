@@ -30,7 +30,9 @@ attempt that does only what is left:
 
 1. **A group that passed in an earlier attempt is skipped whole.** Nothing in
    it runs, not even its `Ensure` and `Observe` steps. (A group with nothing but
-   `Observe` steps beneath it is the exception: it always runs again.)
+   `Observe` steps beneath it, or nothing at all, is the exception: it always
+   runs again. A failure handler, the group's own or one beneath it, doesn't
+   count.)
 2. **In every other group, each step is decided by its kind and by what the
    journal says happened to it:**
 
@@ -1099,7 +1101,7 @@ A status or approve command that wants more than the text reads the same
   | `waiting`         | Is a live run waiting at the gates in `Gates`                                 | Approve one, or wait                      |
   | `rolling-back`    | Is a live rollback                                                            | Wait                                      |
   | `running`         | Is a live run, and none of the above                                          | Wait                                      |
-  | `rolled-back`     | Is a rollback that passed                                                     | `Run` does the work again                 |
+  | `rolled-back`     | Is a rollback that passed                                                     | `Run` does again what it undid            |
   | `finish-rollback` | Is a rollback that didn't                                                     | `Rollback` again; `Run` is refused        |
   | `finished`        | Is a run that passed                                                          | Nothing; `Run` is refused without `Force` |
   | `resume`          | Is a run that didn't                                                          | `Run` resumes it                          |

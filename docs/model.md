@@ -25,7 +25,7 @@ stateDiagram-v2
     started --> WA: gate
     started --> passed: group, no child failed
     started --> failed: group, a child failed
-    started --> stopped: group, a stop held a child back, none failed
+    started --> stopped: group, a stop held a child back, none failed (the root: any failed)
     RU --> passed: Run returns nil, ErrSkipGroup or ErrSkipRun
     RU --> started: a try failed (error, panic or timeout), tries left
     RU --> failed: last try failed, a Permanent error, or a cancel

@@ -380,18 +380,20 @@ Nobody wrote a reverse plan. `Rollback` reads the journal, and:
   is why this one started from nothing. Rolling back the operation before it,
   which wrote no files, is refused with `ErrNothingToRollBack`: there is
   nothing to roll back, and nothing is written to the journal.
-- **A step with no `Undo` is reported and stays done.** The rollback carries
-  on, and still passes. Mark a step `Irreversible()` if a rollback must not
-  go back past it. With `WithStrictUndo()` the rollback is refused instead,
-  before it undoes anything, unless the step is marked `NoUndo(reason)`:
-  one whose work another step's `Undo` takes back, such as an edit inside a
-  directory that an earlier step archived and restores whole. Such a step
-  does not stay done: once the rollback passes, it is back at never started,
-  and `Run` does it again.
+- **A step with no `Undo` is reported and keeps its outcome.** The rollback
+  carries on, and still passes. A later `Run` skips the step if it is an
+  `Effect` that passed and has no `Check`; an `Ensure` step runs again, and
+  an `Effect` with a `Check` is checked. Mark a step `Irreversible()` if a
+  rollback must not go back past it. With `WithStrictUndo()` the rollback is
+  refused instead, before it undoes anything, unless the step is marked
+  `NoUndo(reason)`: one whose work another step's `Undo` takes back, such as
+  an edit inside a directory that an earlier step archived and restores
+  whole. Such a step does not keep its outcome: once the rollback passes, it
+  is back at never started, and `Run` does it again.
 - **It is an attempt like any other.** If an `Undo` fails, call `Rollback`
   again and it carries on from that step. Like `Run`, an `Undo` must be safe
   to call again.
-- **After a rollback, `Run` does the work again.**
+- **After a rollback, `Run` does again what it undid.**
 
 [Rollback rules](./docs/reference.md#rollback-rules) has the rest.
 
@@ -1166,7 +1168,9 @@ one of the two, if any.
 
 On a resume, a group that passed is skipped whole, with one exception: a group
 that holds nothing but `Observe` steps, like `prechecks`, runs again, unless a
-condition skips it, as the next section shows.
+condition skips it, as the next section shows. So does an empty group, and a
+failure handler doesn't count: a group of `Observe` steps with one still runs
+again.
 
 ### Prechecks on a resume
 
@@ -1689,9 +1693,9 @@ tool that needs any of these takes a lock of its own.
 | `passed`      | Finished its work                                                 |
 | `skipped`     | Was not run, for the reason in `Reason`                           |
 | `failed`      | Failed or was cancelled, with the error in `Error`                |
-| `stopped`     | Is a group that a stop kept from starting some of its children    |
+| `stopped`     | Is a group or a gate that a stop cut short                        |
 
-Three of them are easy to misread:
+Four of them are easy to misread:
 
 - **`started` is not the same as running.** When `State.Live` is true, a
   process has the journal open and is working on it. When it is false, the
@@ -1702,6 +1706,11 @@ Three of them are easy to misread:
   `SkipWhen` condition skipped a check. Any other reason says the run or the
   group ended before the element was reached. `ElementState.Done` gives the
   answer either way.
+- **`stopped` is not always clean.** A group is `stopped` when a stop kept
+  some of its children from starting and none of those that ran failed, and
+  a gate when a stop ended its wait. The plan's root has the run's outcome
+  instead, which is `stopped` whenever the stop kept anything from starting,
+  even with a failed child beneath it. `StoppedCleanly` tells the two apart.
 - **`not-reached` after a rollback means undone.** A step that a rollback
   undoes goes back to `not-reached`, ready to run again. A step whose `Undo`
   failed keeps its status and has an `UndoError`, and a group around work that
@@ -1730,12 +1739,18 @@ What an operator can do next depends only on the latest attempt:
 | -------------------------- | ----------------------------------------------------- |
 | A run that passed          | Nothing to do. `Rollback` undoes it                   |
 | A run that didn't          | `Run` resumes it, or `Rollback` undoes it             |
-| A rollback that passed     | It is undone. `Run` does the work again               |
+| A rollback that passed     | `Run` does again what the rollback undid, below       |
 | A rollback that didn't     | `Rollback` again. `Run` is refused until it passes    |
 
 A run that called no step's `Run`, because `Check` found every step done or
 it failed before any ran, has nothing to roll back, and the status says so:
 `Rollback` would refuse it with `ErrNothingToRollBack`.
+
+A rollback that passed has undone each step that ran and has an `Undo`, and
+put each `NoUndo` step that ran back at never started. A step that ran with
+no `Undo`, and is not marked, keeps its outcome: `DescribeState`'s "it is
+undone" is not true of it, and `Run` skips it if it is an `Effect` that
+passed and has no `Check`.
 
 `State.Next()` gives the same decision as a value, for a status command that
 says which of its own commands to run: whether an attempt is running, waiting

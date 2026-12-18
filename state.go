@@ -22,8 +22,12 @@ const (
 	StatusPassed  Status = "passed"
 	StatusSkipped Status = "skipped"
 	StatusFailed  Status = "failed"
-	// StatusStopped means a stop kept some of the group's children from
-	// starting, and none of those that ran failed.
+	// StatusStopped means a stop kept something from happening: a group's
+	// children from starting, when none of those that ran failed, or a
+	// waiting gate from being released. The plan's root has the run's
+	// outcome, which is [OutcomeStopped] whenever a stop kept anything from
+	// starting, even with a failed child beneath it: [StoppedCleanly] tells
+	// the two apart.
 	StatusStopped Status = "stopped"
 )
 

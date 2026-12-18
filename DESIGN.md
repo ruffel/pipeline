@@ -158,10 +158,11 @@ is settled, and is skipped as a unit: none of its steps run, nor their `Check`s.
 That includes its `Ensure` and `Observe` steps.
 
 Deciding step by step would re-run steps that a later step in the same group
-reversed. A group with only `Observe` steps beneath it never settles. Steps can
-read where an earlier attempt got to with `StepContext.Prior`, but the plan's
-shape cannot depend on it: reconciling with a finished group is a step at the
-level still in progress, not a reason to re-enter the group.
+reversed. A group with only `Observe` steps beneath it, failure handlers
+aside, or with nothing at all, never settles. Steps can read where an earlier
+attempt got to with `StepContext.Prior`, but the plan's shape cannot depend
+on it: reconciling with a finished group is a step at the level still in
+progress, not a reason to re-enter the group.
 
 ## Failures Let Running Siblings Finish
 
@@ -276,9 +277,9 @@ reach, a gate needs an approver or a timeout (`ErrGateUnreleasable`).
 
 For the same reason, a gate fails at the moment its last approver withdraws,
 if it is on a memory journal and has no timeout: it would otherwise wait,
-unreleasable, for a stop that an unattended run may never get. It fails as a
-declined gate does, recorded failed and not released, so a later attempt waits
-at it again. On a file journal it keeps waiting, because `Approve` from another
+unreleasable, for a stop that an unattended run may never get. It is
+recorded failed and not released, so a later attempt waits at it again, as it
+does at a declined gate. On a file journal it keeps waiting, because `Approve` from another
 process can still release it, and an operator who has lost the terminal may
 mean to. With a timeout it keeps waiting too: the wait already has an end, and
 its policy, not the approvers' absence, says what happens then.

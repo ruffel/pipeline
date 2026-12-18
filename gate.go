@@ -26,9 +26,10 @@ var ErrGateDeclined = errors.New("pipeline: the gate timed out and was declined"
 // nothing was written to the journal.
 //
 // If its Approvers all withdraw while it waits, the gate fails at the
-// moment the last one does, as a declined gate does: the journal records it
-// failed and not released, the run fails, and the error is a [StepError]
-// with the gate's path. A later attempt waits at the gate again.
+// moment the last one does: the journal records it failed and not released,
+// the run fails, and the error is a [StepError] with the gate's path. A
+// later attempt waits at the gate again, as it does at a declined gate, which
+// the journal records as released with the policy decline, and failed.
 var ErrGateUnreleasable = errors.New("pipeline: nothing can release the gate")
 
 // TimeoutPolicy says what a gate does when it times out.
