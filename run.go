@@ -56,7 +56,8 @@ type Result struct {
 //
 //   - A group that finished and passed in an earlier attempt is settled, and
 //     is skipped as a unit: none of its steps run, nor their Checks. A group
-//     with only Observe steps beneath it never settles.
+//     with only Observe steps beneath it, or nothing at all, never settles;
+//     failure handlers do not count.
 //   - Elsewhere, an Effect step that an earlier attempt finished has its
 //     Check run again, and its Run if the work is no longer done
 //     ([ResumeVerify]). With no Check, or under [ResumeTrust], it is skipped.

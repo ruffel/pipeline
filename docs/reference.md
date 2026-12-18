@@ -7,6 +7,8 @@ examples build on the plan in [Bigger plans](../README.md#bigger-plans).
 - [Resume rules](#resume-rules)
 - [Rollback rules](#rollback-rules)
 - [What a step can do](#what-a-step-can-do)
+- [Classifying errors](#classifying-errors)
+- [A step left standing](#a-step-left-standing)
 - [Typed recorded values and inputs](#typed-recorded-values-and-inputs)
 - [An order decided during the run](#an-order-decided-during-the-run)
 - [A group that finishes before a stop](#a-group-that-finishes-before-a-stop)
@@ -28,7 +30,9 @@ attempt that does only what is left:
 
 1. **A group that passed in an earlier attempt is skipped whole.** Nothing in
    it runs, not even its `Ensure` and `Observe` steps. (A group with nothing but
-   `Observe` steps beneath it is the exception: it always runs again.)
+   `Observe` steps beneath it, or nothing at all, is the exception: it always
+   runs again. A failure handler, the group's own or one beneath it, doesn't
+   count.)
 2. **In every other group, each step is decided by its kind and by what the
    journal says happened to it:**
 
@@ -440,6 +444,332 @@ JSON, where a `Secret` is `null`, as it is in the journal, and the text
 handler prints it with fmt. A nil `*Secret` is written as `<nil>` by a step's
 `Logger`, and as a "LogValue panicked" message by slog's own handlers.
 
+## Classifying errors
+
+A tool often knows what an error means better than the code that returned
+it: that a refused connection, a dial that timed out or a broken SSH session
+means the node can't be reached. One wrapper, put around every step, can say
+so in the journal, as the error's code and details, with no event of the
+tool's own and nothing to rebuild from one on a resume. It leaves alone an
+error that already has a code, and keeps `errors.Is` and `errors.As` working:
+
+```go
+// A Class is what a classifier makes of an error: a stable code, and details
+// for an operator.
+type Class struct {
+	Code    string
+	Details any
+}
+
+// A Classifier returns the class of an error it recognises, anywhere in the
+// error's chain.
+type Classifier func(err error) (Class, bool)
+
+// Classifiers are a tool's classifiers, asked in order: the first that
+// recognises an error gives its class.
+type Classifiers []Classifier
+
+// Classify returns err with the class the first classifier that recognises
+// it gives, or err as it is: nil, an error with a code of its own, one that
+// no classifier recognises, and one that came once ctx had ended. That last
+// is the step's own Timeout, or a cancel, which the journal records as such:
+// not something the node did.
+func (cs Classifiers) Classify(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() != nil || hasCode(err) {
+		return err
+	}
+
+	for _, c := range cs {
+		if class, ok := c(err); ok {
+			return &classifiedError{err: err, class: class}
+		}
+	}
+
+	return err
+}
+
+// Step wraps inner so that an error from its Run, Check or Undo is
+// classified.
+func (cs Classifiers) Step(inner pipeline.Step) pipeline.Step {
+	run := func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
+		return cs.Classify(ctx, next(ctx, sc))
+	}
+
+	return pipeline.WrapWith(inner, pipeline.StepHooks{
+		Run: run,
+		Check: func(ctx context.Context, sc *pipeline.StepContext,
+			next func(context.Context, *pipeline.StepContext) (bool, error),
+		) (bool, error) {
+			done, err := next(ctx, sc)
+
+			return done, cs.Classify(ctx, err)
+		},
+		Undo: run,
+	})
+}
+
+// Effect is pipeline.Effect, with the step wrapped. Build every step of a
+// plan, failure handlers included, with Effect, Ensure and Observe.
+func (cs Classifiers) Effect(name string, step pipeline.Step) pipeline.StepNode {
+	return pipeline.Effect(name, cs.Step(step))
+}
+
+// Ensure is pipeline.Ensure, with the step wrapped.
+func (cs Classifiers) Ensure(name string, step pipeline.Step) pipeline.StepNode {
+	return pipeline.Ensure(name, cs.Step(step))
+}
+
+// Observe is pipeline.Observe, with the step wrapped.
+func (cs Classifiers) Observe(name string, step pipeline.Step) pipeline.StepNode {
+	return pipeline.Observe(name, cs.Step(step))
+}
+
+// classifiedError is an error with the code and details of its class. It
+// unwraps, so errors.Is and errors.As find what it wraps.
+type classifiedError struct {
+	err   error
+	class Class
+}
+
+func (e *classifiedError) Error() string     { return e.err.Error() }
+func (e *classifiedError) Unwrap() error     { return e.err }
+func (e *classifiedError) ErrorCode() string { return e.class.Code }
+func (e *classifiedError) ErrorDetails() any { return e.class.Details }
+
+// hasCode reports whether err already has a code: a step's own code is more
+// precise than a class.
+func hasCode(err error) bool {
+	var c pipeline.ErrorCoder
+
+	return errors.As(err, &c) && c.ErrorCode() != ""
+}
+```
+
+A classifier is a function of the tool's own, and a plan is built with the
+wrapper's `Effect`, `Ensure` and `Observe`. A step that fans out classifies
+each target's error in its own call to `Items.Add`:
+
+```go
+// unreachable classifies a connection that was refused or timed out, and a
+// call that ran out of time of its own, as a node that can't be reached.
+func unreachable(err error) (Class, bool) {
+	hint := "check that the node is up and that its port is open to this host"
+
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		d := nodeDetails{Hint: hint}
+		if op.Addr != nil {
+			d.Addr = op.Addr.String()
+		}
+
+		return Class{Code: "NODE_UNREACHABLE", Details: d}, true
+	}
+
+	if errors.Is(err, context.DeadlineExceeded) {
+		return Class{Code: "NODE_UNREACHABLE", Details: nodeDetails{Hint: hint}}, true
+	}
+
+	return Class{}, false
+}
+```
+
+`transport`, not shown, gives invoke's `*invoke.TransportError`, a session
+that broke before its command started, the code `TRANSPORT_FAILED`.
+
+```go
+// classifiers are the tool's, most precise first.
+var classifiers = Classifiers{unreachable, transport}
+
+// restartAll restarts the app on every host, and gives each host that
+// failed the class of its error.
+func restartAll(cs Classifiers, hosts []string, restart func(context.Context, string) error) pipeline.StepFunc {
+	return func(ctx context.Context, sc *pipeline.StepContext) error {
+		items := sc.NewItems(hosts...)
+
+		for _, host := range hosts {
+			items.Add(host, cs.Classify(ctx, restart(ctx, host)), "restarted")
+		}
+
+		return items.Err()
+	}
+}
+
+// newPlan migrates the database and restarts the app on every host, with
+// every step's errors classified.
+func newPlan(f *fleet) (*pipeline.Plan, error) {
+	return pipeline.NewPlan("deploy",
+		classifiers.Effect("migrate", f.migrate()),
+		classifiers.Effect("restart", restartAll(classifiers, f.hosts, f.restart)),
+	)
+}
+```
+
+- **The class is recorded as the error's own.** A step's failure, an
+  `Undo`'s, a `Check`'s and a failed item's are recorded with the code and
+  details in `ErrorInfo.Code` and `ErrorInfo.Details`, with the limits,
+  redaction and dropped-code warnings of any `ErrorCoder` and
+  `ErrorDetailer`: see [What a step can do](#what-a-step-can-do).
+  `DescribeState` shows the code, and `NewSlogObserver` logs it as
+  `error_code`. Nothing on a resume or in a viewer needs to know the
+  classifiers.
+- **An error with a code of its own keeps it.** The step knew more than a
+  classifier can. A class is the outermost layer of the error, so were it
+  given to such an error, its code would win.
+- **A step's own `Timeout`, and a cancel, are left as they are.** The step
+  returns `context.DeadlineExceeded` or `context.Canceled` once its context
+  has ended, and the journal records that as a timeout or a cancel. A
+  classifier that matches `context.DeadlineExceeded`, as `unreachable` does,
+  would otherwise call the step's own timeout an unreachable node. A call's
+  own deadline, inside a context that has not ended, is classified.
+- **Every step has to be built with the wrapper.** A plan's elements can't be
+  changed once built, so wrap each step where it is made: with the wrapper's
+  `Effect`, `Ensure` and `Observe`, or `Step` around a step given to
+  `OnFailure` or `RecoverOnFailure`. `WrapWith` adds no method a step hasn't
+  got, so wrapping changes nothing `Describe`, the plan's fingerprint or a
+  rollback sees. Gates are not steps, and are not classified.
+- **A failed item is classified by the step,** in its call to `Items.Add`:
+  only the step has the target's own error. `Items.Err` joins the items'
+  errors, each wrapped with its target's ID, so the step's own failure has
+  the code of the first failed item that has one, and the wrapper leaves it
+  alone.
+- **`errors.Is` and `errors.As` still find what the class wraps**, through
+  the step's error and the run's, as they do through `Permanent`. A skip
+  that a classifier matches is still a skip: the class wraps the one error.
+
+The code is compiled and tested in
+[examples/internal/readme/classify](../examples/internal/readme/classify).
+
+## A step left standing
+
+An `Ensure` step runs on every attempt until its group passes, and an
+`Effect` step is run until it passes. Some are right to run on every attempt only
+until a later step has started, and wrong after: a highstate whose states
+name the previous version is right before `finalise` archives that version,
+and fails, or does harm, once it has. A resume after a failure past
+`finalise` would run it again. `SkipWhen` is for this, but only on `Observe`
+steps. A wrapper can do it for an `Ensure` or `Effect` step:
+
+```go
+// standing wraps inner so that, once stands says so, it does not run:
+// its Check is not called, and its Run says why, records the attempt it
+// first stood in, and returns nil, so the step passes with its earlier work
+// left as it is. Until then, inner runs as it is. An error from stands fails
+// the step, which then does nothing.
+func standing(inner pipeline.Step, stands func(sc *pipeline.StepContext) (why string, ok bool, err error)) pipeline.Step {
+	return pipeline.WrapWith(inner, pipeline.StepHooks{
+		Check: func(ctx context.Context, sc *pipeline.StepContext,
+			next func(context.Context, *pipeline.StepContext) (bool, error),
+		) (bool, error) {
+			_, ok, err := stands(sc)
+			if err != nil {
+				return false, err
+			}
+
+			if ok {
+				return false, nil // Not done, so Run is called, and says why.
+			}
+
+			return next(ctx, sc)
+		},
+		Run: func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
+			why, ok, err := stands(sc)
+			if err != nil {
+				return err
+			}
+
+			if !ok {
+				return next(ctx, sc)
+			}
+
+			sc.Info("left standing: " + why)
+
+			_, err = sc.RecordOnce("standing-since", sc.Attempt())
+
+			return err
+		},
+	})
+}
+
+// finaliseBegun leaves a step standing once an earlier attempt has reached
+// finalise, which archives the previous version.
+func finaliseBegun(sc *pipeline.StepContext) (string, bool, error) {
+	if sc.Prior("upgrade/finalise").Status == pipeline.StatusNotReached {
+		return "", false, nil
+	}
+
+	return "finalise has begun, and the states name the version it archives", true, nil
+}
+
+// newPlan applies the node's states, finalises the upgrade and verifies it.
+// The highstate runs on every attempt until finalise has begun.
+func newPlan(n *node) (*pipeline.Plan, error) {
+	return pipeline.NewPlan("upgrade",
+		pipeline.Ensure("highstate", standing(n.highstate(), finaliseBegun)),
+		pipeline.Effect("finalise", pipeline.StepFunc(n.finalise)),
+		pipeline.Observe("verify", pipeline.StepFunc(n.verify)),
+	)
+}
+```
+
+The first attempt applies the states, finalises and fails to verify. The
+resume finds `finalise` reached, writes `left standing: finalise has begun,
+…` at `upgrade/highstate`, records `standing-since` as 2, and passes the step
+without calling its `Check` or `Run`.
+
+- **`Prior` reads nothing in a forced attempt**, so under `Force` the
+  condition above lets the step run. Key it on a value the later step
+  records instead, which a forced attempt keeps, and which a rollback that
+  undoes the later step forgets with it:
+
+  ```go
+  // archivedBefore leaves a step standing once finalise has recorded the
+  // version it archived, in any attempt, a forced one included.
+  func archivedBefore(sc *pipeline.StepContext) (string, bool, error) {
+  	var version string
+
+  	ok, err := sc.Recorded("upgrade/finalise", "archived", &version)
+  	if err != nil || !ok {
+  		return "", false, err
+  	}
+
+  	return "finalise has archived " + version + ", which the states name", true, nil
+  }
+  ```
+
+  A value is recorded when the step records it, not when it starts, so
+  record it before the work it stands for.
+- **The step is `passed`, not `skipped`.** Its earlier work stands, and the
+  step says so: `Done` is set, as for any step that passed. The message is
+  best-effort, as every message is; `standing-since` is durable, for a
+  status command to read with `State.Value`.
+
+What it does not give, against `SkipWhen`:
+
+- **No reason.** The journal records the step as passed, with no reason
+  `condition`, and `DescribeState` shows it as passed. Only the message and
+  the recorded value say it stood.
+- **No mark in `Describe`**, which shows no `conditional` against the step,
+  and none in the journal's plan, which has no `skipWhen` for it. Nothing
+  before the run says the step can stand.
+- **The step starts.** It has a `step.started`, its `Timeout` and `Tries`,
+  and its `Run` counts as called. A rollback reaches it and calls its
+  `Undo`, and an `Irreversible` step passes its point of no return. That is
+  right when an earlier attempt did the work, which is what the condition
+  usually means. Where the step might first be reached after the later one
+  has started, such as one a change of plan added, have the condition also
+  ask `sc.Prior(sc.Path()).RunCalled`.
+
+Prefer `SkipWhen` wherever it is allowed: on an `Observe` step, and on a
+group of nothing but those. There, the journal, `Describe` and
+`DescribeState` all say what happened, and the next attempt asks again with
+`Done` left as it was. The wrapper is for an `Ensure` or `Effect` step, which
+`SkipWhen` refuses because a skipped change would be left undone with
+nothing to say so: the wrapper says so, in a message and a recorded value,
+and the step passes on the tool's word that its earlier work stands.
+
+The code is compiled and tested in
+[examples/internal/readme/standing](../examples/internal/readme/standing).
+
 ## Typed recorded values and inputs
 
 A recorded value is read and written by its key, and a value of another step
@@ -771,7 +1101,7 @@ A status or approve command that wants more than the text reads the same
   | `waiting`         | Is a live run waiting at the gates in `Gates`                                 | Approve one, or wait                      |
   | `rolling-back`    | Is a live rollback                                                            | Wait                                      |
   | `running`         | Is a live run, and none of the above                                          | Wait                                      |
-  | `rolled-back`     | Is a rollback that passed                                                     | `Run` does the work again                 |
+  | `rolled-back`     | Is a rollback that passed                                                     | `Run` does again what it undid            |
   | `finish-rollback` | Is a rollback that didn't                                                     | `Rollback` again; `Run` is refused        |
   | `finished`        | Is a run that passed                                                          | Nothing; `Run` is refused without `Force` |
   | `resume`          | Is a run that didn't                                                          | `Run` resumes it                          |

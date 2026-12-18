@@ -30,7 +30,8 @@ const (
 	// the above.
 	SituationRunning Situation = "running"
 	// SituationRolledBack means the latest attempt is a rollback that
-	// passed: [Run] does the work again.
+	// passed: [Run] does again the work it undid. A step with no Undo that
+	// is not marked [StepNode.NoUndo] was not undone, and keeps its outcome.
 	SituationRolledBack Situation = "rolled-back"
 	// SituationFinishRollback means the latest attempt is a rollback that
 	// did not pass: it failed, was stopped or cancelled, or its runner died.

@@ -26,4 +26,12 @@
 //   - inputs: "Inputs": a struct of inputs with a Secret, a step that reads
 //     them, a resume that reads them back, and their consumers.
 //   - operate: "Operating a run": a group a stop can't split.
+//
+// Two more are recipes of docs/reference.md, which nothing holds to this
+// code: change the two together.
+//
+//   - classify: "Classifying errors": a wrapper that gives every step's
+//     error a code and details from the tool's classifiers.
+//   - standing: "A step left standing": a wrapper that keeps an Ensure step
+//     from running once a later step has started.
 package readme
