@@ -1277,19 +1277,21 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
   journal leaves them out: `attempt`, `pid`, `host`, `forced` and `rollback`
   on `run.started`, with the attempt it resumes as `resumes_run`,
   `resumes_attempt`, `resumes_rollback`, `resumes_outcome`,
-  `resumes_interrupted` and `resumes_in_flight`; `outcome`, `reason`, `skip` and `ms` on what finished;
-  `try` on a retry; `key` on a value; `item`, `item_status` and `message` on
-  an item; `item_status` and `targets` on `targets`; `key`, `message`, `current`, `total` and `started` on progress; `stream` and
-  `continued` on output; `type` and `data` on a custom event; `prompt` and
-  `deadline` on `gate.waiting`; `by`, `who`, `uid` and `policy` on
-  `gate.released`; `mode`, `by`, `who` and `uid` on `stop.requested`; `added`
-  and `removed` on `plan.changed`; `order` on `group.started`. An error, a
-  failed item's included, is `error`, its message, `error_kind`,
-  `error_stack` for a panic, `error_code` from an `ErrorCoder`,
-  `error_permanent` for a `Permanent` error, and `error_details`, an
-  `ErrorDetailer`'s details as JSON, cut to `ValueLimit` bytes. Details are
-  logged by default: they are recorded redacted, and the limit keeps a
-  record small.
+  `resumes_interrupted` and `resumes_in_flight`; `outcome`, `reason`, `skip`
+  and `ms` on what finished, and `no_undo`, the reason given, on the
+  `undo.finished` of a step marked `NoUndo`; `try` on a retry; `key` on a
+  value; `item`, `item_status` and `message` on an item; `item_status` and
+  `targets` on `targets`; `key`, `message`, `current`, `total` and `started`
+  on progress; `stream` and `continued` on output; `type` and `data` on a
+  custom event; `prompt` and `deadline` on `gate.waiting`; `by`, `who`, `uid`
+  and `policy` on `gate.released`; `mode`, `by`, `who` and `uid` on
+  `stop.requested`; `added` and `removed` on `plan.changed`; `order` on
+  `group.started`. An error, a failed item's included, is `error`, its
+  message, `error_kind`, `error_stack` for a panic, `error_code` from an
+  `ErrorCoder`, `error_permanent` for a `Permanent` error, and
+  `error_details`, an `ErrorDetailer`'s details as JSON, cut to `ValueLimit`
+  bytes. Details are logged by default: they are recorded redacted, and the
+  limit keeps a record small.
 - **`SlogOptions`** turns on `Output` and `Progress`, logged at Debug, and
   `Values`, which adds a recorded value as JSON, cut to `ValueLimit` bytes:
   300 unless it says otherwise, and no limit if it is negative. The same
@@ -1298,6 +1300,10 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
   run data, an item's data, or a recorded value unless `Values` is on.
   Recorded values are not redacted, so turn `Values` on only where every one
   may be logged. Messages, output, errors and custom data arrive redacted.
+  Nor does it log `fingerprint`, `inputsDigest` or `inputsChanged` from
+  `run.started`: the first two only identify the plan and the inputs, and the
+  JSON pointers of `inputsChanged` can hold the inputs' own data, such as a
+  map's keys.
 - **It writes on the run's goroutine,** as every observer is called. Put it
   behind `NewAsyncObserver` if its handler can block. It keeps nothing
   between events, so one can serve several runs at once.

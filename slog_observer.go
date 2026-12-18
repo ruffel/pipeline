@@ -65,7 +65,9 @@ type SlogOptions struct {
 //   - plan.changed: added, removed.
 //   - group.started: order.
 //   - run.finished, group.finished, step.finished, undo.finished: outcome,
-//     reason, skip, ms (always there), and the error's.
+//     reason, skip, ms (always there), and the error's; and on the
+//     undo.finished of a step marked [StepNode.NoUndo], no_undo, the reason
+//     it was given.
 //   - step.retry: try, and the error's.
 //   - value: key, and value as JSON where [SlogOptions.Values] turns it on.
 //   - item: item, item_status, message.
@@ -90,7 +92,10 @@ type SlogOptions struct {
 // It never logs what redaction passes over: an attempt's plan, inputs and
 // run data, an item's data, or a recorded value unless
 // [SlogOptions.Values] says to. Messages, output, errors and custom data
-// reach observers already redacted.
+// reach observers already redacted. Nor does it log a run.started's
+// fingerprint, inputsDigest or inputsChanged: the first two only identify
+// the plan and the inputs, for comparing attempts, and the JSON pointers of
+// inputsChanged can hold the inputs' own data, such as a map's keys.
 //
 // Records are written on the goroutine that calls OnEvent: on the run's, as
 // for every observer. Put the observer behind a [NewAsyncObserver] if its
@@ -241,6 +246,7 @@ func (o *SlogObserver) attrs(e Event) []slog.Attr {
 		a.str("outcome", string(e.Outcome))
 		a.str("reason", string(e.Reason))
 		a.str("skip", string(e.Skip))
+		a.str("no_undo", e.NoUndo)
 		a = append(a, slog.Int64("ms", e.DurationMs))
 	case EventStepRetry:
 		a = append(a, slog.Int("try", e.Try))

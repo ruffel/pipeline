@@ -479,6 +479,40 @@ func TestSlogObserver_LogsARollback(t *testing.T) {
 	assert.Equal(t, "ERROR", slogObsFind(t, records, "run.finished", "").level())
 }
 
+// A step marked NoUndo has its reason on its undo.finished, as the journal
+// has it, and the undo.finished of a step that has an Undo has none.
+func TestSlogObserver_LogsWhyAStepHasNoUndo(t *testing.T) {
+	t.Parallel()
+
+	plan := slogObsPlan(t, "release",
+		pipeline.Effect("archive", pipeline.StepFuncs{Run: nothing, Undo: nothing}.Step()),
+		pipeline.Effect("edit", pipeline.StepFunc(nothing)).NoUndo("archive's Undo restores it"),
+	)
+	journal := pipeline.MemoryJournal()
+
+	_, err := pipeline.Run(context.Background(), plan, journal)
+	require.NoError(t, err)
+
+	var buf bytes.Buffer
+
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	_, err = pipeline.Rollback(context.Background(), plan, journal,
+		pipeline.WithObservers(pipeline.NewSlogObserver(logger, pipeline.SlogOptions{})), pipeline.WithClock(readyNow{}))
+	require.NoError(t, err)
+
+	records := slogObsParse(t, &buf)
+
+	edit := slogObsFind(t, records, "undo.finished", "release/edit")
+	assert.Equal(t, "INFO", edit.level())
+	assert.Equal(t, []string{"ms", "no_undo", "outcome", "path", "reason", "run"}, edit.keys())
+	assert.Equal(t, "skipped", edit["outcome"])
+	assert.Equal(t, "no-undo", edit["reason"])
+	assert.Equal(t, "archive's Undo restores it", edit["no_undo"])
+
+	archive := slogObsFind(t, records, "undo.finished", "release/archive")
+	assert.Equal(t, []string{"ms", "outcome", "path", "run"}, archive.keys())
+}
+
 func TestSlogObserver_LogsAStopAndAPlanChange(t *testing.T) {
 	t.Parallel()
 
