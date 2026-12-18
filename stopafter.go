@@ -38,7 +38,9 @@ var ErrBadStopAfter = errors.New("pipeline: the run can't stop after that elemen
 // included; siblings already running finish; a [GroupNode.DrainOnStop]
 // group that has started runs to its end first; and the run's outcome is
 // [OutcomeStopped], with an error that matches [ErrStopped].
-// [StoppedCleanly] tells such a stop from one that also found a failure. A
+// [StoppedCleanly] tells such a stop from one that also found a failure, and
+// [StoppedAfter] from one that something else made before the run reached
+// the element: a [Stopper], [RequestStop], or a gate's [TimeoutStop]. A
 // later Run, without the option, carries on from where it stopped.
 //
 // What counts as finishing:
@@ -170,9 +172,11 @@ func (r *runner) startRefused(e Event) bool {
 
 // StoppedCleanly reports whether a run or a rollback was stopped and nothing
 // else went wrong: res and err are what [Run] or [Rollback] returned, the
-// outcome is [OutcomeStopped], and err is [ErrStopped] alone. A tool uses it
-// to tell a stop that went as asked, such as one made by [WithStopAfter] or a
-// [Stopper], from the rest, which all need someone to look:
+// outcome is [OutcomeStopped], and err is [ErrStopped] alone. It does not
+// say who stopped it, which the Result's Stop does: a tool that stops after
+// an element on request uses [StoppedAfter], which is false for a stop made
+// before the run got there. A tool uses StoppedCleanly to tell a clean stop
+// from the rest, which all need someone to look:
 //
 //   - a stop that found a failure: a step in a parallel group, running beside
 //     the one the run stopped after, that failed. Its error matches
@@ -194,4 +198,22 @@ func StoppedCleanly(res *Result, err error) bool {
 	}
 
 	return err != nil && onlyStopped(err)
+}
+
+// StoppedAfter reports whether a run stopped where [WithStopAfter] asked,
+// and nothing else went wrong: [StoppedCleanly] is true, and the stop that
+// ended the run is the one WithStopAfter made, as the Result's Stop says.
+// A tool that stops after an element on request uses it to tell that stop,
+// which went as asked, from every other stop, which left the run short of
+// the element: one made by a [Stopper] (Ctrl-C under [HandleSignals]), by
+// another process with [RequestStop], or by a gate's [TimeoutStop].
+//
+// A graceful stop asked for before the run reached the element is the stop
+// that ended it, and StoppedAfter is false. One asked for after it is not,
+// and changes nothing. A cancel outranks any stop: a run asked to cancel
+// while it stopped, as steps already running finished, is not stopped as
+// asked, even if the cancel came too late to keep anything from happening.
+// Pass err as it was returned, as for StoppedCleanly.
+func StoppedAfter(res *Result, err error) bool {
+	return StoppedCleanly(res, err) && res.Stop != nil && res.Stop.By == byStopAfter
 }

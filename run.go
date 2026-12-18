@@ -19,6 +19,20 @@ type Result struct {
 	Run     string
 	Attempt int
 	Outcome Outcome
+	// Stop is the stop or cancel the attempt was asked for, as the journal
+	// records it and [AttemptState].Stop says: its By says how it was asked
+	// for, "stopper" for a [Stopper] (and so for [HandleSignals]), "control"
+	// for [RequestStop] from another process, "timeout" for a gate's
+	// [TimeoutStop], or "stop-after" for [WithStopAfter]. Only the first
+	// graceful stop counts, and a cancel outranks it, whichever came first.
+	//
+	// It is nil when nothing asked the attempt to stop, and for a cancel of
+	// the context given to [Run] or [Rollback], which records no request.
+	// It is set for a request that came too late to keep anything from
+	// happening too, whose attempt passed or failed as it would have: the
+	// Outcome says how the attempt ended. [StoppedAfter] reports whether it
+	// was stopped where WithStopAfter asked, and nothing else went wrong.
+	Stop *StopRequest
 }
 
 // Run runs plan, recording every outcome in j before observers are told.
@@ -43,8 +57,9 @@ type Result struct {
 // unfinished, and Run returns an error that matches [ErrStopped], joined
 // with the errors of any steps that failed. A cancel's error matches the
 // context's error too, such as [context.Canceled]. The Result's Outcome
-// says which it was, and [StoppedCleanly] whether it was a stop and
-// nothing else.
+// says which it was, its Stop who asked, [StoppedCleanly] whether it was a
+// stop and nothing else, and [StoppedAfter] whether it was the stop
+// WithStopAfter asked for.
 //
 // Other processes stop or cancel a run on a file journal with
 // [RequestStop], and approve its gates with [Approve]. Run makes a
@@ -209,6 +224,7 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, stopAf
 		rollingBack:   rollback,
 		recorded:      recorded{prev: prev},
 		budget:        cfg.outputBudget,
+		workEnded:     cfg.workEnded,
 	}
 
 	res, err := r.run(runCtx, cfg.data)
@@ -269,6 +285,10 @@ type runner struct {
 	stopNoted   bool
 	halted      atomic.Bool
 	cancelNoted sync.Once
+	// requested, guarded by mu, is the stop the journal records for the
+	// attempt, as State reads it: the first written, or a cancel written
+	// after a graceful stop. It is what the Result says.
+	requested *StopRequest
 	// drainMu guards draining, the DrainOnStop groups that have carried on
 	// past a stop, each of which says so once, and drainFailed, those that
 	// have failed: a stop does not hold back the handling of their failure.
@@ -299,6 +319,9 @@ type runner struct {
 
 	// recorded is what the attempt knows of recorded values.
 	recorded recorded
+
+	// workEnded is config.workEnded.
+	workEnded func()
 }
 
 func (r *runner) run(ctx context.Context, given any) (*Result, error) {
@@ -339,7 +362,7 @@ func (r *runner) run(ctx context.Context, given any) (*Result, error) {
 	}
 
 	if err != nil {
-		return &Result{Run: r.id, Attempt: r.attempt, Outcome: OutcomeFailed}, err
+		return r.result(OutcomeFailed), err
 	}
 
 	err = r.work(ctx)
@@ -362,16 +385,36 @@ func (r *runner) run(ctx context.Context, given any) (*Result, error) {
 	}
 
 	if fatal := r.fatalErr(); fatal != nil {
-		return &Result{Run: r.id, Attempt: r.attempt, Outcome: OutcomeFailed}, fatal
+		return r.result(OutcomeFailed), fatal
 	}
 
 	if ferr := r.emit(Event{
 		Kind: EventRunFinished, Path: r.plan.root.path, Outcome: outcome, Error: errorInfo(err), DurationMs: r.since(start),
 	}); ferr != nil {
-		return &Result{Run: r.id, Attempt: r.attempt, Outcome: OutcomeFailed}, ferr
+		return r.result(OutcomeFailed), ferr
 	}
 
-	return &Result{Run: r.id, Attempt: r.attempt, Outcome: outcome}, err
+	return r.result(outcome), err
+}
+
+// result is the attempt's Result, with the stop it recorded, if any.
+func (r *runner) result(outcome Outcome) *Result {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	res := &Result{Run: r.id, Attempt: r.attempt, Outcome: outcome}
+
+	if req := r.requested; req != nil {
+		stop := *req
+		if req.UID != nil {
+			uid := *req.UID
+			stop.UID = &uid
+		}
+
+		res.Stop = &stop
+	}
+
+	return res
 }
 
 // runData encodes what an attempt was given with WithRunData. Nil, of any
@@ -397,9 +440,10 @@ func runData(v any) (json.RawMessage, error) {
 	return raw, nil
 }
 
-// work runs the plan's elements, recording a stop request as soon as it is
-// made, and before the run finishes if it was made at all. While it runs,
-// it reads requests that other processes leave in the control directory.
+// work runs the plan's elements, recording a stop or cancel request as soon
+// as it is made, and before the run finishes if it was made at all. While it
+// runs, it reads requests that other processes leave in the control
+// directory.
 func (r *runner) work(ctx context.Context) error {
 	done := make(chan struct{})
 
@@ -425,6 +469,14 @@ func (r *runner) work(ctx context.Context) error {
 	close(done)
 	watcher.Wait()
 
+	if r.workEnded != nil {
+		r.workEnded()
+	}
+
+	// A Stopper's request that the watcher did not act on, as one made as
+	// the work ended, is recorded all the same, cancel or stop alike, so the
+	// journal and the Result say it was asked for. It holds nothing back now.
+	_ = r.cancelled(ctx)
 	_ = r.stopping()
 
 	return err

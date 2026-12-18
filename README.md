@@ -430,16 +430,10 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopA
 
 	res, err := pipeline.Run(ctx, plan, j, opts...)
 
-	select {
-	case <-stopper.Done():
-		stopAfter = "" // Ctrl-C stopped it, not --stop-after
-	default:
-	}
-
 	switch {
 	case err == nil:
 		return nil
-	case stopAfter != "" && pipeline.StoppedCleanly(res, err):
+	case pipeline.StoppedAfter(res, err): // not Ctrl-C, another process, or a gate's timeout
 		fmt.Println("stopped, and nothing failed: run again to carry on")
 
 		return nil
@@ -465,7 +459,8 @@ journal's own error if it could not be written. `res.Outcome` says how the
 attempt ended: `failed`, `stopped` or `cancelled`. The error of a stop and
 of a cancel both match `ErrStopped`, joined with the errors of any steps that
 failed, so it is the outcome that tells them apart, and `StoppedCleanly(res,
-err)` that tells a stop that went as asked from one that found a failure too.
+err)` that tells a stop with nothing failed from one that found a failure too.
+`res.Stop` says who asked for the stop or cancel.
 `res` is nil when `Run`
 refuses the journal before starting an attempt. `run` wraps the error rather
 than replacing it, so the operator sees the cause as well as what to do next.
@@ -473,9 +468,11 @@ than replacing it, so the operator sees the cause as well as what to do next.
 `--stop-after` runs the operation in stages: `publish run --stop-after
 style.css` writes the stylesheet and stops, for the operator to look at it
 before the next `run` carries on. `WithStopAfter` makes the stop itself as the
-step finishes, so nothing after it starts. Given the flag, a run that
-stopped with nothing failed, as `StoppedCleanly` says, went as asked, and
-`run` returns nil for it. A path the run can't stop after, such as a mistyped
+step finishes, so nothing after it starts. A run that stopped there with
+nothing failed, as `StoppedAfter` says, went as asked, and `run` returns nil
+for it. Any other stop, by Ctrl-C, by another process with `RequestStop` or
+by a gate's timeout, left the run short of the step, and `run` says to run
+again. A path the run can't stop after, such as a mistyped
 one or a gate, is refused with `ErrBadStopAfter` before anything runs.
 
 ```go
@@ -1594,17 +1591,19 @@ shows how a tool refuses such a journal.
 
 A stopped, cancelled or crashed attempt leaves the operation unfinished, and
 the next `Run` resumes it. When `Run` returns after a stop or a cancel, its
-error matches `ErrStopped`, and `res.Outcome` says which it was.
+error matches `ErrStopped`, `res.Outcome` says which it was, and `res.Stop`
+who asked for it.
 
 `WithStopAfter` is for a run in stages, such as `upgrade --stop-after
 prechecks`, which leaves the operator to look at what the prechecks found
 before the next `Run` carries on. The run stops itself as the element
 finishes, so nothing after it starts, not even a sibling in a parallel group.
-`StoppedCleanly` says that it stopped there and nothing failed:
+`StoppedAfter` says that it stopped there and nothing failed, and not by a
+stop that something else made first, which `res.Stop` names:
 
 ```go
 res, err := pipeline.Run(ctx, plan, j, pipeline.WithStopAfter("prechecks"))
-if pipeline.StoppedCleanly(res, err) {
+if pipeline.StoppedAfter(res, err) {
 	fmt.Println("the prechecks passed: look at what they found, then run again to carry on")
 
 	return nil
