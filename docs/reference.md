@@ -2,6 +2,7 @@
 
 The rules in full, for what the [README](../README.md) introduces. The
 examples build on the plan in [Bigger plans](../README.md#bigger-plans).
+[The run model](./model.md) has them in one place: states, tables and what may combine.
 
 - [Resume rules](#resume-rules)
 - [Rollback rules](#rollback-rules)
