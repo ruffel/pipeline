@@ -83,16 +83,6 @@ func TestSkipWhen_NewPlanRefusesItWhereItCouldLeaveWorkUndone(t *testing.T) {
 			})).SkipWhen(skipWhenNever),
 			"p/g: only a group with nothing beneath it but Observe steps",
 		},
-		"a group with a failure handler": {
-			pipeline.Group("g", pipeline.Observe("o", ok())).
-				OnFailure(pipeline.Effect("page", ok())).SkipWhen(skipWhenNever),
-			"p/g: only a group with nothing beneath it but Observe steps, and no failure handler",
-		},
-		"a group around one with a recovery handler": {
-			pipeline.Group("g", pipeline.Group("h", pipeline.Observe("o", ok())).
-				RecoverOnFailure(pipeline.Effect("restore", ok()))).SkipWhen(skipWhenNever),
-			"p/g: only a group with nothing beneath it but Observe steps, and no failure handler",
-		},
 		"a failure handler": {
 			pipeline.Group("g", pipeline.Observe("o", ok())).
 				OnFailure(pipeline.Effect("page", ok()).SkipWhen(skipWhenNever)),

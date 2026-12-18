@@ -64,10 +64,13 @@ work.
   next attempt asks the condition again. `DescribeState` shows the element as
   `skipped` with `condition`, and `Describe` marks it `conditional`.
 - **`NewPlan` refuses a condition** that is nil, on an `Effect` or `Ensure`
-  step, on a group with anything beneath it but `Observe` steps, or with a
-  failure handler, its own or a group's beneath it (a handler is an `Effect`
-  step), on the plan's root, and on or in a `DrainOnStop` group, which nothing
-  may cut short once it has started.
+  step, on a group with anything beneath it but `Observe` steps, on the plan's
+  root, and on or in a `DrainOnStop` group, which nothing may cut short once it
+  has started. A failure handler, the group's own or one beneath it, does not
+  count: it runs only when its group fails, and a skipped group cannot fail,
+  so its handler does not run. The groups that may have a condition are the
+  ones that never settle, by one rule: failure handlers aside, nothing beneath
+  them but `Observe` steps.
 - **A condition is not part of the plan's shape.** Adding or removing one
   does not change the fingerprint, so a fixed build can add one to resume a
   journal that its checks have stuck. The journal's plan marks the element

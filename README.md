@@ -1195,9 +1195,10 @@ change nothing. A group it skips is recorded as `skipped` with reason
 `condition`, after a message with the reason it gave, and nothing in it runs.
 The skip is not the group passing, and the next attempt asks again.
 
-Only an `Observe` step, or a group of nothing but those with no failure
-handler, can have a condition: a step that changes the system would be left
-undone with nothing to say so. `NewPlan` refuses one anywhere else, and in a
+Only an `Observe` step, or a group of nothing but those, can have a
+condition: a step that changes the system would be left undone with nothing
+to say so. A failure handler on the group does not count, since a skipped
+group cannot fail, so the handler does not run. `NewPlan` refuses one anywhere else, and in a
 `DrainOnStop` group. A condition is code, not part of the plan's shape, so a
 fixed build can add one and resume a journal that is stuck on its checks.
 

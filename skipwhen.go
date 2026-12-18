@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 )
 
 // skipCondition is the condition given to SkipWhen. It is held by pointer,
@@ -57,10 +56,11 @@ func (s StepNode) SkipWhen(fn func(c *SkipContext) (why string, skip bool)) Step
 //
 // Only a group with nothing beneath it but Observe steps and groups of them
 // may have a condition: [NewPlan] refuses it on a group with an Effect or
-// Ensure step or a gate anywhere beneath it, and on one with a failure
-// handler, its own or a group's beneath it, because a handler is an Effect
-// step. Such a group is never settled, so it runs on every attempt that
-// reaches it, and a condition is what keeps it from doing so. NewPlan also
+// Ensure step or a gate anywhere beneath it. Such a group is never settled,
+// so it runs on every attempt that reaches it, and a condition is what keeps
+// it from doing so. A failure handler, the group's own or one beneath it,
+// does not count: it runs only when its group fails, and a group that is
+// skipped cannot fail, so its handler does not run either. NewPlan also
 // refuses it on the plan's root, with a nil fn, and in or on a
 // [GroupNode.DrainOnStop] group.
 func (g GroupNode) SkipWhen(fn func(c *SkipContext) (why string, skip bool)) GroupNode {
@@ -218,23 +218,8 @@ func (b *builder) skipWhen(parent, n *node, c *skipCondition) {
 	case parent == nil:
 		b.failf(n.path, "the plan's root may not be skipped on a condition")
 	case n.kind == KindGroup && !n.readsOnly():
-		b.failf(n.path, "only a group with nothing beneath it but Observe steps, "+
-			"and no failure handler, may be skipped on a condition")
+		b.failf(n.path, "only a group with nothing beneath it but Observe steps may be skipped on a condition")
 	case n.kind != KindGroup && n.kind != KindObserve:
 		b.failf(n.path, "only an Observe step may be skipped on a condition, not %s", n.kind)
-	}
-}
-
-// readsOnly reports whether n only reads the system: it is an Observe step,
-// or a group with nothing beneath it but Observe steps and no failure
-// handler, its own or a group's beneath it.
-func (n *node) readsOnly() bool {
-	switch n.kind { //nolint:exhaustive // Every other kind changes the system or waits.
-	case KindObserve:
-		return true
-	case KindGroup:
-		return n.handler == nil && !slices.ContainsFunc(n.children, func(c *node) bool { return !c.readsOnly() })
-	default:
-		return false
 	}
 }

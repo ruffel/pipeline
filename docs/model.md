@@ -68,7 +68,7 @@ first row that matches an element decides it:
 | Element                              | The journal says                        | The attempt                                                     |
 | ------------------------------------ | --------------------------------------- | --------------------------------------------------------------- |
 | `Observe` step or group with `SkipWhen` | anything                             | Asks the condition. True: `skipped`, `condition`, Done unchanged |
-| Group                                | Done, with more than `Observe` beneath  | `skipped`, `settled`: nothing beneath it runs, not even `Check` |
+| Group                                | Done, with more than `Observe` beneath (handlers aside) | `skipped`, `settled`: nothing beneath it runs, not even `Check` |
 | Group                                | anything else                           | Starts, and decides each child                                  |
 | `Effect`                             | Done, and has no `Check`, or `ResumeTrust` is given | `skipped`, `earlier-attempt`                                    |
 | `Effect`                             | anything else                           | `Check` if it has one, then `Run` if not done                   |
@@ -80,7 +80,8 @@ first row that matches an element decides it:
 The exceptions:
 
 1. **A group with nothing but `Observe` steps beneath it never settles**, so it
-   runs on every attempt. So does an empty group.
+   runs on every attempt. So does an empty group. Failure handlers do not
+   count, and the same rule says which groups may have `SkipWhen`.
 2. **A skip is replayed.** A step skipped as done gives its `ErrSkipGroup` or
    `ErrSkipRun` again, and a settled group gives again an `ErrSkipRun` from
    inside it.
@@ -205,8 +206,8 @@ freely.
 | `OrderFrom`        |             |                 |                   | !           | !                  |               |            |
 | `CancelOnError`    |             |                 | !                 |             |                    | ✗             |            |
 | `ContinueOnError`  |             |                 |                   |             |                    | ✗             |            |
-| `OnFailure`        |             |                 |                   |             | ✗                  | ✗ !           | ✗          |
-| `RecoverOnFailure` |             |                 |                   |             |                    | ✗ !           | ✗          |
+| `OnFailure`        |             |                 |                   |             | ✗                  | ✗ !           |            |
+| `RecoverOnFailure` |             |                 |                   |             |                    | ✗ !           |            |
 | `DrainOnStop`      |             |                 |                   |             |                    |               | ✗          |
 
 - **`OrderFrom` with a handler:** a group with no usable order fails without
@@ -217,7 +218,8 @@ freely.
   its first failure. Every step in it needs a `Timeout`. It holds no gate, no
   handler, no `SkipWhen` and no other `DrainOnStop` group.
 - **`SkipWhen`** is for an `Observe` step, or a group with nothing beneath it
-  but those and no handler at any depth.
+  but those: one that never settles. A failure handler, on the group or
+  beneath it, does not count; a skipped group cannot fail, so it does not run.
 - **The root** may not have `OrderFrom`, `DrainOnStop` or `SkipWhen`.
 - **A step:** `Observe` may have no `Check`, `Undo`, `Irreversible` or
   `NoUndo`. `Irreversible`, `NoUndo` and an `Undo` exclude each other, and

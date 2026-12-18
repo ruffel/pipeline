@@ -384,15 +384,26 @@ func (p *Plan) version() int {
 	return version
 }
 
-// canSettle reports whether n has an Effect, Ensure or Gate step beneath it.
-// A group of only Observe steps has nothing to finish, so it runs on every
-// attempt.
-func (n *node) canSettle() bool {
-	if n.kind == KindEffect || n.kind == KindEnsure || n.kind == KindGate {
+// readsOnly reports whether n only reads the system: it is an Observe step,
+// or a group with nothing beneath it but Observe steps and groups of them,
+// or nothing at all. It is the one rule for two things. Such a group has
+// nothing to finish, so it is never settled and runs on every attempt that
+// reaches it; and only such a group may be skipped on a condition, which is
+// what keeps it from doing so.
+//
+// A failure handler does not count, a group's own or one beneath it. It runs
+// only when its group fails, and is no part of the group's work: a group
+// that passed is settled by what its children did, and a group that a
+// condition skips cannot fail, so its handler has nothing to handle.
+func (n *node) readsOnly() bool {
+	switch n.kind { //nolint:exhaustive // Every other kind changes the system or waits.
+	case KindObserve:
 		return true
+	case KindGroup:
+		return !slices.ContainsFunc(n.children, func(c *node) bool { return !c.readsOnly() })
+	default:
+		return false
 	}
-
-	return slices.ContainsFunc(n.children, (*node).canSettle)
 }
 
 // builder turns elements into nodes, collecting every validation error.
