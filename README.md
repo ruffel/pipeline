@@ -1617,7 +1617,8 @@ Any process can read the journal while a run writes it:
   `tail -f`. A viewer sees exactly what the runner's own observers saw. It
   returns the `State` as it read it, so a viewer can exit with the run's
   outcome. A viewer that joins late can skip the old output, and a launcher
-  that starts a run elsewhere can follow that one attempt by its run ID: see
+  that starts a run elsewhere can follow the attempt it starts, the next
+  after where the journal ended: see
   [Following a run](./docs/reference.md#following-a-run).
 - **`Inspect`** replays it into a `State`: every attempt, and where each
   element stands.
@@ -1627,7 +1628,7 @@ When there is no journal file at the path, `Inspect`, `ReadEvents` and
 too, while a journal that exists and is empty, as `OpenJournal` leaves one,
 is an empty `State` with no attempts. `OpenExistingJournal`, for a writer
 that has nothing to do without a journal, returns such an error too, and
-creates nothing. `Follow` with `KeepFollowing` or `Run` waits for the
+creates nothing. `Follow` with `KeepFollowing` or `Next` waits for the
 journal to appear instead. `Approve` and `RequestStop` return
 `ErrNotRunning` either way, matching `ErrNoJournal` too when there is no
 journal.

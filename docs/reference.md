@@ -780,28 +780,57 @@ opts := pipeline.FollowOptions{
 `Follow` returns when the journal's latest attempt has ended and no process
 holds the journal, or with `ErrRunnerGone` when its runner died without
 ending it. `KeepFollowing` waits for the next attempt instead, until the
-context is done. `Run` follows one attempt, by its run ID, in place of the
-latest:
+context is done. `Next` follows one attempt in place of the latest: the
+first to start after `After`, the one whose `run.started` is the first with
+a sequence number greater than `After`.
 
-- **It is for a launcher** that starts a run in another process and attaches
-  at once. Without `Run`, `Follow` can find the attempt before, which has
+It is for a launcher that starts a run in another process and follows it.
+The launcher can't know the attempt's run ID, as the run draws it, so it
+notes where the journal ends before it starts the run, and follows the
+attempt that starts after that:
+
+```go
+// Where the journal ends: zero when there is none yet.
+var after int64
+
+st, err := pipeline.Inspect(journal)
+
+switch {
+case err == nil:
+	after = st.LastSeq
+case !errors.Is(err, pipeline.ErrNoJournal):
+	return err
+}
+
+// Start the run in its own process, then follow what it writes.
+st, err = pipeline.Follow(ctx, journal, pipeline.FollowOptions{After: after, Next: true}, view)
+```
+
+- **Without `Next`,** `Follow` can find the attempt before, which has
   finished, before the new runner has taken the journal, and return with it.
+- **The attempt is the first to start after `After`,** a rollback as much as
+  a run, whichever process started it. With `After` zero it is the journal's
+  first attempt. An attempt that started before `After` is not the next one,
+  even if it never finished: `Follow` passes over it.
 - **`Follow` waits for the attempt to start,** and for the journal file to
   appear, however long that takes. It can't tell an attempt yet to start from
   one that never will: a run refused before it starts, with
   `ErrJournalBusy` or `ErrPlanChanged` say, writes nothing. Bound the wait
   with the context. Once the run's process has exited, `Inspect` says
-  whether the attempt is in the journal: if it isn't, it never will be, and
-  if it is, `Follow` returns of itself once it has read it.
+  whether the attempt is in the journal: if it shows no more attempts than
+  before the run was started, none will start, and if it does, `Follow`
+  returns of itself once it has read it.
 - **It returns at the attempt's `run.finished`,** and reads no further, even
   while the runner holds the journal or later attempts follow. The attempt
   is the last of the returned state's `Attempts`, and its `LastSeq` is the
   `run.finished`'s.
 - **The observers get that attempt's events alone,** as its runner's
-  observers did. A run gives its observers one attempt, and a view built for
-  one would otherwise draw the attempts before it too. `After`, `History`
-  and `HistoryInclude` apply to the attempt's events as to any, so a viewer
-  that attaches late still gets what the attempt wrote before. The returned
+  observers did, and nothing of an earlier attempt, even what it wrote after
+  `After`. A run gives its observers one attempt, and a view built for one
+  would otherwise draw the attempts before it too. `History` and
+  `HistoryInclude` apply to the attempt's events as to any, so a viewer that
+  attaches late still gets what the attempt wrote before, or its lifecycle.
+  `After` leaves none of them out: they all come after it. The returned
   state counts every event read, of every attempt.
 - **`ErrRunnerGone`** comes when the attempt has started and not finished,
   and no process holds the journal, or another attempt has started since:
