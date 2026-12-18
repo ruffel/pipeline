@@ -3,23 +3,30 @@
 The rules in full, for what the [README](../README.md) introduces. The
 examples build on the plan in [Bigger plans](../README.md#bigger-plans).
 [The run model](./model.md) has them in one place: states, tables and what may combine.
+[Recipes](./recipes.md) has steps and wrappers built from these rules, such as
+a step that runs a command with invoke.
 
 - [Resume rules](#resume-rules)
 - [Rollback rules](#rollback-rules)
 - [What a step can do](#what-a-step-can-do)
+- [Conditions that skip a check](#conditions-that-skip-a-check)
 - [Classifying errors](#classifying-errors)
 - [A step left standing](#a-step-left-standing)
 - [Typed recorded values and inputs](#typed-recorded-values-and-inputs)
 - [An order decided during the run](#an-order-decided-during-the-run)
 - [A group that finishes before a stop](#a-group-that-finishes-before-a-stop)
 - [Stopping after an element](#stopping-after-an-element)
+- [Changing an input](#changing-an-input)
 - [Keeping an incompatible build out](#keeping-an-incompatible-build-out)
 - [A status command](#a-status-command)
 - [Following a run](#following-a-run)
+- [Reading a journal from another process](#reading-a-journal-from-another-process)
 - [Observers that deliver later](#observers-that-deliver-later)
 - [Logging a run through slog](#logging-a-run-through-slog)
 - [Testing what a step reads](#testing-what-a-step-reads)
 - [Testing an Undo](#testing-an-undo)
+- [Testing a step against crashes](#testing-a-step-against-crashes)
+- [What a simulated crash finds](#what-a-simulated-crash-finds)
 - [Golden files of a journal](#golden-files-of-a-journal)
 - [Answering a gate from a terminal](#answering-a-gate-from-a-terminal)
 
@@ -356,7 +363,28 @@ The `StepContext` is the step's way into the run:
   so a wait as long as the timeout times out. A `d` of zero or less does not
   wait. Waiting with `time.Sleep` or `time.After` instead is on the real
   clock, which a test's clock does not move. There is no `Poll`: a loop
-  around `Sleep` says how often to look, for how long, and what to report.
+  around `Sleep` says how often to look, for how long, and what to report,
+  such as this one, which `Timeout` bounds:
+
+  ```go
+  // waitHealthy asks the app whether it is healthy every five seconds, until it
+  // is or the step's Timeout ends the wait.
+  func waitHealthy(ctx context.Context, sc *pipeline.StepContext, a *app) error {
+  	for {
+  		healthy, err := a.healthy(ctx)
+  		if err != nil || healthy {
+  			return err
+  		}
+
+  		sc.Info("not healthy yet")
+
+  		if err := sc.Sleep(ctx, 5*time.Second); err != nil {
+  			return err
+  		}
+  	}
+  }
+  ```
+
 - `Logger` returns a `*slog.Logger` to give a library that logs. Its records
   are the step's messages, written as `Info` and `Warn` write theirs, and as
   best-effort: Debug is dropped, Info is an `info` message, and Warn and
@@ -374,6 +402,11 @@ The `StepContext` is the step's way into the run:
   `ErrUnknownPath`, never a value not recorded yet. `RecordOnce` stores one
   only if the step has none under that key yet, for a value that must be the
   first one seen, such as what a setting was before the step changed it.
+  Everything one step records in one attempt may come to `MaxRecordBytes`,
+  64 KiB: counted together and not for each key, over every try of the step,
+  and a key recorded again is counted again. A `Record` that would go past it
+  returns an error and stores nothing. Record where a large result is kept,
+  not the result.
   A `Record[T]` declares a key, its owner and its type once; see
   [Typed recorded values and inputs](#typed-recorded-values-and-inputs).
 - `Item` records a result for one target of a step that fans out, such as one
@@ -465,368 +498,82 @@ JSON, where a `Secret` is `null`, as it is in the journal, and the text
 handler prints it with fmt. A nil `*Secret` is written as `<nil>` by a step's
 `Logger`, and as a "LogValue panicked" message by slog's own handlers.
 
+## Conditions that skip a check
+
+`SkipWhen` gives an `Observe` step, or a group, a condition that skips it, as
+[Prechecks on a resume](../README.md#prechecks-on-a-resume) shows.
+
+Only an `Observe` step, or a group of nothing but those, can have a
+condition: a step that changes the system would be left undone with nothing
+to say so. A failure handler on the group does not count, since a skipped
+group cannot fail, so the handler does not run. `NewPlan` refuses one
+anywhere else, and in a `DrainOnStop` group. A condition is code, not part of the plan's shape, so a
+fixed build can add one and resume a journal that is stuck on its checks.
+For an `Ensure` or `Effect` step that is wrong to run once a later step has
+started, a wrapper can leave its earlier work standing instead: see
+[A step left standing](./recipes.md#a-step-left-standing).
+
 ## Classifying errors
 
-A tool often knows what an error means better than the code that returned
-it: that a refused connection, a dial that timed out or a broken SSH session
-means the node can't be reached. One wrapper, put around every step, can say
-so in the journal, as the error's code and details, with no event of the
-tool's own and nothing to rebuild from one on a resume. It leaves alone an
-error that already has a code, and keeps `errors.Is` and `errors.As` working:
-
-```go
-// A Class is what a classifier makes of an error: a stable code, and details
-// for an operator.
-type Class struct {
-	Code    string
-	Details any
-}
-
-// A Classifier returns the class of an error it recognises, anywhere in the
-// error's chain.
-type Classifier func(err error) (Class, bool)
-
-// Classifiers are a tool's classifiers, asked in order: the first that
-// recognises an error gives its class.
-type Classifiers []Classifier
-
-// Classify returns err with the class the first classifier that recognises
-// it gives, or err as it is: nil, an error with a code of its own, one that
-// no classifier recognises, and one that came once ctx had ended. That last
-// is the step's own Timeout, or a cancel, which the journal records as such:
-// not something the node did.
-func (cs Classifiers) Classify(ctx context.Context, err error) error {
-	if err == nil || ctx.Err() != nil || hasCode(err) {
-		return err
-	}
-
-	for _, c := range cs {
-		if class, ok := c(err); ok {
-			return &classifiedError{err: err, class: class}
-		}
-	}
-
-	return err
-}
-
-// Step wraps inner so that an error from its Run, Check or Undo is
-// classified.
-func (cs Classifiers) Step(inner pipeline.Step) pipeline.Step {
-	run := func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
-		return cs.Classify(ctx, next(ctx, sc))
-	}
-
-	return pipeline.WrapWith(inner, pipeline.StepHooks{
-		Run: run,
-		Check: func(ctx context.Context, sc *pipeline.StepContext,
-			next func(context.Context, *pipeline.StepContext) (bool, error),
-		) (bool, error) {
-			done, err := next(ctx, sc)
-
-			return done, cs.Classify(ctx, err)
-		},
-		Undo: run,
-	})
-}
-
-// Effect is pipeline.Effect, with the step wrapped. Build every step of a
-// plan, failure handlers included, with Effect, Ensure and Observe.
-func (cs Classifiers) Effect(name string, step pipeline.Step) pipeline.StepNode {
-	return pipeline.Effect(name, cs.Step(step))
-}
-
-// Ensure is pipeline.Ensure, with the step wrapped.
-func (cs Classifiers) Ensure(name string, step pipeline.Step) pipeline.StepNode {
-	return pipeline.Ensure(name, cs.Step(step))
-}
-
-// Observe is pipeline.Observe, with the step wrapped.
-func (cs Classifiers) Observe(name string, step pipeline.Step) pipeline.StepNode {
-	return pipeline.Observe(name, cs.Step(step))
-}
-
-// classifiedError is an error with the code and details of its class. It
-// unwraps, so errors.Is and errors.As find what it wraps.
-type classifiedError struct {
-	err   error
-	class Class
-}
-
-func (e *classifiedError) Error() string     { return e.err.Error() }
-func (e *classifiedError) Unwrap() error     { return e.err }
-func (e *classifiedError) ErrorCode() string { return e.class.Code }
-func (e *classifiedError) ErrorDetails() any { return e.class.Details }
-
-// hasCode reports whether err already has a code: a step's own code is more
-// precise than a class.
-func hasCode(err error) bool {
-	var c pipeline.ErrorCoder
-
-	return errors.As(err, &c) && c.ErrorCode() != ""
-}
-```
-
-A classifier is a function of the tool's own, and a plan is built with the
-wrapper's `Effect`, `Ensure` and `Observe`. A step that fans out classifies
-each target's error in its own call to `Items.Add`:
-
-```go
-// unreachable classifies a connection that was refused or timed out, and a
-// call that ran out of time of its own, as a node that can't be reached.
-func unreachable(err error) (Class, bool) {
-	hint := "check that the node is up and that its port is open to this host"
-
-	var op *net.OpError
-	if errors.As(err, &op) && op.Op == "dial" {
-		d := nodeDetails{Hint: hint}
-		if op.Addr != nil {
-			d.Addr = op.Addr.String()
-		}
-
-		return Class{Code: "NODE_UNREACHABLE", Details: d}, true
-	}
-
-	if errors.Is(err, context.DeadlineExceeded) {
-		return Class{Code: "NODE_UNREACHABLE", Details: nodeDetails{Hint: hint}}, true
-	}
-
-	return Class{}, false
-}
-```
-
-`transport`, not shown, gives invoke's `*invoke.TransportError`, a session
-that broke before its command started, the code `TRANSPORT_FAILED`.
-
-```go
-// classifiers are the tool's, most precise first.
-var classifiers = Classifiers{unreachable, transport}
-
-// restartAll restarts the app on every host, and gives each host that
-// failed the class of its error.
-func restartAll(cs Classifiers, hosts []string, restart func(context.Context, string) error) pipeline.StepFunc {
-	return func(ctx context.Context, sc *pipeline.StepContext) error {
-		items := sc.NewItems(hosts...)
-
-		for _, host := range hosts {
-			items.Add(host, cs.Classify(ctx, restart(ctx, host)), "restarted")
-		}
-
-		return items.Err()
-	}
-}
-
-// newPlan migrates the database and restarts the app on every host, with
-// every step's errors classified.
-func newPlan(f *fleet) (*pipeline.Plan, error) {
-	return pipeline.NewPlan("deploy",
-		classifiers.Effect("migrate", f.migrate()),
-		classifiers.Effect("restart", restartAll(classifiers, f.hosts, f.restart)),
-	)
-}
-```
-
-- **The class is recorded as the error's own.** A step's failure, an
-  `Undo`'s, a `Check`'s and a failed item's are recorded with the code and
-  details in `ErrorInfo.Code` and `ErrorInfo.Details`, with the limits,
-  redaction and dropped-code warnings of any `ErrorCoder` and
-  `ErrorDetailer`: see [What a step can do](#what-a-step-can-do).
-  `DescribeState` shows the code, and `NewSlogObserver` logs it as
-  `error_code`. Nothing on a resume or in a viewer needs to know the
-  classifiers.
-- **An error with a code of its own keeps it.** The step knew more than a
-  classifier can. A class is the outermost layer of the error, so were it
-  given to such an error, its code would win.
-- **A step's own `Timeout`, and a cancel, are left as they are.** The step
-  returns `context.DeadlineExceeded` or `context.Canceled` once its context
-  has ended, and the journal records that as a timeout or a cancel. A
-  classifier that matches `context.DeadlineExceeded`, as `unreachable` does,
-  would otherwise call the step's own timeout an unreachable node. A call's
-  own deadline, inside a context that has not ended, is classified.
-- **Every step has to be built with the wrapper.** A plan's elements can't be
-  changed once built, so wrap each step where it is made: with the wrapper's
-  `Effect`, `Ensure` and `Observe`, or `Step` around a step given to
-  `OnFailure` or `RecoverOnFailure`. `WrapWith` adds no method a step hasn't
-  got, so wrapping changes nothing `Describe`, the plan's fingerprint or a
-  rollback sees. Gates are not steps, and are not classified.
-- **A failed item is classified by the step,** in its call to `Items.Add`:
-  only the step has the target's own error. `Items.Err` joins the items'
-  errors, each wrapped with its target's ID, so the step's own failure has
-  the code of the first failed item that has one, and the wrapper leaves it
-  alone.
-- **`errors.Is` and `errors.As` still find what the class wraps**, through
-  the step's error and the run's, as they do through `Permanent`. A skip
-  that a classifier matches is still a skip: the class wraps the one error.
-
-The code is compiled and tested in
-[examples/internal/readme/classify](../examples/internal/readme/classify).
+A wrapper around every step can give each step's error a code and details
+from the tool's own classifiers, such as `NODE_UNREACHABLE` for a refused
+connection. It is a recipe now: see
+[Classifying errors](./recipes.md#classifying-errors).
 
 ## A step left standing
 
-An `Ensure` step runs on every attempt until its group passes, and an
-`Effect` step is run until it passes. Some are right to run on every attempt only
-until a later step has started, and wrong after: a highstate whose states
-name the previous version is right before `finalise` archives that version,
-and fails, or does harm, once it has. A resume after a failure past
-`finalise` would run it again. `SkipWhen` is for this, but only on `Observe`
-steps. A wrapper can do it for an `Ensure` or `Effect` step:
-
-```go
-// standing wraps inner so that, once stands says so, it does not run. Its
-// Check says why, records the attempt it first stood in, and finds the work
-// done, so the step is recorded as done with its earlier work left as it
-// is: its Run is not called, and whether an earlier attempt called it stays
-// as that attempt left it. Until then, inner runs as it is. An error from
-// stands fails the step, which then does nothing.
-//
-// WrapWith adds no Check, so a step without one is left standing by its Run
-// instead, which does the same and returns nil: the step passes, and its
-// Run counts as called.
-func standing(inner pipeline.Step, stands func(sc *pipeline.StepContext) (why string, ok bool, err error)) pipeline.Step {
-	stand := func(sc *pipeline.StepContext, why string) error {
-		sc.Info("left standing: " + why)
-
-		_, err := sc.RecordOnce("standing-since", sc.Attempt())
-
-		return err
-	}
-
-	return pipeline.WrapWith(inner, pipeline.StepHooks{
-		Check: func(ctx context.Context, sc *pipeline.StepContext,
-			next func(context.Context, *pipeline.StepContext) (bool, error),
-		) (bool, error) {
-			why, ok, err := stands(sc)
-			if err != nil {
-				return false, err
-			}
-
-			if !ok {
-				return next(ctx, sc)
-			}
-
-			return true, stand(sc, why) // Done, so Run is not called.
-		},
-		Run: func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
-			why, ok, err := stands(sc)
-			if err != nil {
-				return err
-			}
-
-			if !ok {
-				return next(ctx, sc)
-			}
-
-			return stand(sc, why)
-		},
-	})
-}
-
-// finaliseBegun leaves a step standing once an earlier attempt has reached
-// finalise, which archives the previous version.
-func finaliseBegun(sc *pipeline.StepContext) (string, bool, error) {
-	if sc.Prior("upgrade/finalise").Status == pipeline.StatusNotReached {
-		return "", false, nil
-	}
-
-	return "finalise has begun, and the states name the version it archives", true, nil
-}
-
-// newPlan applies the node's states, finalises the upgrade and verifies it.
-// The highstate runs on every attempt until finalise has begun.
-func newPlan(n *node) (*pipeline.Plan, error) {
-	return pipeline.NewPlan("upgrade",
-		pipeline.Ensure("highstate", standing(n.highstate(), finaliseBegun)),
-		pipeline.Effect("finalise", pipeline.StepFunc(n.finalise)),
-		pipeline.Observe("verify", pipeline.StepFunc(n.verify)),
-	)
-}
-```
-
-The first attempt applies the states, finalises and fails to verify. The
-resume finds `finalise` reached, writes `left standing: finalise has begun,
-…` at `upgrade/highstate`, records `standing-since` as 2, and records the
-step as `skipped`, with reason `done`, without calling the highstate's
-`Check` or its `Run`.
-
-- **`Prior` reads nothing in a forced attempt**, so under `Force` the
-  condition above lets the step run. Key it on a value the later step
-  records instead, which a forced attempt keeps, and which a rollback that
-  undoes the later step forgets with it:
-
-  ```go
-  // archivedBefore leaves a step standing once finalise has recorded the
-  // version it archived, in any attempt, a forced one included.
-  func archivedBefore(sc *pipeline.StepContext) (string, bool, error) {
-  	var version string
-
-  	ok, err := sc.Recorded("upgrade/finalise", "archived", &version)
-  	if err != nil || !ok {
-  		return "", false, err
-  	}
-
-  	return "finalise has archived " + version + ", which the states name", true, nil
-  }
-  ```
-
-  A value is recorded when the step records it, not when it starts, so
-  record it before the work it stands for.
-- **The step is done, not run.** The wrapper's `Check` finds it done, as a
-  `Check` that finds the work already in place does: the step is
-  `skipped`, with reason `done`, or `passed`, with reason `recovered`, when
-  an earlier attempt called its `Run` and did not finish it. `Done` is set,
-  and `Run` is not called, so the attempt writes no `step.running` and
-  `RunCalled` stays as the earlier attempts left it. A rollback calls the
-  step's `Undo` only if one of them called its `Run`, and an `Irreversible`
-  step passes its point of no return only then: a step whose `Check` found
-  its work in place, and that later stood, is left alone. The message is
-  best-effort, as every message is; `standing-since` is durable, for a
-  status command to read with `State.Value`.
-- **A step without a `Check` stands in its `Run`.** `WrapWith` adds no
-  method the inner step hasn't got, so the `Check` hook is never called for
-  it, and the `Run` hook leaves it standing instead: the step is `passed`,
-  and its `Run` counts as called. A rollback reaches it and calls its
-  `Undo`, and an `Irreversible` step passes its point of no return. That is
-  right when an earlier attempt ran it, which is the only way an earlier
-  attempt can have finished a step with no `Check`. Where the step might first be reached after the
-  later one has started, such as one a change of plan added, give it a
-  `Check`. On an `Ensure` step, which is run on every attempt anyway, one
-  that always returns false changes nothing but what `Describe` shows; on
-  an `Effect` step it must find the work done, as an `Effect` step with a
-  `Check` is checked again, not trusted, once an earlier attempt finished
-  it. Or have the condition also ask `sc.Prior(sc.Path()).RunCalled`.
-
-What it does not give, against `SkipWhen`:
-
-- **No reason of its own.** The journal records the step as done, with
-  reason `done`, not `condition`, as if its `Check` had found the work in
-  place, and `DescribeState` shows it so. Only the message and the recorded
-  value say it stood.
-- **No mark in `Describe`**, which shows no `conditional` against the step,
-  and none in the journal's plan, which has no `skipWhen` for it. Nothing
-  before the run says the step can stand.
-- **The step starts.** It has a `step.started`, and its `Timeout` and
-  `Tries` apply to the `Check` that asks the condition, which `SkipWhen`
-  asks before the step starts.
-
-Prefer `SkipWhen` wherever it is allowed: on an `Observe` step, and on a
-group of nothing but those. There, the journal, `Describe` and
-`DescribeState` all say what happened, and the next attempt asks again with
-`Done` left as it was. The wrapper is for an `Ensure` or `Effect` step, which
-`SkipWhen` refuses because a skipped change would be left undone with
-nothing to say so: the wrapper says so, in a message and a recorded value,
-and the step is done on the tool's word that its earlier work stands.
-
-The code is compiled and tested in
-[examples/internal/readme/standing](../examples/internal/readme/standing).
+A wrapper can keep an `Ensure` or `Effect` step from running once a later
+step has started, where `SkipWhen` is not allowed. It is a recipe now: see
+[A step left standing](./recipes.md#a-step-left-standing).
 
 ## Typed recorded values and inputs
 
 A recorded value is read and written by its key, and a value of another step
 by that step's path too, in every `Check`, `Run` and `Undo` that uses it, and
 in status commands and tests. A `Record[T]` says them once, with the value's
-type:
+type. Here the backup step of [Bigger plans](../README.md#bigger-plans) stores the
+archive's path, the restore step loads it, and a status command reads it from
+the journal:
 
 ```go
+// archive is where the backup step put its archive: declared once, with its
+// type, for every step and command that stores or reads it.
 var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
+
+func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
+	path := filepath.Join(b.dir, "upgrade.tar")
+	if err := archive.Store(sc, path); err != nil {
+		return err
+	}
+
+	return b.archive(ctx, path)
+}
+
+func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
+	path, found, err := archive.Load(sc)
+	if err != nil {
+		return err
+	}
+
+	if !found {
+		return errors.New("no backup was recorded")
+	}
+
+	return r.restore(ctx, path)
+}
+
+// lastArchive is a status command's: it reads the same Record from the
+// journal.
+func lastArchive(journal string) (string, error) {
+	st, err := pipeline.Inspect(journal)
+	if err != nil {
+		return "", err
+	}
+
+	path, _, err := archive.FromState(st)
+
+	return path, err
+}
 ```
 
 - **`Step` is the owner.** Only the step at that path stores the value:
@@ -1039,6 +786,41 @@ stop counts, so one made after the run stopped after the element changes
 nothing; a cancel outranks it, so `StoppedAfter` is false for a run asked to
 cancel as it stopped.
 
+## Changing an input
+
+The usual fix after a failed run is to correct one input and run again.
+`WithNewInputs` accepts any change, but work already done under the old
+inputs is not done again for it. A change is safe if nothing has used the
+input yet, and `WithInputConsumers`, given to `Run` beside `WithInputs`, says
+what uses what:
+
+```go
+pipeline.WithInputConsumers(map[string][]string{
+	"/hosts/0": {"install/node1"},
+	"/hosts/1": {"install/node2"},
+	"/edition": {"install/activate"},
+})
+```
+
+A field is named by its JSON pointer into the encoded inputs: `/hosts/1` is
+the second of `Hosts`, by its `json` tag, and the step built from it is
+`install/node2`. A pointer covers everything beneath it, so `/hosts` would
+cover every host. On resume, a changed field is accepted if none of its
+consumers has started, and the attempt records which fields changed. If a
+consumer has started, or the field has no consumer declared, `Run` returns
+an `*InputChangeError`, which matches `ErrInputsChanged` and lists each
+field, its old and new value, and the step that used it. A group counts as
+started once anything in it has. For a rule that isn't a list of paths,
+`WithInputChange` takes a function that is given the change and the
+journal's state.
+
+A `Secret` is not compared, so a resume can be given a new password.
+
+A later build of a tool can keep every path and still read what an earlier
+one recorded differently.
+[Keeping an incompatible build out](#keeping-an-incompatible-build-out)
+shows how a tool refuses such a journal.
+
 ## Keeping an incompatible build out
 
 A plan's fingerprint is its shape. A later build can keep every path and
@@ -1132,6 +914,29 @@ next: run resumes it, or rollback undoes it
 It has no times in it, so the same journal always gives the same text, and a
 test can compare it. A state with no attempts gives `nothing has run yet`.
 
+Four of the statuses an element can have, as
+[Reading the status](../README.md#reading-the-status) lists them, are easy to
+misread:
+
+- **`started` is not the same as running.** When `State.Live` is true, a
+  process has the journal open and is working on it. When it is false, the
+  process that started the element died part-way, and the next `Run` picks it
+  up. The same goes for an attempt whose `Outcome` is empty.
+- **`skipped` usually means done.** The reasons `done`, `earlier-attempt` and
+  `settled` say the work was already complete, and `condition` that a
+  `SkipWhen` condition skipped a check. Any other reason says the run or the
+  group ended before the element was reached. `ElementState.Done` gives the
+  answer either way.
+- **`stopped` is not always clean.** A group is `stopped` when a stop kept
+  some of its children from starting and none of those that ran failed, and
+  a gate when a stop ended its wait. The plan's root has the run's outcome
+  instead, which is `stopped` whenever the stop kept anything from starting,
+  even with a failed child beneath it. `StoppedCleanly` tells the two apart.
+- **`not-reached` after a rollback means undone.** A step that a rollback
+  undoes goes back to `not-reached`, ready to run again. A step whose `Undo`
+  failed keeps its status and has an `UndoError`, and a group around work that
+  could not be undone reads `started`.
+
 A status or approve command that wants more than the text reads the same
 `State`:
 
@@ -1183,6 +988,27 @@ A status or approve command that wants more than the text reads the same
 `DescribeSpec(*st.Plan)` draws the plan alone, from the spec the journal
 keeps, for a tool that has the journal but not the steps.
 `DescribeSpec(p.Spec())` is `Describe(p)`.
+
+A run that passed may still have something to say. `State.Warnings()` lists
+what its steps recorded as wrong without failing, with `RecordWarning` or as
+items with the status `warned`, so a tool can exit differently for a run that
+passed with warnings. A step that an earlier attempt finished with a warning
+still has it after the attempts that skipped it, what a try that failed
+recorded goes once the next try calls `Run`, and what a step's `Undo`
+recorded still stands after the rollback that undid it. The plain and terminal
+observers list the warnings recorded in the attempt they show, after its
+outcome; `State.Warnings()` has those of earlier attempts as well.
+
+`Inspect` gives the state. A tool that wants the events too, for a report or to
+show the messages and output that the state does not keep, calls
+`ReadEvents(path)`: it returns every event with the state they replay to, from
+one reading of the journal, whether or not a run is still writing it.
+
+A rollback that passed has undone each step that ran and has an `Undo`, and
+put each `NoUndo` step that ran back at never started. A step that ran with
+no `Undo`, and is not marked, keeps its outcome: `DescribeState`'s "it is
+undone" is not true of it, and `Run` skips it if it is an `Effect` that
+passed and has no `Check`.
 
 ## Following a run
 
@@ -1307,6 +1133,46 @@ st, err = pipeline.Follow(ctx, journal, pipeline.FollowOptions{
   for one that has finished.
 - **`Seq` is read from every journal,** those written before it was added
   among them: every event has always had its sequence number.
+
+## Reading a journal from another process
+
+[Watching and controlling from elsewhere](../README.md#watching-and-controlling-from-elsewhere)
+introduces `Follow`, `Inspect`, `Approve` and `RequestStop`. This section
+has what goes around them.
+
+When there is no journal file at the path, `Inspect`, `ReadEvents` and
+`Follow` return an error that matches `ErrNoJournal`, and `fs.ErrNotExist`
+too, while a journal that exists and is empty, as `OpenJournal` leaves one,
+is an empty `State` with no attempts. `OpenExistingJournal`, for a writer
+that has nothing to do without a journal, returns such an error too, and
+creates nothing. `Follow` with `KeepFollowing` or `Next` waits for the
+journal to appear instead. `Approve` and `RequestStop` return
+`ErrNotRunning` either way, matching `ErrNoJournal` too when there is no
+journal.
+
+A viewer often needs something the plan does not say before any step has
+reported, such as the layout of the cluster it is to draw. `WithRunData` records
+such data with the attempt, and each of `State.Attempts` has it as `Data`. It is
+the attempt's own: unlike the inputs it binds nothing, and a later attempt may
+be given other data, or none.
+
+`Approve` and `RequestStop` leave their requests in a directory that `Run`
+makes beside the journal, named after it with `.control` added, and return
+once the journal shows the run acted on them. The run removes the directory as
+it ends, if nothing is left in it.
+
+The journal and that directory belong to the user who started the run, and
+only that user can read or write them. Viewers and approvers run as the same
+user. A journal has one writer at a time: a second `OpenJournal` fails with
+`ErrJournalBusy`, and the error names the process that last wrote to it.
+
+That lock is the journal's and no more. It is held while the journal is open,
+not between attempts, so it reserves nothing for whoever ran the operation
+last. It knows nothing of the system being worked on: two journals are two
+operations, and nothing here keeps them off the same nodes. And it is a lock
+on a file, between processes on one machine: whether it holds between machines
+that share the file depends on the filesystem, and is not to be relied on. A
+tool that needs any of these takes a lock of its own.
 
 ## Observers that deliver later
 
@@ -1433,6 +1299,60 @@ rolls back again, which has to pass. It also crashes the run just after
 that was cut off. As with `CheckIdempotent`, check the system's final state
 in a `t.Cleanup` that the first function registers.
 
+## Testing a step against crashes
+
+`pipelinetest.CheckIdempotent` tests the
+[first rule of a step](../README.md#rules-for-a-step). It
+crashes the step after every event it writes, resumes it, and fails if the
+resumed run does not pass. Give it a function that makes a fresh system, and
+one that builds the step on it. The first registers a `t.Cleanup` that checks
+the system's final state, once for each crash:
+
+```go
+func TestFile_SurvivesACrash(t *testing.T) {
+	t.Parallel()
+
+	pipelinetest.CheckIdempotent(t, func(t *testing.T) string {
+		t.Helper()
+
+		dir := t.TempDir()
+
+		// Once the resumed run has passed, the file is as it should be.
+		t.Cleanup(func() {
+			if got, _ := os.ReadFile(filepath.Join(dir, "index.html")); string(got) != "<h1>hello</h1>\n" {
+				t.Errorf("index.html holds %q", got)
+			}
+		})
+
+		return dir
+	}, func(dir string) pipeline.StepNode {
+		return pipeline.Effect("index.html", file{filepath.Join(dir, "index.html"), "<h1>hello</h1>\n"})
+	})
+}
+```
+
+This tests the `file` step of the README's tool, in
+[examples/internal/readme/tool](../examples/internal/readme/tool/main_test.go).
+
+## What a simulated crash finds
+
+A simulated crash is a journal that refuses every write after a chosen event.
+That finds the hazard that matters most, a step that changed the system with
+nothing recorded. It is not a process dying:
+
+- **The crash points are the run's writes to the journal.** A step that
+  changes the system in several stages, with nothing written between them, is
+  crashed before the first and after the last, never between two. Have it
+  `Record` what it is about to do, or make the fake system fail at that stage.
+- **A resumed run that passes has only passed.** A step that does its work
+  twice without an error passes too. That is what the final-state check is
+  for: how many times, and what is there.
+- **Nothing is killed, and no disk is involved.** The step's code runs on to
+  its next write, which fails, and the journal is in memory. A test that kills
+  a child process working on a file journal covers what these can't: this
+  module's `TestResume_AProcessKilledAroundItsEffect` is one to copy. Even
+  that is not a power cut, which leaves only what was synced.
+
 ## Golden files of a journal
 
 An observer, a status command or a report is tested by what it makes of a
@@ -1457,6 +1377,36 @@ copied from a run or written by a test, and hold the text to a golden file:
   `testdata/<name>.golden`, byte for byte, and fails the test with a line
   diff, `-want +got`, if they differ or the file is missing. The name may
   have slashes, but may not leave `testdata`.
+
+Here a run of the README's publish tool and its rollback are held to what
+the plain view showed and what its `status` command says:
+
+```go
+func TestPublish_ShowsARecordedJournal(t *testing.T) {
+	t.Parallel()
+
+	events := pipelinetest.ReadJournal(t, "testdata/site.jsonl")
+
+	// What the plain view showed of each attempt: a run, then a rollback.
+	var view bytes.Buffer
+	for _, attempt := range pipeline.SplitAttempts(events) {
+		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&view))
+	}
+
+	pipelinetest.Golden(t, "view", view.Bytes())
+
+	// What the status command says of the journal.
+	st, err := pipeline.Replay(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pipelinetest.Golden(t, "status", []byte(pipeline.DescribeState(st)))
+}
+```
+
+The test is in
+[examples/internal/readme/tool](../examples/internal/readme/tool/main_test.go).
 
 With `PIPELINETEST_UPDATE` set to a true value, `Golden` writes what the test
 got instead, making the directories it needs, and leaves a file that already

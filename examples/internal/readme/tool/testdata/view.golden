@@ -1,15 +1,12 @@
 ▶ publish
     │ style.css: [INFO] writing style.css
-  ✓ style.css
-  ⏸ go-live — Publish index.html?
-  ▶ go-live approved by publish approve (control)
-  ✓ go-live (1.251s)
+  ✓ style.css (1ms)
     │ index.html: [INFO] writing index.html
   ✓ index.html
-✓ publish passed (1.253s)
+✓ publish passed (2ms)
 ▶ publish (rollback)
     │ index.html: [INFO] removing index.html
   ↶ index.html undone
     │ style.css: [INFO] removing style.css
   ↶ style.css undone
-✓ publish rolled back (1ms)
+✓ publish rolled back
