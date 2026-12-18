@@ -6,7 +6,7 @@ What each release changes for a tool built on the one before, newest first.
 ## Upgrading from v0.9.0
 
 v0.10.0 removes the deprecated API and renames or tightens a few things
-before v1.0, so some code no longer compiles. It changes seven things a
+before v1.0, so some code no longer compiles. It changes eight things a
 working tool can see:
 
 - **The deprecated API is gone** (#248). `StepNode.Retry(n, d)` is
@@ -68,6 +68,10 @@ working tool can see:
   asks the terminal for its background. The terminal view doesn't yet draw a
   step's named targets or what a resumed attempt carries on from: it is built
   against the core release before its own, so it shows them from v0.11.0.
+- **`ErrorInfo` no longer promises `==`** (#258). A later release may add a
+  slice field to it, such as the codes of a joined error's parts. Compare the
+  fields you need, and don't use an `ErrorInfo` as a map key. The README's
+  Stability section now says what v1.0 will promise.
 
 The journal has new values (#246, #252, #256). A tool that reads the
 events, or switches over their values, must handle them:
