@@ -65,7 +65,9 @@ working tool can see:
   `terminal.Color{Light: l, Dark: d}`, and `lipgloss.NoColor{}` as
   `terminal.Color{}`. The default palette draws as before. A palette with no
   colour that differs between a light background and a dark one no longer
-  asks the terminal for its background.
+  asks the terminal for its background. The terminal view doesn't yet draw a
+  step's named targets or what a resumed attempt carries on from: it is built
+  against the core release before its own, so it shows them from v0.11.0.
 
 The journal has new values (#246, #252, #256). A tool that reads the
 events, or switches over their values, must handle them:
