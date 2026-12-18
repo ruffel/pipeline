@@ -53,7 +53,9 @@ func (f ObserverFunc) OnEvent(ctx context.Context, e Event) {
 }
 
 // Clock tells the time and waits. The default is the system clock; tests can
-// supply their own.
+// supply their own. A run's timeouts, backoffs and heartbeats are timed on
+// it, and a step tells the time and waits on it with [StepContext.Now] and
+// [StepContext.Sleep].
 type Clock interface {
 	Now() time.Time
 	After(d time.Duration) <-chan time.Time

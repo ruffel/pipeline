@@ -250,6 +250,11 @@ func (r *runner) try(ctx context.Context, n *node, sc *StepContext, ranOnce *boo
 	tctx, cancel := r.withTimeout(ctx, n.timeout)
 	defer cancel()
 
+	// Sleep reads it, so a context the step derives from tctx can't hide
+	// the timeout from it: see StepContext.Sleep.
+	sc.setTry(tctx)
+	defer sc.clearTry()
+
 	done, err := r.checkAndRun(tctx, n, sc, ranOnce)
 	if late := returnedLate(ctx, tctx, n.timeout, err); late != nil {
 		return false, late

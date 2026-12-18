@@ -35,9 +35,9 @@ func writeConfig(path, content string) pipeline.Step {
 // timed reports how long a step's Run takes.
 func timed(inner pipeline.Step) pipeline.Step {
 	return pipeline.Wrap(inner, func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
-		start := time.Now()
+		start := sc.Now()
 		err := next(ctx, sc)
-		sc.Info(fmt.Sprintf("took %s", time.Since(start).Round(time.Millisecond)))
+		sc.Info(fmt.Sprintf("took %s", sc.Now().Sub(start).Round(time.Millisecond)))
 
 		return err
 	})
