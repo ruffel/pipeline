@@ -16,7 +16,7 @@
 // stopping it never affects the run.
 //
 // Everything it does is one of five library calls: Inspect for where things
-// stand, DescribeState for what can be done next, Follow for the events, and
+// stand, State.Next for what can be done next, Follow for the events, and
 // Approve and RequestStop for the buttons.
 // It listens on this machine only, and must run as the user who owns the
 // journal, as every viewer and approver must.
@@ -35,7 +35,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/ruffel/pipeline"
@@ -140,11 +139,11 @@ func (v viewer) state(w http.ResponseWriter, _ *http.Request) {
 		out.Plan = &root
 	}
 
-	// DescribeState ends with what can be done next, by the same rules a
-	// status command follows: when a rollback would be refused, for one.
+	// Next says what can be done next, by the same rules DescribeState and a
+	// status command follow: when a rollback would be refused, for one. The
+	// page words it: DescribeState's text is for people, and is no API.
 	if len(st.Attempts) > 0 {
-		text := strings.TrimSuffix(pipeline.DescribeState(st), "\n")
-		out.Next = strings.TrimPrefix(text[strings.LastIndexByte(text, '\n')+1:], "next: ")
+		out.Next = nextOf(st.Next())
 	}
 
 	body, err := json.Marshal(out)
@@ -250,8 +249,32 @@ type stateView struct {
 	Live     bool          `json:"live"`
 	LastSeq  int64         `json:"lastSeq"`
 	Attempts []attemptView `json:"attempts"`
-	Next     string        `json:"next,omitempty"`
+	Next     *nextView     `json:"next,omitempty"`
 	Plan     *elementView  `json:"plan,omitempty"`
+}
+
+// nextView is State.Next as the page reads it: what the latest attempt
+// leaves the journal at, and whether a rollback would start.
+type nextView struct {
+	Situation       string   `json:"situation"`
+	Rollback        string   `json:"rollback"`
+	PointOfNoReturn string   `json:"pointOfNoReturn,omitempty"`
+	Removed         []string `json:"removed,omitempty"`
+	Gates           []string `json:"gates,omitempty"`
+	Draining        []string `json:"draining,omitempty"`
+}
+
+func nextOf(next pipeline.Next) *nextView {
+	out := &nextView{
+		Situation: string(next.Situation), Rollback: string(next.Rollback),
+		PointOfNoReturn: next.PointOfNoReturn, Removed: next.Removed, Draining: next.Draining,
+	}
+
+	for _, g := range next.Gates {
+		out.Gates = append(out.Gates, g.Path)
+	}
+
+	return out
 }
 
 type attemptView struct {

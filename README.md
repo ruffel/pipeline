@@ -1662,7 +1662,7 @@ be given other data, or none.
 An observer of your own, or a viewer in another language, reads the events
 themselves. [JOURNAL.md](./JOURNAL.md) lists every kind of event and its fields.
 [examples/06-web](./examples/06-web) is such a viewer: a web page built on
-`Inspect`, `DescribeState`, `Follow`, `Approve` and `RequestStop`.
+`Inspect`, `State.Next`, `Follow`, `Approve` and `RequestStop`.
 
 `Approve` and `RequestStop` leave their requests in a directory that `Run`
 makes beside the journal, named after it with `.control` added, and return
