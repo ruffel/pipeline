@@ -323,7 +323,7 @@ func describeNext(next Next) string {
 	case SituationWaiting, SituationRollingBack, SituationRunning:
 		return "next: wait, it is running now"
 	case SituationRolledBack:
-		return "next: it is undone; run does the work again"
+		return "next: run does again what the rollback undid"
 	case SituationFinishRollback:
 		return "next: rollback again; run is refused until it passes"
 	case SituationFinished:

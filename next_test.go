@@ -351,7 +351,7 @@ func TestNext_AfterARollback(t *testing.T) {
 				return next10RolledBack(t, pipeline.Effect("a", next10Undoable(nil)))
 			},
 			pipeline.Next{Situation: pipeline.SituationRolledBack, Rollback: pipeline.RollbackNothingToUndo},
-			"next: it is undone; run does the work again",
+			"next: run does again what the rollback undid",
 		},
 		{
 			// A step with no Undo stays done, and every later rollback
@@ -362,7 +362,7 @@ func TestNext_AfterARollback(t *testing.T) {
 				return next10RolledBack(t, pipeline.Effect("a", pipeline.StepFunc(nothing)))
 			},
 			pipeline.Next{Situation: pipeline.SituationRolledBack, Rollback: pipeline.RollbackUndoes},
-			"next: it is undone; run does the work again",
+			"next: run does again what the rollback undid",
 		},
 		{
 			"an Undo failed", func(t *testing.T) (*pipeline.Plan, *pipeline.Journal) {
