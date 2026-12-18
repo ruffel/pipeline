@@ -208,8 +208,10 @@ func (s *StepContext) Warn(msg string) {
 // way. A step's warnings stand until a later attempt calls its Run again,
 // which then says afresh what is wrong, and are forgotten with its other
 // records: when a rollback undoes the step, a recovery step resets its
-// group, or a forced attempt starts over. A warning about one target of
-// many is an item with status [ItemWarned].
+// group, or a forced attempt starts over. What an Undo records is about the
+// undoing, and stands once it passes, its warned items too, until the step
+// runs again. A warning about one target of many is an item with status
+// [ItemWarned].
 //
 // It returns an error, and records nothing, if the message is empty or
 // would take the step past [MaxWarningBytes] in this attempt.

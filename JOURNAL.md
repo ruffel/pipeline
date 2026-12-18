@@ -359,7 +359,14 @@ knows the kind should still pass over an `itemStatus` it doesn't know.
   which forgets those of the attempts before it, and they go with the step's
   values and items: at a `group.reset` around it, an `undo.finished` that
   undoes it, a rollback that passes after its `undo.finished` with `noUndo`,
-  or a `run.started` with `forced`.
+  or a `run.started` with `forced`. An `undo.finished` that undoes the step
+  keeps what its `Undo` recorded, which is about the undoing: the `warning`
+  events of its own `run`, and that `run`'s `item` events for the step whose
+  target's latest status is `warned`. Those items stand from then as
+  warnings of the step's own, after its `warning` events, by target, and not
+  as items: a step undone has none. A rollback calls a step's `Undo` once, so
+  the events of its `run` at the step's `path` are the `Undo`'s. A reader
+  from before v0.11.0 forgets these with the rest.
 - **What a step was when it ran is in the attempt that ran it.** A
   `step.running` for a step that its own attempt's `plan` marks `irreversible`
   is a point of no return, and nothing after it takes that back: not an

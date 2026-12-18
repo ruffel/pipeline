@@ -287,8 +287,12 @@ type itemKey struct{ path, item string }
 
 // note applies an event to the warnings: it keeps a warning a step
 // recorded, and an item's latest result, and drops those that no longer
-// stand: of a step a rollback undid, or beneath a group its recovery
-// handler resets.
+// stand: beneath a group its recovery handler resets.
+//
+// A step that a rollback undoes keeps what its Undo recorded, as in
+// [State.Warnings]: the undoing is what they are about. The rollback is an
+// attempt of its own, and calls each step's Undo once, so the Undo recorded
+// all the step has in it.
 func (ws *warnings) note(e Event) {
 	// Only a step records a warning.
 	if e.Path == "" {
@@ -328,10 +332,6 @@ func (ws *warnings) note(e Event) {
 
 		if ws.gone > len(ws.list)/2 {
 			ws.drop(nil)
-		}
-	case EventUndoFinished:
-		if e.Outcome == OutcomeUndone {
-			ws.drop(func(w warning) bool { return w.path == e.Path })
 		}
 	case EventGroupReset:
 		ws.drop(func(w warning) bool { return strings.HasPrefix(w.path, e.Path+"/") })

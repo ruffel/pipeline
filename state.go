@@ -175,8 +175,11 @@ type ElementState struct {
 }
 
 // stepWarning is a warning a step recorded, and the attempt that recorded it.
+// One with an item is a warned item that an Undo which passed recorded: the
+// step's items went with the rest of what it did, and the warning stands as
+// one of the step's own.
 type stepWarning struct {
-	message, run string
+	message, run, item string
 }
 
 // Warning is something a step recorded as wrong that did not fail it: with
@@ -307,7 +310,11 @@ func (s *State) Values(path string) map[string]json.RawMessage {
 // next result. So a step that an earlier attempt finished with a warning
 // still has it after the attempts that skipped it as done. Both are
 // forgotten with the step's other records: when a rollback undoes it, a
-// recovery step resets its group, or a forced attempt starts over.
+// recovery step resets its group, or a forced attempt starts over. What
+// the Undo that undid it recorded is about the undoing, and stands: its own
+// warnings, and then its warned items, by target, as warnings of the step's
+// own, as the step has no items once undone. They stand until an attempt
+// calls the step's Run again, or it is forgotten as above.
 func (s *State) Warnings() []Warning {
 	var (
 		paths []string
@@ -345,7 +352,7 @@ func (s *State) Warnings() []Warning {
 
 	for _, path := range paths {
 		for _, w := range s.warnings[path] {
-			out = append(out, Warning{Path: path, Message: w.message, Run: w.run})
+			out = append(out, Warning{Path: path, Item: w.item, Message: w.message, Run: w.run})
 		}
 
 		for _, id := range slices.Sorted(maps.Keys(s.items[path])) {
@@ -975,7 +982,8 @@ func (s *State) gate(e Event) {
 
 // undone applies a rollback's undo of a step. A step undone goes back to
 // never started, with its recorded values and items forgotten, and the
-// groups around it are no longer settled. One whose undo was skipped keeps
+// groups around it are no longer settled, but the warnings its Undo recorded
+// stand. One whose undo was skipped keeps
 // its outcome, and so does one whose undo failed, with the error beside it.
 // A step marked NoUndo keeps it only until the rollback passes.
 func (s *State) undone(e Event) {
@@ -992,8 +1000,39 @@ func (s *State) undone(e Event) {
 			s.passedOver = append(s.passedOver, path)
 		}
 	case OutcomeUndone:
+		kept := s.undoWarnings(path, e.Run)
 		s.forget(path)
+
+		if len(kept) > 0 {
+			s.warnings[path] = kept
+		}
 	}
+}
+
+// undoWarnings returns the warnings of the step at path that the Undo which
+// has just passed recorded, in the rollback whose run is run: its own, as it
+// recorded them, and then its warned items, by target. A rollback calls a
+// step's Undo once, so they are what the step has from that run. They are
+// about the undoing, so they stand once the step has gone back to never
+// started, where what its Run recorded goes with the work the Undo took
+// back. A warned item stays a warning, and not an item: a later attempt that
+// reads the step's items is to find none, as for any step undone.
+func (s *State) undoWarnings(path, run string) []stepWarning {
+	var kept []stepWarning
+
+	for _, w := range s.warnings[path] {
+		if w.run == run {
+			kept = append(kept, w)
+		}
+	}
+
+	for _, id := range slices.Sorted(maps.Keys(s.items[path])) {
+		if item := s.items[path][id]; item.Status == ItemWarned && item.Run == run {
+			kept = append(kept, stepWarning{message: item.Message, run: run, item: id})
+		}
+	}
+
+	return kept
 }
 
 // forget takes a step back to never started, as an Undo that passed does:

@@ -396,7 +396,8 @@ worth that cost, so the step says which it means.
 A step's own warnings stand until an attempt calls its `Run` again, not until
 the next attempt. The attempts that resume an operation skip the steps already
 done, and a warning about work that was done still applies when the operation
-finally passes.
+finally passes. A rollback that undoes the step takes its `Run`'s warnings
+with the work, but what its `Undo` recorded is about the undoing, and stands.
 
 ## Control Requests Are Acknowledged Through the Journal
 

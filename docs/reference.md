@@ -404,7 +404,10 @@ The `StepContext` is the step's way into the run:
 - `RecordWarning` records, durably, that something is wrong which does not
   fail the step, and an item can have the status `ItemWarned`. The run takes
   no notice of either. `State.Warnings()` lists those that stand, which is how
-  a tool tells a run that passed from one that passed with warnings.
+  a tool tells a run that passed from one that passed with warnings. A step's
+  own warnings stand until its `Run` is called again. When a rollback undoes
+  the step, what its `Run` recorded goes with the work, but what its `Undo`
+  recorded, warned items included, is about the undoing, and stands.
 - `Inputs` returns what the run was given with `WithInputs`, and
   `InputsOf[T](sc)` returns it as a `T`.
 - `Attempt`, `Path` and `Labels` say which attempt this is, and the step's own

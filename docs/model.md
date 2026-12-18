@@ -109,7 +109,7 @@ was removed with its `Undo`, and with `ErrNothingToRollBack`.
 
 | The step                              | The rollback                                            | Once the rollback has passed                         |
 | ------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------- |
-| Has an `Undo`                         | Calls it: `undone`                                      | Never started; its values, items and warnings forgotten |
+| Has an `Undo`                         | Calls it: `undone`                                      | Never started; its values, items and warnings forgotten, but for the warnings and warned items its `Undo` recorded |
 | `NoUndo(reason)`                      | Records `skipped`, `no-undo`, with the reason; `WithStrictUndo` allows it | The same: never started                  |
 | Has no `Undo`, and no `NoUndo`        | Records `skipped`, `no-undo`; `WithStrictUndo` refuses  | As it was: done if it had passed, and reached by every later rollback |
 | `Irreversible()`, and its `Run` called | The whole rollback is refused                          | —                                                    |

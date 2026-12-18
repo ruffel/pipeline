@@ -24,9 +24,10 @@ import (
 //
 // An Undo can read what the step's Run recorded, with
 // [StepContext.Recorded], even if that Run was interrupted. A step undone
-// goes back to never started, its recorded values and items are forgotten,
-// and the groups around it are no longer settled: [ElementState] says where
-// they then stand. Once a rollback passes, gates wait again, and every step
+// goes back to never started, its recorded values, items and warnings are
+// forgotten, and the groups around it are no longer settled: [ElementState]
+// says where they then stand. The warnings its Undo recorded, and its warned
+// items, stand: [State.Warnings] lists them. Once a rollback passes, gates wait again, and every step
 // marked NoUndo that it reached goes back to never started, as one undone
 // does: another step's Undo has taken its work back. [Run] then runs again
 // what the rollback undid, and those steps with it.
