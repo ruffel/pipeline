@@ -110,16 +110,10 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopA
 
 	res, err := pipeline.Run(ctx, plan, j, opts...)
 
-	select {
-	case <-stopper.Done():
-		stopAfter = "" // Ctrl-C stopped it, not --stop-after
-	default:
-	}
-
 	switch {
 	case err == nil:
 		return nil
-	case stopAfter != "" && pipeline.StoppedCleanly(res, err):
+	case pipeline.StoppedAfter(res, err): // not Ctrl-C, another process, or a gate's timeout
 		fmt.Println("stopped, and nothing failed: run again to carry on")
 
 		return nil

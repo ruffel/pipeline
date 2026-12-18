@@ -52,6 +52,10 @@ func (r *runner) emitLocked(e Event) error {
 		return r.fatal
 	}
 
+	if stored.Kind == EventStopRequested {
+		r.noteRequested(stored)
+	}
+
 	stopAfter := r.stopsAfter(e)
 	if stopAfter {
 		r.stop.fire(StopRequest{Mode: StopGraceful, By: byStopAfter, Who: r.stopAfter.path})

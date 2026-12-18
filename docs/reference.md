@@ -978,8 +978,18 @@ each element in turn and resumes it each time.
 error is `ErrStopped` alone. It is false for a stop whose error also has a
 failure in it, such as a parallel sibling that failed while the run stopped;
 for a cancel, whose error matches `ErrStopped` too; for a failure; and for a
-run that passed. A tool uses it to tell "stopped where you asked" from
-everything that needs someone to look.
+run that passed. It does not say who made the stop.
+
+`StoppedAfter(res, err)` is `StoppedCleanly` and the stop was the one
+`WithStopAfter` made. A tool uses it to tell "stopped where you asked" from
+everything that needs someone to look, which includes a clean stop made
+before the run got there: by Ctrl-C through a `Stopper`, by another process
+with `RequestStop`, or by a gate's `TimeoutStop`. Whoever made it, the
+`Result`'s `Stop` says, as the journal records it: `By` is `stopper`,
+`control`, `timeout` or `stop-after`, and `Who` who asked. Only the first
+stop counts, so one made after the run stopped after the element changes
+nothing; a cancel outranks it, so `StoppedAfter` is false for a run asked to
+cancel as it stopped.
 
 ## Keeping an incompatible build out
 

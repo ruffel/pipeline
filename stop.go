@@ -246,6 +246,15 @@ func (r *runner) noteStopLocked() {
 	_ = r.emitLocked(stopEvent(r.plan.root.path, r.stop.req))
 }
 
+// noteRequested keeps the stop request e records, as [State] reads it: a
+// cancel outranks a graceful stop, whichever came first. Call it with r.mu
+// held.
+func (r *runner) noteRequested(e Event) {
+	if r.requested == nil || r.requested.Mode != StopCancel {
+		r.requested = &StopRequest{Mode: e.Mode, By: e.By, Who: e.Who, UID: e.UID}
+	}
+}
+
 // cancelRequested records a request to cancel the run, once, and cancels it.
 func (r *runner) cancelRequested(req StopRequest) {
 	r.cancelNoted.Do(func() {
