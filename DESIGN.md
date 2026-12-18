@@ -425,7 +425,9 @@ secrets in what a step writes, but a recorded value is stored as it is, and a
 redacted one would come back wrong. So the run refuses what it knows: `Record`
 and `RecordOnce` fail with `ErrSecretRecorded` on a key or value that holds an
 input `Secret`'s value, or a `Secret` itself, and `Item` on an ID that holds
-one. A secret a step makes for itself is not caught.
+one. Event data is masked string by string, so `Custom`, `ItemWith` and
+`WithRunData` refuse data with one in an object's key or a number, where
+masking does not reach. A secret a step makes for itself is not caught.
 
 ## Panics Are Recovered Everywhere
 

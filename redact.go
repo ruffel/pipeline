@@ -62,7 +62,9 @@ func (r *redactor) text(s string) string {
 // strings inside the data of a custom event, an item or an attempt. Names,
 // paths, labels, keys and recorded values are left alone: they are the
 // plan's and the step's own data, which must not be secret. Record and Item
-// refuse a value or ID that holds an input secret, rather than redact it.
+// refuse a value or ID that holds an input secret, rather than redact it,
+// and Custom, ItemWith and WithRunData refuse data that holds one where
+// this does not reach: see keepsJSON.
 func (r *redactor) event(e Event) Event {
 	if !r.active() {
 		return e
@@ -181,6 +183,18 @@ func (r *redactor) holdsJSON(raw json.RawMessage) bool {
 			}
 		}
 	}
+}
+
+// keepsJSON reports whether raw would still hold one of the run's input
+// secrets once its strings were masked: in an object key or a number, where
+// redaction does not reach. Only the secrets are masked here, not the
+// consumer's function, which is no help in finding them.
+func (r *redactor) keepsJSON(raw json.RawMessage) bool {
+	if r == nil || len(r.secrets) == 0 || len(raw) == 0 {
+		return false
+	}
+
+	return r.holdsJSON((&redactor{secrets: r.secrets}).json(raw))
 }
 
 // failedJSON is redactionFailed as a JSON string.

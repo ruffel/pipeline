@@ -431,8 +431,12 @@ error matching `ErrSecretRecorded`, and record nothing, if the key or the
 value holds the value of an input `Secret` of four bytes or more, however
 JSON escapes it, or if the value holds a
 `Secret` itself, which encodes as `null` and would come back empty. `Item` and
-`ItemWith` refuse an ID that holds an input secret in the same way. A
-shorter secret is neither masked nor refused. Record what names the secret,
+`ItemWith` refuse an ID that holds an input secret in the same way. The data
+of a custom event, an item and `WithRunData` is masked, string by string,
+but an input secret in an object's key or in a number is not a string
+masking rewrites: `Custom`, `ItemWith` and `Items.AddWith` refuse such data
+with `ErrSecretRecorded`, and `Run` refuses it before it starts the attempt.
+A shorter secret is neither masked nor refused. Record what names the secret,
 such as where it is kept, and not the secret.
 
 A `Secret` never shows its value however it is printed. fmt writes
