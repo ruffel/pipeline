@@ -25,7 +25,24 @@
 //
 // Lines from below a parallel group interleave, so they all sit one level below
 // it and name their element by its path below the group. Item results are rows
-// under their step, and the step's line counts them.
+// under their step, and the step's line counts them. A step that names its
+// targets before their results, with [pipeline.StepContext.NewItems], gets
+// one line that says how many are pending, and each result's row then says
+// how many of them are back, answered or with a result; the step's line
+// counts those that never got one:
+//
+//	· upgrade
+//	│ ◌ 12 targets pending
+//	│ ✓ node3 · 2 of 12 back
+//	│ ✓ node1 · 3 of 12 back
+//	…
+//	│ ✓ node12 · 12 of 12 back
+//	✗ upgrade — pipeline: no result for node7 · 11 passed, 1 answered
+//
+// An attempt that resumes one that did not pass says so under its opening
+// box, and what that one was in the middle of if it was interrupted:
+//
+//	↻ resuming after attempt 1, interrupted during nodes/node2/packages
 //
 // The closing box lists what failed, what a cancel cut short, and the warnings
 // steps recorded, with [pipeline.StepContext.RecordWarning] or as items with
@@ -165,8 +182,14 @@ type stepState struct {
 	// opened records that a line naming the element has been written, so
 	// lines under it can follow.
 	opened bool
-	// items holds the latest status for each target the step reported on.
+	// items holds the latest status for each target the step reported on,
+	// or named: a result, or pending or answered until its result comes.
 	items map[string]pipeline.ItemStatus
+	// named is the targets a targets event named, and back how many of
+	// them have answered or have their result, for the count on each
+	// result's row.
+	named map[string]struct{}
+	back  int
 	// started records that the element has started, and not finished.
 	started bool
 	// why is a SkipWhen condition's reason for skipping the element, kept
@@ -211,10 +234,6 @@ func (o *Observer) OnEvent(_ context.Context, e pipeline.Event) {
 	o.warned(e)
 	o.track(e)
 
-	// This module builds against the released core, so a kind that a newer
-	// core adds is drawn only once it requires that core: until then, the
-	// view passes over it.
-	//exhaustive:ignore
 	switch e.Kind {
 	case pipeline.EventRunStarted, pipeline.EventPlanChanged:
 		o.runStarted(e)
@@ -229,17 +248,15 @@ func (o *Observer) OnEvent(_ context.Context, e pipeline.Event) {
 		o.line(e.Path, o.color("↺ "+o.layout.name(e.Path)+" reset", o.p.Warning)+
 			o.muted(": a resume runs it again from the start"))
 	case pipeline.EventStepStarted, pipeline.EventUndoStarted:
-		o.start(e.Path)
-
-		if o.layout.descriptions[e.Path] != "" {
-			o.open(e.Path)
-		}
+		o.stepStarted(e.Path)
 	case pipeline.EventStepFinished, pipeline.EventGroupFinished:
 		o.finished(e)
 	case pipeline.EventUndoFinished:
 		o.undoFinished(e)
 	case pipeline.EventItem:
 		o.item(e)
+	case pipeline.EventTargets:
+		o.targets(e)
 	case pipeline.EventOutput:
 		o.output(e)
 	case pipeline.EventMessage, pipeline.EventWarning, pipeline.EventProgress, pipeline.EventCustom, pipeline.EventStepRetry:
@@ -341,6 +358,7 @@ func (o *Observer) runStarted(e pipeline.Event) {
 	}
 
 	o.box(lipgloss.Center, lines)
+	o.resumes(e)
 }
 
 // runFinished writes the closing box: the outcome, what failed, the
@@ -376,6 +394,46 @@ func (o *Observer) runFinished(e pipeline.Event) {
 	lines = append(lines, fmt.Sprintf("Total time: %s", time.Duration(e.DurationMs)*time.Millisecond))
 
 	o.box(lipgloss.Left, lines)
+}
+
+// resumes writes, under the opening box, which attempt this one carries on
+// from, and how that one ended: what it was in the middle of, if it was
+// interrupted. A viewer that saw that attempt has had its closing box, but
+// a runner that resumes it has seen nothing of it.
+func (o *Observer) resumes(e pipeline.Event) {
+	r := e.Resumes
+	if r == nil {
+		return
+	}
+
+	what := "resuming"
+
+	switch {
+	case e.Rollback && r.Rollback:
+		what = "resuming the rollback"
+	case e.Rollback:
+		what = "rolling back"
+	}
+
+	var how string
+
+	switch {
+	case r.Interrupted && len(r.InFlight) > 0:
+		in := make([]string, len(r.InFlight))
+		for i, path := range r.InFlight {
+			in[i] = o.layout.below(path)
+		}
+
+		how = "interrupted during " + strings.Join(in, ", ")
+	case r.Interrupted:
+		how = "interrupted"
+	case r.Outcome == pipeline.OutcomeFailed:
+		how = "which failed"
+	default:
+		how = "which was " + string(r.Outcome)
+	}
+
+	o.println(o.color("↻ "+what, o.p.Warning) + o.muted(fmt.Sprintf(" after attempt %d, %s", r.Attempt, how)))
 }
 
 // closeInterrupted closes an attempt that never finished, if one is open:
@@ -475,14 +533,24 @@ func (o *Observer) warned(e pipeline.Event) {
 		ws.list = append(ws.list, warning{path: e.Path, message: e.Message, try: e.Try})
 	case pipeline.EventStepRunning:
 		ws.drop(func(w warning) bool { return w.path == e.Path && w.item == "" && w.try < e.Try })
+	case pipeline.EventTargets:
+		// A target that is pending or answered again has no result, warned
+		// or not. A status this release doesn't know changes nothing, as in
+		// replay.
+		if e.ItemStatus != pipeline.ItemPending && e.ItemStatus != pipeline.ItemAnswered {
+			return
+		}
+
+		for _, id := range e.Targets {
+			ws.replaced(itemKey{e.Path, id})
+		}
+
+		if ws.gone > len(ws.list)/2 {
+			ws.drop(nil)
+		}
 	case pipeline.EventItem:
 		key := itemKey{e.Path, e.Item}
-
-		if i, ok := ws.items[key]; ok {
-			ws.list[i].gone = true
-			ws.gone++
-			delete(ws.items, key)
-		}
+		ws.replaced(key)
 
 		if e.ItemStatus == pipeline.ItemWarned {
 			if ws.items == nil {
@@ -498,6 +566,16 @@ func (o *Observer) warned(e pipeline.Event) {
 		}
 	case pipeline.EventGroupReset:
 		ws.drop(func(w warning) bool { return strings.HasPrefix(w.path, e.Path+"/") })
+	}
+}
+
+// replaced marks the warning of the item at key, if it has one, gone: the
+// item has something new recorded for it.
+func (ws *warningList) replaced(key itemKey) {
+	if i, ok := ws.items[key]; ok {
+		ws.list[i].gone = true
+		ws.gone++
+		delete(ws.items, key)
 	}
 }
 
@@ -596,7 +674,7 @@ func (o *Observer) finished(e pipeline.Event) {
 
 	if st := o.steps[e.Path]; st != nil {
 		if st.why != "" {
-			reason += ": " + st.why
+			reason += ": " + oneLine(st.why)
 		}
 
 		items = o.muted(counts(st.items))
@@ -698,20 +776,21 @@ func (o *Observer) held(e pipeline.Event) bool {
 	return true
 }
 
-// item writes a step's result for one target as a row under the step.
+// item writes a step's result for one target as a row under the step. A
+// target the step named says how many of those it named are back.
 func (o *Observer) item(e pipeline.Event) {
 	st := o.step(e.Path)
-	if st.items == nil {
-		st.items = map[string]pipeline.ItemStatus{}
-	}
+	st.set(e.Item, e.ItemStatus)
 
-	st.items[e.Item] = e.ItemStatus
+	var back string
+	if _, named := st.named[e.Item]; named {
+		back = o.muted(fmt.Sprintf(" · %d of %d back", st.back, len(st.named)))
+	}
 
 	var icon string
 
-	// An item event carries a result. A status that a newer core adds, such
-	// as one for a target named before its result, gets the default.
-	//exhaustive:ignore
+	// An item event carries a result: pending and answered come only in a
+	// targets event. A status that a newer core adds gets the default.
 	switch e.ItemStatus {
 	case pipeline.ItemPassed:
 		icon = o.color(o.p.SuccessIcon, o.p.Success)
@@ -721,6 +800,8 @@ func (o *Observer) item(e pipeline.Event) {
 		icon = o.muted(o.p.SkipIcon)
 	case pipeline.ItemWarned:
 		icon = o.color("!", o.p.Warning)
+	case pipeline.ItemPending, pipeline.ItemAnswered:
+		icon = o.muted(pendingIcon)
 	default:
 		icon = o.muted("?")
 	}
@@ -728,7 +809,87 @@ func (o *Observer) item(e pipeline.Event) {
 	// The ID is kept on one line, so it can't be taken for its message's
 	// lines, which are written one per line under the step. A failed item's
 	// message is its error's, whose code follows it.
-	o.detail(e.Path, icon+" "+oneLine(e.Item)+dash(e.Message)+errorMarks(e.Error), false)
+	o.detail(e.Path, icon+" "+oneLine(e.Item)+back+dash(e.Message)+errorMarks(e.Error), false)
+}
+
+// pendingIcon marks targets that have no result yet.
+const pendingIcon = "◌"
+
+// namedShown is how many targets the line for a targets event names; past
+// it, the line only counts them.
+const namedShown = 5
+
+// targets takes in targets a step named, which have no result yet, or
+// that answered, and replace what each had: each gets its own row once its
+// result comes. A step that names hundreds of targets would bury the tree
+// in a row for each, twice over, so naming them writes one line, which
+// counts them and names them only if there are few, and an answer writes
+// nothing: the rows of the results count how many are back, and the
+// step's last line how many never got a result. A status this release
+// doesn't know changes nothing, as in replay.
+func (o *Observer) targets(e pipeline.Event) {
+	if e.ItemStatus != pipeline.ItemPending && e.ItemStatus != pipeline.ItemAnswered {
+		return
+	}
+
+	st := o.step(e.Path)
+	if st.named == nil {
+		st.named = map[string]struct{}{}
+	}
+
+	for _, id := range e.Targets {
+		if _, named := st.named[id]; !named {
+			st.named[id] = struct{}{}
+
+			// A result recorded before the target was named is back.
+			if was, known := st.items[id]; known && was != pipeline.ItemPending {
+				st.back++
+			}
+		}
+
+		st.set(id, e.ItemStatus)
+	}
+
+	if e.ItemStatus != pipeline.ItemPending || len(e.Targets) == 0 {
+		return
+	}
+
+	text := fmt.Sprintf("%d targets pending", len(e.Targets))
+	if len(e.Targets) == 1 {
+		text = "1 target pending"
+	}
+
+	if len(e.Targets) <= namedShown {
+		ids := make([]string, len(e.Targets))
+		for i, id := range e.Targets {
+			ids[i] = oneLine(id)
+		}
+
+		text += ": " + strings.Join(ids, ", ")
+	}
+
+	o.detail(e.Path, o.muted(pendingIcon+" "+text), false)
+}
+
+// set records status as the latest for the target id, and keeps count of
+// the named targets that are back: answered, or with their result.
+func (st *stepState) set(id string, status pipeline.ItemStatus) {
+	if st.items == nil {
+		st.items = map[string]pipeline.ItemStatus{}
+	}
+
+	if _, named := st.named[id]; named {
+		was, known := st.items[id]
+		if known && was != pipeline.ItemPending {
+			st.back--
+		}
+
+		if status != pipeline.ItemPending {
+			st.back++
+		}
+	}
+
+	st.items[id] = status
 }
 
 // output writes a line a step printed: as it is in a sequential group, so it
@@ -814,6 +975,16 @@ func (o *Observer) detail(path, text string, stderr bool) {
 
 	for l := range strings.SplitSeq(text, "\n") {
 		o.println(prefix + l)
+	}
+}
+
+// stepStarted records that the step at path has started, or its Undo has,
+// and writes its line if it has a description to show.
+func (o *Observer) stepStarted(path string) {
+	o.start(path)
+
+	if o.layout.descriptions[path] != "" {
+		o.open(path)
 	}
 }
 
@@ -984,7 +1155,8 @@ func (o *Observer) outcomeColor(out pipeline.Outcome) Color {
 	}
 }
 
-// counts sums up a step's item results, such as " · 3 passed, 1 failed".
+// counts sums up a step's item results, such as " · 3 passed, 1 failed",
+// and the targets it named that have none: answered, or still pending.
 func counts(items map[string]pipeline.ItemStatus) string {
 	if len(items) == 0 {
 		return ""
@@ -999,6 +1171,7 @@ func counts(items map[string]pipeline.ItemStatus) string {
 
 	for _, s := range []pipeline.ItemStatus{
 		pipeline.ItemPassed, pipeline.ItemWarned, pipeline.ItemFailed, pipeline.ItemSkipped,
+		pipeline.ItemAnswered, pipeline.ItemPending,
 	} {
 		if n[s] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n[s], s))
