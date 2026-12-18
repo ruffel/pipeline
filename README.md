@@ -2025,6 +2025,7 @@ Linux, macOS or a BSD. Elsewhere, Windows included, the packages build, and
 the core, but it shares the core's version. The release workflow tags both
 together, and `observers/terminal` vX.Y.Z requires core vX.Y.Z, which
 `go get` brings with it: use the same version of both. Between releases,
-main's `observers/terminal/go.mod` names an earlier core, by design; only the
-tags matter to a tool. The terminal's output, and the versions of its own
+main's `observers/terminal/go.mod` requires a commit of the core on main, so
+the terminal view keeps up with what the core adds in the same release; only
+the tags matter to a tool. The terminal's output, and the versions of its own
 dependencies, can change in a minor release.

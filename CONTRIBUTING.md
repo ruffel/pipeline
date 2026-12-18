@@ -63,12 +63,12 @@ just example 1             # run an example by its number
 ### observers/terminal and a core change
 
 On `main`, `observers/terminal` requires a version of the core by number,
-and CI builds it that way (`just build-standalone`). A release does not
-change that: the submodule's own tag requires the core it is released with
-(see [RELEASING.md](./RELEASING.md)). If it needs a core change, land the
-core change first, then point it at a released core with
-`just terminal-require vX.Y.Z`, or at that commit on `main` with
-`just sync-submodules`.
+and CI builds it that way (`just build-standalone`). The submodule's own
+tag requires the core it is released with, whatever main names (see
+[RELEASING.md](./RELEASING.md)), so main need not wait for a release: to
+use a core change in the same cycle, land the core change first, then point
+the submodule at that commit on `main` with `just sync-submodules`, or at
+a released core with `just terminal-require vX.Y.Z`.
 
 ## Pull requests
 

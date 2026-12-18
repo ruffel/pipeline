@@ -53,8 +53,8 @@ its full history.
 dependency by version rather than by directory. During development the two
 find each other through `go.work`, which a consumer does not have. What a
 consumer gets is whatever `observers/terminal/go.mod` names. A submodule
-tagged without changing that compiles in this repository and nowhere else,
-because it still names the previous core release.
+tagged without changing that would bring a consumer some other core than
+the one released with it: a commit on main, or an earlier release.
 
 So `vX.Y.Z` is the commit on main the workflow ran from, and
 `observers/terminal/vX.Y.Z` is a child of it that changes only
@@ -64,9 +64,14 @@ there is no moment when one module is published and the other is not.
 `.github/release.sh` makes both, and says how it learns the core's checksum
 before the core is public.
 
-Main's own `observers/terminal/go.mod` therefore goes on naming an older
-core release. Raise it with `just terminal-require v0.7.0`, in an ordinary
-pull request, when the submodule needs something that release added.
+Main's own `observers/terminal/go.mod` is not what a release ships, so it
+can require an unreleased core: during a cycle, `just sync-submodules`
+points it at the latest commit on main, as a pseudo-version, so the
+terminal view can draw what the core adds before both are released. Run it
+in an ordinary pull request once the core change has landed; it tidies the
+examples' `go.mod` too. `just terminal-require v0.7.0` points it at a
+released core instead. Either way, the tag the release makes requires the
+core version it is released with.
 
 ## Repository settings it relies on
 
