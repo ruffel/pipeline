@@ -261,7 +261,7 @@ func TestSlogObserver_LogsAnErrorsCodeAndDetails(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "deploy", pipeline.EffectFunc("apply", func(_ context.Context, sc *pipeline.StepContext) error {
-		items := sc.Items()
+		items := sc.NewItems()
 		items.Add("node1", &slogRejectedError{host: "node1"}, "")
 
 		return pipeline.Permanent(&slogRejectedError{host: "registry"})

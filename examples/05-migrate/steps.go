@@ -344,7 +344,7 @@ func (v verify) Run(_ context.Context, sc *pipeline.StepContext) error {
 
 	// A result for each migration, so that a failure says which ones are
 	// wrong, and status lists them; Err fails the step if any are.
-	items := sc.Items()
+	items := sc.NewItems()
 
 	for i, m := range migrations {
 		applied := slices.Contains(s.Applied, m.name)

@@ -72,6 +72,10 @@ const (
 	EventValue EventKind = "value"
 	// EventItem is a step's result for one target.
 	EventItem EventKind = "item"
+	// EventTargets declares targets of a step that have no result yet, as
+	// [ItemPending], or marks them [ItemAnswered]: they have replied, and
+	// their results are still to be recorded. See [StepContext.NewItems].
+	EventTargets EventKind = "targets"
 	// EventWarning is something a step recorded as wrong that did not fail
 	// it, with RecordWarning. Unlike a message it is durable, and replayed
 	// into the state.
@@ -103,8 +107,8 @@ const (
 func (k EventKind) Durable() bool {
 	switch k {
 	case EventRunStarted, EventRunFinished, EventGroupStarted, EventGroupFinished, EventGroupReset,
-		EventStepStarted, EventStepRunning, EventStepFinished, EventValue, EventItem, EventWarning, EventStopRequested,
-		EventGateWaiting, EventGateReleased, EventUndoStarted, EventUndoFinished, EventPlanChanged:
+		EventStepStarted, EventStepRunning, EventStepFinished, EventValue, EventItem, EventTargets, EventWarning,
+		EventStopRequested, EventGateWaiting, EventGateReleased, EventUndoStarted, EventUndoFinished, EventPlanChanged:
 		return true
 	case EventOutput, EventProgress, EventMessage, EventCustom, EventStepRetry:
 		return false
@@ -278,7 +282,8 @@ const (
 	LevelWarn Level = "warn"
 )
 
-// ItemStatus is a step's result for one target.
+// ItemStatus is a step's result for one target, or, for a target that has
+// none yet, [ItemPending] or [ItemAnswered].
 type ItemStatus string
 
 // The item statuses.
@@ -289,6 +294,15 @@ const (
 	// ItemWarned is a target that passed with something wrong, which the
 	// item's message says. [State.Warnings] lists it.
 	ItemWarned ItemStatus = "warned"
+
+	// ItemPending is a target a step declared with [StepContext.NewItems],
+	// and that has had no result since. It is not a result: a step records
+	// none with [StepContext.Item], and only a targets event carries it.
+	ItemPending ItemStatus = "pending"
+	// ItemAnswered is a target that has replied, as [Items.Answered]
+	// marks it, and whose result is not recorded yet. It is not a result
+	// either.
+	ItemAnswered ItemStatus = "answered"
 )
 
 // Event is one line of the journal, and what observers receive. Which fields
@@ -352,10 +366,13 @@ type Event struct {
 	Key   string          `json:"key,omitempty"`
 	Value json.RawMessage `json:"value,omitempty"`
 
-	// item, message and progress.
+	// item, targets, message and progress.
 	// Item and ItemStatus are an item event's target and its result.
+	// Targets are a targets event's, and ItemStatus is then what they are:
+	// ItemPending or ItemAnswered.
 	Item       string     `json:"item,omitempty"`
 	ItemStatus ItemStatus `json:"itemStatus,omitempty"`
+	Targets    []string   `json:"targets,omitempty"`
 	Level      Level      `json:"level,omitempty"`
 	Message    string     `json:"message,omitempty"`
 	Current    int        `json:"current,omitempty"`

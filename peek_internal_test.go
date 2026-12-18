@@ -18,7 +18,7 @@ func TestPeekEvent_AgreesWithTheJournalsOwnEncoding(t *testing.T) {
 
 	kinds := []EventKind{
 		EventRunStarted, EventRunFinished, EventGroupStarted, EventGroupFinished,
-		EventStepStarted, EventStepRunning, EventStepFinished, EventValue, EventItem,
+		EventStepStarted, EventStepRunning, EventStepFinished, EventValue, EventItem, EventTargets,
 		EventOutput, EventProgress, EventMessage, EventCustom, EventStepRetry, EventStopRequested,
 	}
 

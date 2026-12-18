@@ -51,6 +51,7 @@ one can't be written. The rest are best-effort: a crash can lose the last few.
 | `gate.released`  | yes     | a gate       | `by`, `who`, `uid`, `policy`                                                                                                       |
 | `value`          | yes     | a step       | `key`, `value`                                                                                                                     |
 | `item`           | yes     | a step       | `item`, `itemStatus`, `message`, `data`, `error`                                                                                   |
+| `targets`        | yes     | a step       | `itemStatus`, `targets`                                                                                                            |
 | `warning`        | yes     | a step       | `message`                                                                                                                          |
 | `message`        | no      | a step       | `level`, `message`                                                                                                                 |
 | `progress`       | no      | a step       | `key`, `message`, `current`, `total`, `started`                                                                                    |
@@ -97,6 +98,17 @@ What each one means:
   any. A `failed` item recorded with `Items.Add` has the `error` it failed
   with. The latest `item` for a target replaces the one before, `data`,
   `error` and all.
+- **`targets`** names targets of a step that have no result yet: `targets`
+  is their IDs, and `itemStatus` says what they are. `pending` is a step
+  naming the targets it is about to act on, with `NewItems`, all in one
+  event, so a viewer can draw every one before any result comes in.
+  `answered` is one of them replying, with `Items.Answered`, before its
+  result is recorded. Each target's next `item` replaces what this says of
+  it, as the latest `item` replaces the one before, and a `targets` event
+  replaces an earlier `item` for a target in turn: a target named again on a
+  later attempt is pending again. A target that never gets an `item` stays
+  `pending` or `answered`, in an attempt that has ended too: no result was
+  recorded for it, and nothing says its work was done.
 - **`progress`** reports on the task its `key` names. `started` is when the
   step first reported on that task in this attempt, and every report of the
   task repeats it: a viewer that joins late shows how long the task has run
@@ -152,6 +164,7 @@ what it is, so it raises no `v`.
 | `reason`     | a skipped or recovered outcome | `done`, `earlier-attempt`, `recovered`, `settled`, `not-reached`, `group-skipped`, `run-skipped`, `no-undo`, `condition` |
 | `skip`       | `step.finished`                | `skip-group`, `skip-run`: what the step's `Run` asked for                                                                |
 | `itemStatus` | `item`                         | `passed`, `failed`, `skipped`, `warned`                                                                                  |
+| `itemStatus` | `targets`                      | `pending`, `answered`                                                                                                    |
 | `level`      | `message`                      | `info`, `warn`                                                                                                           |
 | `stream`     | `output`                       | `stdout`, `stderr`                                                                                                       |
 | `mode`       | `stop.requested`               | `graceful`, `cancel`                                                                                                     |
@@ -222,6 +235,16 @@ It says what the events before it say already, so a reader that has them can
 pass over it, and an attempt written before it existed reads the same without
 it. It raises no `v`.
 
+## Targets with no result
+
+A `targets` event raises no `v` either. A reader that doesn't know the kind
+passes over it, and has for each target the latest `item` recorded for it, as
+if the step had never named its targets: what it lacks is that a target is
+waiting for a result, which nothing about resuming or rolling back depends on.
+The run itself does not act on items, so a program built before the kind
+existed carries on from such a journal as from one without it. A reader that
+knows the kind should still pass over an `itemStatus` it doesn't know.
+
 ## The plan
 
 `plan` in `run.started` is a tree of nodes. In Go it is a `pipeline.NodeSpec`.
@@ -276,8 +299,8 @@ it. It raises no `v`.
   - a `run.started` whose `plan` has paths the one before it lacked means the
     groups around each new path are no longer finished. Paths it no longer
     has keep what they had.
-- **A step's `warning` events add up,** where the latest `item` for a target
-  wins. They stand until a later attempt has a `step.running` for the step,
+- **A step's `warning` events add up,** where the latest `item` or `targets`
+  naming a target wins. They stand until a later attempt has a `step.running` for the step,
   which forgets those of the attempts before it, and they go with the step's
   values and items: at a `group.reset` around it, an `undo.finished` that
   undoes it, or a `run.started` with `forced`.

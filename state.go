@@ -188,7 +188,10 @@ type Warning struct {
 	Run string
 }
 
-// ItemState is the latest result recorded for one target of a step.
+// ItemState is the latest result recorded for one target of a step, or,
+// for a target named with [StepContext.NewItems] that has had no result
+// since, that it is [ItemPending] or [ItemAnswered], with no message, data
+// or error.
 type ItemState struct {
 	Status  ItemStatus
 	Message string
@@ -323,7 +326,10 @@ func (s *State) Warnings() []Warning {
 	return out
 }
 
-// Items returns the latest result for each target of the step at path.
+// Items returns the latest result for each target of the step at path. A
+// target the step named with [StepContext.NewItems] and that has had no
+// result since is [ItemPending] or [ItemAnswered]: in the attempt running
+// now, still to come, and in one that has ended, never recorded.
 func (s *State) Items(path string) map[string]ItemState {
 	out := make(map[string]ItemState, len(s.items[path]))
 	maps.Copy(out, s.items[path])
@@ -593,19 +599,39 @@ func (s *State) apply(e Event) {
 		}
 
 		s.values[e.Path][e.Key] = e.Value
-	case EventItem:
-		if s.items[e.Path] == nil {
-			s.items[e.Path] = map[string]ItemState{}
-		}
-
-		s.items[e.Path][e.Item] = ItemState{
-			Status: e.ItemStatus, Message: e.Message, Data: e.Data, Error: e.Error, Run: e.Run,
-		}
+	case EventItem, EventTargets:
+		s.item(e)
 	case EventWarning:
 		s.warnings[e.Path] = append(s.warnings[e.Path], stepWarning{message: e.Message, run: e.Run})
 	case EventOutput, EventProgress, EventMessage, EventCustom, EventStepRetry, EventPlanChanged:
 		// Best-effort chatter: viewers render it, but it changes no state.
 		// So do they a change of plan, which run.started has applied.
+	}
+}
+
+// item applies a result for one of a step's targets, or some of its
+// targets becoming pending or answered: each replaces what was recorded for
+// its target before. Targets with a status this release doesn't know change
+// nothing.
+func (s *State) item(e Event) {
+	if e.Kind == EventTargets && e.ItemStatus != ItemPending && e.ItemStatus != ItemAnswered {
+		return
+	}
+
+	if s.items[e.Path] == nil {
+		s.items[e.Path] = map[string]ItemState{}
+	}
+
+	if e.Kind == EventItem {
+		s.items[e.Path][e.Item] = ItemState{
+			Status: e.ItemStatus, Message: e.Message, Data: e.Data, Error: e.Error, Run: e.Run,
+		}
+
+		return
+	}
+
+	for _, id := range e.Targets {
+		s.items[e.Path][id] = ItemState{Status: e.ItemStatus, Run: e.Run}
 	}
 }
 

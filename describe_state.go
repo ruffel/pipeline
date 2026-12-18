@@ -27,8 +27,9 @@ import (
 // is done. A failed step gives its error, as does a failed group that no
 // failed child explains, such as an OrderFrom group with no order to run in,
 // and a step whose Undo failed gives that error. A gate waiting for
-// approval, a group that a stop is waiting for and the point of no return
-// say so, and what comes next says when a rollback would be refused: for the
+// approval, a group that a stop is waiting for, a step with targets named
+// with [StepContext.NewItems] that have no result, and the point of no
+// return say so, and what comes next says when a rollback would be refused: for the
 // point of no return, or for a step that ran and that a change of plan
 // removed with its Undo. A gate is waiting only in the latest attempt, as
 // [State.WaitingGates] lists them: one that an earlier attempt left waiting
@@ -219,6 +220,12 @@ func (v stateView) line(n NodeSpec, prefix, role string) {
 		notes = append(notes, "undo failed: "+errorLine(el.UndoError))
 	}
 
+	if n.Kind != KindGroup {
+		if waiting := targetsNote(v.st.Items(n.Path)); waiting != "" {
+			notes = append(notes, waiting)
+		}
+	}
+
 	if v.st.waitingNow(n.Path) {
 		notes = append(notes, "waiting for approval")
 	}
@@ -241,6 +248,32 @@ func (v stateView) line(n NodeSpec, prefix, role string) {
 	}
 
 	v.b.WriteString(line + "\n")
+}
+
+// targetsNote says how many of a step's targets have no result, and how
+// many of those answered, if any targets have none.
+func targetsNote(items map[string]ItemState) string {
+	var pending, answered int
+
+	for _, it := range items {
+		switch it.Status { //nolint:exhaustive // Every result counts the same.
+		case ItemPending:
+			pending++
+		case ItemAnswered:
+			answered++
+		}
+	}
+
+	if pending+answered == 0 {
+		return ""
+	}
+
+	note := fmt.Sprintf("%d of %s without a result", pending+answered, count(len(items), "target"))
+	if answered > 0 {
+		note += fmt.Sprintf(", %d answered", answered)
+	}
+
+	return note
 }
 
 // outcomeNote says why an element was skipped, and whether its work is

@@ -46,8 +46,8 @@ type SlogOptions struct {
 //     that failed, and a failed item.
 //   - Warn: a run, group or gate that was stopped, a retry, a warning, a
 //     warned item, a warn message and a change of plan.
-//   - Debug: step.running, custom events, and output and progress where
-//     [SlogOptions] turns them on.
+//   - Debug: step.running, custom events, targets that answered, and
+//     output and progress where [SlogOptions] turns them on.
 //   - Info: everything else.
 //
 // The handler's own level decides what is written: the observer asks it
@@ -69,6 +69,8 @@ type SlogOptions struct {
 //   - step.retry: try, and the error's.
 //   - value: key, and value as JSON where [SlogOptions.Values] turns it on.
 //   - item: item, item_status, message.
+//   - targets: item_status, and targets, the ids. A step's targets are
+//     named in one record, at Info, and each that answers has one, at Debug.
 //   - progress: key, message, current and total (always there).
 //   - output: kind, stream, continued.
 //   - message, warning: kind.
@@ -153,6 +155,12 @@ func slogLevel(e Event) slog.Level {
 		return slogOutcomeLevel(e.Outcome)
 	case EventItem:
 		return slogItemLevel(e.ItemStatus)
+	case EventTargets:
+		if e.ItemStatus == ItemAnswered {
+			return slog.LevelDebug
+		}
+
+		return slog.LevelInfo
 	case EventMessage:
 		if e.Level == LevelWarn {
 			return slog.LevelWarn
@@ -192,7 +200,7 @@ func slogItemLevel(s ItemStatus) slog.Level {
 		return slog.LevelError
 	case ItemWarned:
 		return slog.LevelWarn
-	case ItemPassed, ItemSkipped:
+	case ItemPassed, ItemSkipped, ItemPending, ItemAnswered:
 		return slog.LevelInfo
 	default:
 		return slog.LevelInfo
@@ -246,6 +254,9 @@ func (o *SlogObserver) attrs(e Event) []slog.Attr {
 		a.str("item", e.Item)
 		a.str("item_status", string(e.ItemStatus))
 		a.str("message", e.Message)
+	case EventTargets:
+		a.str("item_status", string(e.ItemStatus))
+		a.list("targets", e.Targets)
 	case EventProgress:
 		a.str("key", e.Key)
 		a.str("message", e.Message)
