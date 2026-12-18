@@ -261,3 +261,41 @@ func TestStepContext_SleepOnTheSystemClockEndsWithTheTimeout(t *testing.T) {
 	require.ErrorIs(t, r.Err, context.DeadlineExceeded)
 	require.ErrorIs(t, slept, context.DeadlineExceeded)
 }
+
+// A context the step derives from its own learns that the step's timeout
+// passed only once the context package's goroutine notices, which may be
+// after Sleep's wait falls due. Sleep still reports the timeout.
+func TestStepContext_SleepOnADerivedContextReportsTheTimeout(t *testing.T) {
+	t.Parallel()
+
+	for range 50 {
+		clock := pipelinetest.NewFakeClock(clock10Start)
+		slept := make(chan error, 1)
+
+		node := pipeline.Effect("wait", pipeline.StepFunc(func(ctx context.Context, sc *pipeline.StepContext) error {
+			derived, cancel := context.WithCancel(ctx)
+			defer cancel()
+
+			err := sc.Sleep(derived, 90*time.Minute)
+			slept <- err
+
+			return err
+		})).Timeout(time.Hour)
+
+		plan, err := pipeline.NewPlan("p", node)
+		require.NoError(t, err)
+
+		ran := make(chan error, 1)
+
+		go func() {
+			_, err := pipeline.Run(t.Context(), plan, pipeline.MemoryJournal(), pipeline.WithClock(clock))
+			ran <- err
+		}()
+
+		clock10Waiters(t, clock, 2)
+		clock.Advance(2 * time.Hour)
+
+		require.ErrorIs(t, <-slept, context.DeadlineExceeded, "Sleep returned after the step's timeout had passed")
+		require.ErrorIs(t, <-ran, context.DeadlineExceeded)
+	}
+}

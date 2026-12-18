@@ -80,6 +80,11 @@ type StepContext struct {
 	// those already admitted, which close waits for before flushing.
 	closing bool
 	writes  sync.WaitGroup
+
+	// try is the context of the step's current try, bounded by its
+	// timeout, while one runs. Sleep checks it as well as the context it
+	// is given, which may be derived from it and learn late that it ended.
+	try context.Context //nolint:containedctx // Read by Sleep; set and cleared around each try.
 }
 
 // Path returns the step's path, such as "upgrade/node7/packages".
@@ -165,9 +170,16 @@ func (s *StepContext) Sleep(ctx context.Context, d time.Duration) error {
 	}
 
 	// ctx may have ended as d passed, as a timeout of the same length does
-	// under a test's clock: it wins, whichever case select picked.
+	// under a test's clock: it wins, whichever case select picked. A
+	// context derived from the step's learns that its timeout passed only
+	// once the context package's goroutine notices, so the step's own
+	// context, which reads the clock, is checked too.
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
+	}
+
+	if t := s.tryContext(); t != nil && t.Err() != nil {
+		return context.Cause(t) //nolint:contextcheck // The step's own try context, which ctx may be derived from.
 	}
 
 	return nil
@@ -451,6 +463,23 @@ func (s *StepContext) Stdout() io.Writer {
 // Stderr is [StepContext.Stdout] for standard error.
 func (s *StepContext) Stderr() io.Writer {
 	return s.writer(&s.stderr, "stderr")
+}
+
+// setTry records the context of the step's current try, or nil once it
+// has ended.
+func (s *StepContext) setTry(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.try = ctx
+}
+
+// tryContext returns the context of the step's current try, if one runs.
+func (s *StepContext) tryContext() context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.try
 }
 
 // clock is the run's clock, or the system clock for a zero StepContext.
