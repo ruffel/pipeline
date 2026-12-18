@@ -388,14 +388,6 @@ func (s StepNode) Tries(n int, backoff time.Duration) StepNode {
 	return s
 }
 
-// Retry is the old name of [StepNode.Tries].
-//
-// Deprecated: use [StepNode.Tries]; Retry(n, d) is Tries(n, d), n being the
-// number of tries, not retries.
-func (s StepNode) Retry(n int, backoff time.Duration) StepNode {
-	return s.Tries(n, backoff)
-}
-
 // Timeout bounds each try, and Undo, to d, by cancelling the context they
 // are given. A step has to watch its context to be stopped: one that ignores
 // it runs on. When it does return, the try has failed with a timeout,

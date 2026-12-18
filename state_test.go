@@ -169,14 +169,13 @@ func TestReplay_AttemptsAndPlan(t *testing.T) {
 	s := replay(t,
 		pipeline.Event{
 			Kind: pipeline.EventRunStarted, Run: "r1", Attempt: 1, TS: t0, Plan: plan,
-			Fingerprint: "sha256:abc", Labels: pipeline.L{"operation": "u-42"},
+			Fingerprint: "sha256:abc",
 		},
 		pipeline.Event{Kind: pipeline.EventRunFinished, Run: "r1", TS: t0.Add(time.Minute), Outcome: pipeline.OutcomePassed},
 	)
 
 	assert.Equal(t, plan, s.Plan)
 	assert.Equal(t, "sha256:abc", s.Fingerprint)
-	assert.Equal(t, pipeline.L{"operation": "u-42"}, s.Labels)
 	assert.Equal(t, []pipeline.AttemptState{{
 		Run: "r1", Attempt: 1, Started: t0, Finished: t0.Add(time.Minute), Outcome: pipeline.OutcomePassed,
 	}}, s.Attempts)

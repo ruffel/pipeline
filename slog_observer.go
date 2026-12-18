@@ -85,8 +85,8 @@ type SlogOptions struct {
 // are logged by default because they are recorded redacted, and the limit
 // keeps a record small: they can be up to [MaxErrorDetailsBytes].
 //
-// It never logs what redaction passes over: an attempt's plan, inputs,
-// labels and run data, an item's data, or a recorded value unless
+// It never logs what redaction passes over: an attempt's plan, inputs and
+// run data, an item's data, or a recorded value unless
 // [SlogOptions.Values] says to. Messages, output, errors and custom data
 // reach observers already redacted.
 //

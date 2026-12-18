@@ -74,23 +74,6 @@ func TestTries_IsTheNumberOfTriesWithBackoffBetween(t *testing.T) {
 	assert.Contains(t, pipeline.Describe(plan), "a (effect, 3 tries, 1h0m0s apart)")
 }
 
-// Retry is the deprecated name of Tries, and does the same.
-func TestRetry_IsTries(t *testing.T) {
-	t.Parallel()
-
-	var calls atomic.Int32
-
-	plan := mustPlan(t, pipeline.Effect("a", failsWith(&calls, func(int32) error {
-		return errors.New("down")
-	})).Retry(3, 0))
-
-	out := runPlan(t, t.Context(), plan)
-
-	require.Error(t, out.err)
-	assert.Equal(t, int32(3), calls.Load())
-	assert.Contains(t, pipeline.Describe(plan), "a (effect, 3 tries)")
-}
-
 // A permanent error is the step's last try, with tries left, and the step
 // fails with the error it wraps.
 func TestPermanent_StopsTheTries(t *testing.T) {
