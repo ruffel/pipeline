@@ -3,6 +3,116 @@
 What each release changes for a tool built on the one before, newest first.
 [Stability](./README.md#stability) says what is kept between releases.
 
+## Upgrading from v0.10.0
+
+v0.11.0 is the candidate for v1.0. It removes and renames nothing, so code
+built on v0.10.0 compiles as it is: it adds a little API and fixes
+behaviour. It changes six things a working tool can see:
+
+- **An input secret in an object's key or a number is refused** (#265).
+  The data of `Custom`, `ItemWith`, `Items.AddWith` and `WithRunData` is
+  masked string by string, so an input `Secret`'s value used as a map key,
+  or a PIN given as a number, reached the journal and every observer
+  unmasked. `Custom`, `ItemWith` and `Items.AddWith` now return an error
+  matching `ErrSecretRecorded` for such data, and record nothing, as
+  `Record` does for a secret value. `Run` and `Rollback` refuse such run
+  data with that error, and start no attempt. A secret in a string is
+  still masked, and one shorter than four bytes is neither masked nor
+  refused. A step that keyed data by a secret now fails
+  where it used to leak it: key the data by what names the secret, such as
+  where it is kept.
+- **Which warnings stand has changed twice over** (#266). What an `Undo`
+  that passed records now stands: a rollback still forgets what the step's
+  `Run` recorded, but keeps its `Undo`'s warnings, and the items it marked
+  warned, as warnings with `Warning.Item` set, not as items. They stand
+  through the rest of the rollback, its groups going back to never started
+  included, until the step's `Run` is called again, a recovery handler
+  resets its group, or a forced attempt starts over. And under `Tries`, a
+  try that failed no longer leaves its warnings once the next try calls
+  `Run`, so a warning that every try repeats is listed once, where it was
+  listed once a try. What a try's `Check` records before its `Run` stands,
+  and a try whose `Check` finds the work done leaves the warnings of the
+  try before. Items are unchanged: a target's latest result stands, from
+  whichever try. `State.Warnings`, `DescribeState` and the closing lists of
+  the plain and terminal observers all show it so. Update tests that count
+  the warnings of a step with several tries, or compare such output, such
+  as a `pipelinetest.Golden` file.
+- **`StoppedCleanly` doesn't say who stopped the run** (#263). It is true
+  for any clean stop: one by `WithStopAfter`, a `Stopper`, `RequestStop`
+  from another process or a gate's `TimeoutStop`. The README's tool took it
+  to mean "stopped where `--stop-after` asked", ruling out only its own
+  Ctrl-C with `stopper.Done()`, so a stop by another process or a gate's
+  timeout before the run reached the element was reported as going as
+  asked. If you copied that, use the new `StoppedAfter(res, err)` and drop
+  the `stopper.Done()` check, as the README's tool now does.
+  `StoppedCleanly` is unchanged. A `Stopper`'s cancel made just as the
+  work ends is now recorded, as a `stop.requested`, where it was lost.
+- **The "A step left standing" recipe called `Run`** (#262). Its `Check`
+  sent a standing step on to `Run`, so the step's `Run` counted as called.
+  If an earlier attempt's `Check` had found the work in place, a rollback
+  then called its `Undo` on work it never did, and an `Irreversible` one
+  made `Rollback` refuse with `ErrIrreversible`. If you copied it, have the
+  `Check` hook say why it stands and return true, done, when the condition
+  holds, as [the recipe](./docs/reference.md#a-step-left-standing) now
+  does: the step is recorded as skipped, `done`, not passed, and its
+  `Run` isn't called. A step with no `Check` still stands in its `Run`;
+  give it one if it can first be reached while standing.
+- **The terminal view draws named targets and resumes** (#268).
+  `NewItems(ids...)` gets one line, `◌ 12 targets pending`, with the ids
+  when there are five or fewer; each result for a named target says
+  `· 2 of 12 back`; the step's last line counts the targets left
+  `answered` or `pending`; an answer writes no line. An attempt that
+  carries on from one that did not pass writes
+  `↻ resuming after attempt 1, interrupted during …` under its opening
+  box, as the plain observer does. A `SkipWhen` reason of several lines is
+  drawn on one. Update tests that compare its output. `observers/terminal`
+  v0.11.0 requires core v0.11.0, which `go get` brings in with it.
+- **The slog observer logs `no_undo` and `try`** (#265, #266): `no_undo`,
+  the reason given, on the `undo.finished` of a step marked `NoUndo`, and
+  `try` on `step.running` and on a step's `warning`.
+
+The journal has no new kinds and no new schema version (#266). Each try
+that calls `Run` writes a `step.running` of its own, with `try`, its
+number from 1, where v0.10.0 wrote one for the first such try of an
+attempt, without `try`. A step's `warning` carries `try` too, the try whose
+`Check` or `Run` recorded it; one an `Undo` recorded has none. A tool that
+counts a step's `step.running` events, or expects one an attempt, must
+expect one a try; `pipelinetest.Trace` shows each. v0.10.0 reads a journal
+v0.11.0 wrote, and has every element's state right: it takes a repeated
+`step.running` as the first again, and passes over `try`. It keeps every
+try's warnings, as it did, and forgets an `Undo`'s. v0.11.0 reads journals
+written by v0.10.0, keeping every try's warnings, as there is no `try` to
+tell them apart, and now an `Undo`'s too.
+
+And things worth adopting:
+
+- **`Result.Stop` says who stopped the run** (#263): the stop or cancel
+  the attempt was asked for, as `AttemptState.Stop` reads it from the
+  journal. Its `By` is `stopper`, `control`, `timeout` or `stop-after`.
+  The first graceful stop counts, and a cancel outranks it. It is nil when
+  nothing asked, a cancel of `Run`'s context included. `Rollback`'s
+  `Result` has it too. `StoppedAfter(res, err)` is `StoppedCleanly` where
+  the stop was the one `WithStopAfter` made.
+- **`AttemptState.Seq` attaches a viewer to a running attempt** (#264).
+  It is the sequence number of the attempt's `run.started`, read from
+  journals of every release. `Follow` with `After: attempt.Seq - 1`,
+  `Next: true` and `History: HistoryLifecycle` gives the observers that
+  attempt from its start, plan included, and nothing of the attempts
+  before, and returns at its `run.finished`. Following from `After: 0`
+  replays every attempt before it, and from `LastSeq` misses its
+  `run.started`. [Following a run](./docs/reference.md#following-a-run)
+  has the code.
+- **`Plan.Element(path)` finds one element** (#264): what
+  `plan.Spec().Element(path)` returns, without describing the whole plan.
+- **What `NoUndo` relies on is written down** (#265). A rollback calls only
+  the `Undo` of a step whose `Run` was called, so if the step whose `Undo`
+  covers a `NoUndo` step had its `Check` find the work done when first
+  reached, a rollback that passes puts the marked step back at never
+  started with its work in place. Give the covering step no `Check` that
+  can skip it, and make its `Run` safe to call again.
+- **CI fails on an incompatible API change once the module is v1** (#261),
+  as the README's Stability section promises from v1.0.0.
+
 ## Upgrading from v0.9.0
 
 v0.10.0 removes the deprecated API and renames or tightens a few things
