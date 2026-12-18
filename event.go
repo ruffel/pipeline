@@ -22,6 +22,12 @@ import (
 //     group carries the order its children run in. Programs built before
 //     the option existed refuse the journal, where they would otherwise
 //     resume the group in the plan's own order.
+//   - 4 is a rollback with a step marked [StepNode.NoUndo] to reach. The
+//     step's undo.finished carries [Event.NoUndo], and once the rollback
+//     passes the step goes back to never started. Programs built before
+//     that refuse the journal, where they would otherwise take the step as
+//     still done, and a later run would skip it although another step's
+//     Undo has taken its work back.
 //
 // Readers ignore event kinds and fields they don't know. So a new kind or
 // field that only informs viewers, which an older reader can pass over
@@ -29,13 +35,14 @@ import (
 // what [Replay] computes, or that an older writer must not carry on from
 // without honouring, needs a new version, so that older programs refuse the
 // journal instead of misreading it.
-const SchemaVersion = schemaOrder
+const SchemaVersion = schemaNoUndo
 
 // The schema versions. An event with none set is written as the first.
 const (
-	schemaBase  = 1
-	schemaDrain = 2
-	schemaOrder = 3
+	schemaBase   = 1
+	schemaDrain  = 2
+	schemaOrder  = 3
+	schemaNoUndo = 4
 )
 
 // EventKind says what an [Event] records.
@@ -155,8 +162,9 @@ const (
 	// ReasonRunSkipped means a step returned ErrSkipRun before the element
 	// started.
 	ReasonRunSkipped Reason = "run-skipped"
-	// ReasonNoUndo means a rollback left a step as it was because the step
-	// has no Undo.
+	// ReasonNoUndo means a rollback did not undo a step because the step
+	// has no Undo. Unless the step is marked [StepNode.NoUndo], which its
+	// undo.finished says in [Event.NoUndo], the step is left as it was.
 	ReasonNoUndo Reason = "no-undo"
 	// ReasonCondition means the element's SkipWhen condition skipped it
 	// before it started. See [StepNode.SkipWhen].
@@ -360,6 +368,11 @@ type Event struct {
 	Error      *ErrorInfo `json:"error,omitempty"`
 	DurationMs int64      `json:"ms,omitempty"`
 	Try        int        `json:"try,omitempty"`
+	// NoUndo is on the undo.finished of a step marked [StepNode.NoUndo]:
+	// the reason it was given. Another step's Undo takes the step's work
+	// back, so once the rollback passes, the step goes back to never
+	// started, as one undone does.
+	NoUndo string `json:"noUndo,omitempty"`
 
 	// value and progress.
 	Key   string          `json:"key,omitempty"`

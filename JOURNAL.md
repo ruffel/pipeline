@@ -22,7 +22,7 @@ Every event has these fields:
 
 | Field  | Meaning                                                                    |
 | ------ | -------------------------------------------------------------------------- |
-| `v`    | The schema version it was written as: 1, 2 or 3, see [Reading one](#reading-one) |
+| `v`    | The schema version it was written as: 1 to 4, see [Reading one](#reading-one) |
 | `seq`  | A number that only increases through the file                              |
 | `ts`   | When it was written, in UTC                                                |
 | `kind` | What it records, from the table below                                      |
@@ -60,7 +60,7 @@ one can't be written. The rest are best-effort: a crash can lose the last few.
 | `stop.requested` | yes     | the root     | `mode`, `by`, `who`, `uid`                                                                                                         |
 | `plan.changed`   | yes     | the root     | `added`, `removed`                                                                                                                 |
 | `undo.started`   | yes     | a step       |                                                                                                                                    |
-| `undo.finished`  | yes     | a step       | `outcome`, `reason`, `error`, `ms`                                                                                                 |
+| `undo.finished`  | yes     | a step       | `outcome`, `reason`, `noUndo`, `error`, `ms`                                                                                       |
 
 What each one means:
 
@@ -135,8 +135,11 @@ What each one means:
   the paths the new plan has and the old one had, in plan order. It is there to
   be shown: the two plans in the `run.started` events say the same.
 - **`undo.finished`** is a rollback's result for one step. A step without
-  `undo` is `skipped` with `no-undo` and keeps its outcome; one with `noUndo`
-  has a `message` with the reason before it.
+  `undo` is `skipped` with `no-undo`. One whose plan node has `noUndo` has a
+  `message` with the reason before it, and the reason in its own `noUndo`:
+  another step's `undo` takes its work back, so once the rollback passes, it
+  goes back to never started, as a step `undone` does. Until then it keeps
+  its outcome, as a step with neither always does.
 
 A step that is skipped without being started has a `step.finished` and no
 `step.started`: one an earlier attempt finished, one its group or the run
@@ -286,7 +289,11 @@ knows the kind should still pass over an `itemStatus` it doesn't know.
   Version 3 marks an attempt whose `plan` has a group with `orderFrom`, or
   that carries on in an `order` settled earlier, and adds `order` to that
   group's `group.started`: a program that doesn't know the option would carry
-  on in the plan's own order.
+  on in the plan's own order. Version 4 marks a rollback with a step to reach
+  whose node has `noUndo`, and adds `noUndo` to that step's `undo.finished`:
+  a program that doesn't know it would leave the step done once the rollback
+  passed, and a later run would skip it. A rollback written before version 4
+  has no `noUndo` on its events, and leaves such a step done.
 - **An attempt is the events sharing a `run`,** from its `run.started` to its
   `run.finished`. Later attempts append to the same file.
 - **The latest event about a path wins,** with five exceptions:
@@ -295,7 +302,10 @@ knows the kind should still pass over an `itemStatus` it doesn't know.
     of the group and of the groups beneath it too;
   - an `undo.finished` with outcome `undone` takes its step back to never
     started;
-  - a rollback that passes makes every gate wait again;
+  - a rollback that passes makes every gate wait again, and takes each step
+    for which it wrote an `undo.finished` with `noUndo` back to never
+    started, as an `undone` does. A rollback with no `run.finished`, or one
+    that did not pass, leaves them as they were;
   - a `run.started` with `forced` means nothing done before it counts as done,
     and no `order` before it counts as settled;
   - a `run.started` whose `plan` has paths the one before it lacked means the
@@ -305,7 +315,8 @@ knows the kind should still pass over an `itemStatus` it doesn't know.
   naming a target wins. They stand until a later attempt has a `step.running` for the step,
   which forgets those of the attempts before it, and they go with the step's
   values and items: at a `group.reset` around it, an `undo.finished` that
-  undoes it, or a `run.started` with `forced`.
+  undoes it, a rollback that passes after its `undo.finished` with `noUndo`,
+  or a `run.started` with `forced`.
 - **What a step was when it ran is in the attempt that ran it.** A
   `step.running` for a step that its own attempt's `plan` marks `irreversible`
   is a point of no return, and nothing after it takes that back: not an

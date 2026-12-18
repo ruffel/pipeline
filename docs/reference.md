@@ -150,17 +150,19 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
 - The steps of an `OrderFrom` group are undone in the reverse of the order
   they ran in, which is not the order the plan lists them in.
 - A step with no `Undo` is skipped and reported, and the rollback still passes.
-  The step stays done, so a later `Run` doesn't do it again. `Describe` shows
-  which steps have an `Undo`, before anything runs.
+  Unless it is marked `NoUndo(reason)`, below, the step keeps its outcome: a
+  later `Run` skips it if it is an `Effect` that passed and has no `Check`,
+  and every later rollback reaches it again. `Describe` shows which steps
+  have an `Undo`, before anything runs.
 - **A rollback with nothing to reach is refused** with
   `ErrNothingToRollBack`, and nothing is written to the journal: one with no
   attempts, or whose attempts called the `Run` of no step that a rollback
   hasn't undone since, because `Check` found everything done, or a rollback
   has passed and undone it all. A rollback that undid nothing would let `Run`
   start over a journal whose latest attempt passed. A step that ran with no
-  `Undo` is still reached, so a journal with one is rolled back, and the step
-  reported, each time. A rollback that hasn't finished is never refused this
-  way: calling `Rollback` again finishes it.
+  `Undo`, and is not marked `NoUndo`, is still reached, so a journal with one
+  is rolled back, and the step reported, each time. A rollback that hasn't
+  finished is never refused this way: calling `Rollback` again finishes it.
 - **Open the journal for a rollback with `OpenExistingJournal`.** It opens
   the journal as `OpenJournal` does, with the same lock and the same checks,
   but creates nothing: with no file at the path, or no directory for it, its
@@ -183,6 +185,19 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   plan removed is let through if the last plan that had it marked it. The
   reason is a setting, not part of the plan's shape: rewording it doesn't
   change the fingerprint.
+- **Once the rollback passes, a `NoUndo` step is back at never started**, as
+  a step whose `Undo` passed is: what it recorded is forgotten, the groups
+  around it are no longer settled, and the next `Run` does it again, with
+  the step whose `Undo` took its work back. Not before: until the rollback
+  passes, that `Undo` may be still to run, or may have failed, and the step
+  keeps its outcome. `Run` is refused until then anyway, and the rollback
+  that carries on reaches the step again. A marked step that a change of
+  plan removed is not reached, so it keeps its record. A rollback that
+  reaches a marked step is written as journal schema version 4, which
+  releases before v0.10.0 refuse. One written by such a release left its
+  marked steps done, and reads that way still; to have them done again,
+  roll back once more: the rollback reaches only those steps, undoes
+  nothing, and passes.
 - A step marked `Irreversible()` is a point of no return. Once any attempt has
   called its `Run`, whether it passed, failed or was interrupted, `Rollback`
   refuses with `ErrIrreversible`, naming the step, and undoes nothing: undoing

@@ -19,14 +19,17 @@ import (
 // group are undone in the reverse of the order they ran in. A step without an
 // Undo is recorded as skipped, with reason [ReasonNoUndo], and keeps its
 // outcome. One marked [StepNode.NoUndo] is recorded the same way, after a
-// message that gives its reason.
+// message that gives its reason, and keeps its outcome only until the
+// rollback passes.
 //
 // An Undo can read what the step's Run recorded, with
 // [StepContext.Recorded], even if that Run was interrupted. A step undone
 // goes back to never started, its recorded values and items are forgotten,
 // and the groups around it are no longer settled: [ElementState] says where
-// they then stand. Once a rollback passes, gates wait again, and [Run] runs
-// what it undid again.
+// they then stand. Once a rollback passes, gates wait again, and every step
+// marked NoUndo that it reached goes back to never started, as one undone
+// does: another step's Undo has taken its work back. [Run] then runs again
+// what the rollback undid, and those steps with it.
 //
 // Rollback stops at the first Undo that fails, and returns its error in a
 // [StepError]. The step keeps its outcome, with the error beside it in
@@ -124,6 +127,12 @@ func toUndo(prior *State, plan *Plan) []*node {
 	return steps
 }
 
+// reachesNoUndo reports whether a rollback of plan against a journal that
+// stands at prior has a step marked NoUndo to reach.
+func reachesNoUndo(prior *State, plan *Plan) bool {
+	return slices.ContainsFunc(toUndo(prior, plan), func(n *node) bool { return n.noUndo != "" })
+}
+
 // canUndo reports why a rollback of plan may not start against a journal
 // that stands at prev, which has attempts: an irreversible step has run, a
 // step that ran was removed from the plan with its Undo, if strict, a step
@@ -217,7 +226,12 @@ func (r *runner) undo(ctx context.Context, n *node) error {
 			_ = r.emit(Event{Kind: EventMessage, Path: n.path, Level: LevelInfo, Message: "no undo: " + n.noUndo})
 		}
 
-		return r.emit(Event{Kind: EventUndoFinished, Path: n.path, Outcome: OutcomeSkipped, Reason: ReasonNoUndo})
+		// One marked NoUndo goes back to never started once the rollback
+		// passes, and its event says so: not before, because the Undo that
+		// takes its work back may be still to run, and may fail.
+		return r.emit(Event{
+			Kind: EventUndoFinished, Path: n.path, Outcome: OutcomeSkipped, Reason: ReasonNoUndo, NoUndo: n.noUndo,
+		})
 	}
 
 	start := r.clock.Now()

@@ -241,6 +241,26 @@ last plan that had it. Older programs ignore the field, and the worst they do
 with it is refuse a strict rollback, so it needed no new schema version. The
 reason is a setting, so it is not part of the fingerprint.
 
+At first a marked step kept its outcome after the rollback, as any step with
+no `Undo` does. That was wrong for the very case the marker is for: the
+archive's `Undo` had put the files back, the journal still said the edit was
+done, and the next run skipped it. Since v0.10.0 the step goes back to never
+started, as an undone step does, but only once the rollback passes: that is
+when every `Undo` in it has passed, the archive's included, and it is the
+moment gates already wait again. Clearing the step at its own `undo.finished`
+would bring back the problem the marker exists to avoid, as the step is
+reached before the step whose `Undo` covers it.
+
+Replay must know that the step was marked, and it reads that from the event,
+which carries the reason as `noUndo`, not from the plan. Reading the plan
+would change what journals written before v0.10.0 mean: a status tool on the
+older release and a runner on the newer would disagree about the same lines,
+and the newer would redo work the journal says is done. Such a journal reads
+as it was written, and rolling it back once more brings the marked steps back.
+A program that doesn't know the field would leave the step done, so a
+rollback with a marked step to reach is written as schema version 4, which
+those programs refuse; no other attempt needs it.
+
 ## Gates Wait Through the Journal
 
 **Decision:** A gate records that it is waiting, with its deadline, and what

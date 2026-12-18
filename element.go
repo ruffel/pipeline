@@ -422,15 +422,24 @@ func (s StepNode) Irreversible() StepNode {
 // work is undone with another step's, such as an edit to files that an
 // earlier step archived and whose Undo restores the archive whole.
 //
-// A rollback treats it as it does any step without an Undo: it is recorded
-// as skipped, with reason [ReasonNoUndo], and keeps its outcome. The
-// difference is under [WithStrictUndo], which refuses a rollback that would
-// reach a step with no Undo unless the step is marked. The reason is shown by
-// [Describe], and in a message when a rollback reaches the step.
+// A rollback reaches it as it does any step without an Undo, and records it
+// as skipped, with reason [ReasonNoUndo] and the reason given here. Until the
+// rollback passes, the step keeps its outcome: the Undo that takes its work
+// back may not have run yet, or may fail. Once it passes, every Undo in it
+// has, and the step goes back to never started, as one undone does: the
+// next [Run] does it again, with the step whose Undo took its work back. A
+// step with no Undo that is not marked keeps its outcome.
+//
+// [WithStrictUndo] refuses a rollback that would reach a step with no Undo,
+// unless the step is marked. The reason is shown by [Describe], and in a
+// message when a rollback reaches the step.
 //
 // Mark the step instead of giving it an Undo that does nothing: such an Undo
 // is recorded as having undone the step, and the journal then says the step's
 // work is gone before the Undo that takes it away has run.
+//
+// A rollback that reaches a marked step is written as journal schema version
+// 4 (see [SchemaVersion]), which releases before v0.10.0 refuse.
 //
 // [NewPlan] refuses an empty reason, and the marker on an Observe step, which
 // changes nothing, on a step that has an Undo, and on an [StepNode.Irreversible]

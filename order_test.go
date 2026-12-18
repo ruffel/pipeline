@@ -794,7 +794,6 @@ func TestOrderFrom_AnAttemptThatNeedsItIsWrittenAsVersion3(t *testing.T) {
 	assert.Equal(t, 2, version(resumeOn(t, pipeline.MemoryJournal(), plan(false, true)).events))
 	assert.Equal(t, 3, version(resumeOn(t, pipeline.MemoryJournal(), plan(true, false)).events))
 	assert.Equal(t, 3, version(resumeOn(t, pipeline.MemoryJournal(), plan(true, true)).events), "the newest any group needs")
-	assert.Equal(t, 3, pipeline.SchemaVersion)
 
 	// One journal holds attempts of several versions.
 	j := pipeline.MemoryJournal()

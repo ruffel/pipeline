@@ -32,8 +32,8 @@ stateDiagram-v2
     WA --> passed: an approver, Approve or TimeoutContinue
     WA --> failed: TimeoutDecline, cancel, no approver left
     WA --> stopped: stop, or TimeoutStop
-    passed --> NR: Rollback, Undo passed
-    failed --> NR: Rollback, Undo passed
+    passed --> NR: Rollback, Undo passed, or NoUndo and the rollback passed
+    failed --> NR: Rollback, Undo passed, or NoUndo and the rollback passed
 ```
 
 - **Every arrow into `started`, `running`, `waiting` or a final state is a
@@ -109,8 +109,8 @@ was removed with its `Undo`, and with `ErrNothingToRollBack`.
 | The step                              | The rollback                                            | Once the rollback has passed                         |
 | ------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------- |
 | Has an `Undo`                         | Calls it: `undone`                                      | Never started; its values, items and warnings forgotten |
-| Has no `Undo`                         | Records `skipped`, `no-undo`; `WithStrictUndo` refuses  | As it was: done if it had passed, and reached by every later rollback |
-| `NoUndo(reason)`                      | The same, with the reason; `WithStrictUndo` allows it   | The same: still done                                 |
+| `NoUndo(reason)`                      | Records `skipped`, `no-undo`, with the reason; `WithStrictUndo` allows it | The same: never started                  |
+| Has no `Undo`, and no `NoUndo`        | Records `skipped`, `no-undo`; `WithStrictUndo` refuses  | As it was: done if it had passed, and reached by every later rollback |
 | `Irreversible()`, and its `Run` called | The whole rollback is refused                          | —                                                    |
 | `Run` never called (`Check` found it done) | Left alone                                         | As it was                                            |
 | `Observe`                             | Left alone                                              | As it was, or never started with its group           |
@@ -118,7 +118,11 @@ was removed with its `Undo`, and with `ErrNothingToRollBack`.
 | Was in a group that a recovery handler reset | Left alone: the handler is undone in its place; an irreversible one still refuses | Never started, as the reset left it |
 
 - **A step left done is skipped by the next `Run`** if it is an `Effect` with
-  no `Check`, even when the step whose `Undo` took its work back runs again.
+  no `Check`. A step whose work another step's `Undo` takes back is marked
+  `NoUndo(reason)`, so that it is not left done.
+- **A `NoUndo` step is left as it was until the rollback passes**, since the
+  `Undo` that takes its work back may be still to run, and may fail. One that
+  a change of plan removed is not reached, and keeps its record.
 - **A group around an undone step is no longer settled.** It is `started`
   while work beneath it still stands, and never started once none does.
 - **An `Undo` that fails ends the rollback as failed.** The step keeps its

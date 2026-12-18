@@ -77,8 +77,10 @@ func archivePlan(t *testing.T, c *calls, extra ...pipeline.Element) *pipeline.Pl
 }
 
 // Under WithStrictUndo a step marked NoUndo is let through, and recorded as
-// any step without an Undo is: skipped, with its outcome kept. The archive's
-// Undo runs after it, as it always did.
+// any step without an Undo is: skipped, with the reason it was marked with.
+// The archive's Undo runs after it, as it always did. Once the rollback has
+// passed, the marked steps are back at never started, as the archive is: its
+// Undo has taken their work back.
 func TestRollback_StrictUndoAcceptsNoUndo(t *testing.T) {
 	t.Parallel()
 
@@ -103,6 +105,12 @@ func TestRollback_StrictUndoAcceptsNoUndo(t *testing.T) {
 		"undo.finished p/archive undone",
 	}, trace(back.events), "the journal clears nothing before the archive's Undo has run")
 
+	for _, e := range back.events {
+		if e.Kind == pipeline.EventUndoFinished && e.Path != "p/archive" {
+			assert.Equal(t, restoredWithArchive, e.NoUndo, e.Path)
+		}
+	}
+
 	// A message before each says why it is left as it is.
 	assert.Equal(t, []string{
 		"message p/setting no undo: " + restoredWithArchive,
@@ -117,13 +125,9 @@ func TestRollback_StrictUndoAcceptsNoUndo(t *testing.T) {
 	state, err := j.State()
 	require.NoError(t, err)
 
-	for _, path := range []string{"p/edit", "p/setting"} {
-		el := state.Element(path)
-		assert.Equal(t, pipeline.StatusPassed, el.Status, path)
-		assert.True(t, el.RunCalled, path)
+	for _, path := range []string{"p/archive", "p/edit", "p/setting", "p"} {
+		assert.Equal(t, pipeline.ElementState{Status: pipeline.StatusNotReached}, state.Element(path), path)
 	}
-
-	assert.Equal(t, pipeline.StatusNotReached, state.Element("p/archive").Status)
 }
 
 // A step with neither an Undo nor the marker is still refused, and it alone
@@ -195,6 +199,8 @@ func TestRollback_NoUndoOnAFailureHandler(t *testing.T) {
 
 	back := resumeRollback(t, j, plan, pipeline.WithStrictUndo())
 	require.NoError(t, back.err)
+	assert.Equal(t, pipeline.StatusNotReached, stateOf(t, j).Element("p/alert").Status,
+		"the handler is back at never started, and runs only if its group fails again")
 	assert.Equal(t, []string{
 		"undo.finished p/alert skipped/no-undo",
 		"undo.started p/apply",
@@ -322,6 +328,12 @@ func ExampleStepNode_NoUndo() {
 	fmt.Println("error:", err)
 	fmt.Println("app.conf:", config["app.conf"])
 
+	// The rollback has passed, so edit is back at never started, with the
+	// archive: the next run does both again.
+	_, err = pipeline.Run(context.Background(), plan, journal)
+	fmt.Println("error:", err)
+	fmt.Println("app.conf:", config["app.conf"])
+
 	// Output:
 	// configure
 	// ├── archive (effect, undo)
@@ -334,4 +346,6 @@ func ExampleStepNode_NoUndo() {
 	// ✓ configure rolled back
 	// error: <nil>
 	// app.conf: port=80
+	// error: <nil>
+	// app.conf: port=8080
 }
