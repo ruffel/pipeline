@@ -1724,6 +1724,7 @@ it failed before any ran, has nothing to roll back, and the status says so:
 [docs/reference.md](./docs/reference.md) has the rules in full: what a
 resume does with each step, what a rollback undoes, and what a step can do
 through its `StepContext`.
+[docs/model.md](./docs/model.md) has the run model in one place: states, tables and what may combine.
 
 ### Observers
 
