@@ -3,6 +3,7 @@ package pipeline_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/ruffel/pipeline"
@@ -157,4 +158,50 @@ func TestData_StillMasksAnInputSecretInAString(t *testing.T) {
 	require.NoError(t, run.err)
 	assert.JSONEq(t, want, string(run.events[0].Data))
 	fix11AssertNoSecret(t, run.events)
+}
+
+// fix11MaskInputs holds one input secret: a part of the mask itself.
+type fix11MaskInputs struct {
+	Token pipeline.Secret
+}
+
+// A secret that the mask happens to contain is masked in a string, as any
+// is, and what is left there is the mask, not the secret: the data is
+// recorded, not refused, and so are an error's details.
+func TestData_MasksASecretThatTheMaskContains(t *testing.T) {
+	t.Parallel()
+
+	for _, secret := range []string{"secret", "secr", "cret", "[sec", "ret]"} {
+		t.Run(secret, func(t *testing.T) {
+			t.Parallel()
+
+			inputs := fix11MaskInputs{Token: pipeline.NewSecret(secret)}
+			data := map[string]any{"token": secret, "said": []string{"it was " + secret}}
+			want := `{"token": "[secret]", "said": ["it was [secret]"]}`
+
+			out, err := recordInStep(t, inputs, func(s *pipeline.StepContext) error {
+				return s.Custom("auth.try", data)
+			})
+			if assert.NoError(t, err, "Custom") {
+				assert.JSONEq(t, want, string(errDetailEvent(t, out.events, pipeline.EventCustom, "p/a").Data))
+			}
+
+			out, err = recordInStep(t, inputs, func(s *pipeline.StepContext) error {
+				return s.ItemWith("db", pipeline.ItemPassed, "", data)
+			})
+			if assert.NoError(t, err, "ItemWith") {
+				assert.JSONEq(t, want, string(out.state.Items("p/a")["db"].Data))
+			}
+
+			run := runPlan(t, t.Context(), mustPlan(t, pipeline.EffectFunc("a", fix11Noop)),
+				pipeline.WithInputs(inputs), pipeline.WithRunData(data))
+			if assert.NoError(t, run.err, "WithRunData") {
+				assert.JSONEq(t, want, string(run.events[0].Data))
+			}
+
+			info, _ := errDetailRun(t, detailedError{details: data, err: errors.New("refused")},
+				pipeline.WithInputs(inputs))
+			assert.JSONEq(t, want, string(info.Details), "the details are kept, masked")
+		})
+	}
 }

@@ -185,16 +185,97 @@ func (r *redactor) holdsJSON(raw json.RawMessage) bool {
 	}
 }
 
-// keepsJSON reports whether raw would still hold one of the run's input
-// secrets once its strings were masked: in an object key or a number, where
-// redaction does not reach. Only the secrets are masked here, not the
-// consumer's function, which is no help in finding them.
+// keepsJSON reports whether raw holds one of the run's input secrets where
+// redaction does not reach it: in an object key or a number. Strings are
+// left out: redaction masks a secret in them, and the mask it leaves, which
+// may hold a short secret such as "cret", is not the secret. Keys are
+// compared as decoded, as holdsJSON compares strings, and every one is
+// checked, a key that repeats included.
 func (r *redactor) keepsJSON(raw json.RawMessage) bool {
 	if r == nil || len(r.secrets) == 0 || len(raw) == 0 {
 		return false
 	}
 
-	return r.holdsJSON((&redactor{secrets: r.secrets}).json(raw))
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+
+	var w jsonPlace
+
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return false
+		}
+
+		if err != nil {
+			// It was encoded by this package, so this should not happen. Look
+			// at the bytes as they are.
+			return r.holds(string(raw))
+		}
+
+		switch x := tok.(type) {
+		case json.Delim:
+			w.delim(x)
+		case string:
+			if !w.key() {
+				w.ended()
+			} else if r.holds(x) {
+				return true
+			}
+		case json.Number:
+			if r.holds(x.String()) {
+				return true
+			}
+
+			w.ended()
+		default:
+			w.ended()
+		}
+	}
+}
+
+// jsonPlace follows where a json.Decoder's tokens are, so that an object's
+// keys can be told from its string values.
+type jsonPlace struct {
+	// in holds the objects and arrays the tokens are in, innermost last.
+	in []jsonContainer
+}
+
+// jsonContainer is an object or an array that a jsonPlace is in: whether
+// it is an object, and if so whether a key is next.
+type jsonContainer struct{ object, keyNext bool }
+
+// delim enters or leaves an object or an array.
+func (p *jsonPlace) delim(d json.Delim) {
+	switch d {
+	case '{':
+		p.in = append(p.in, jsonContainer{object: true, keyNext: true})
+	case '[':
+		p.in = append(p.in, jsonContainer{})
+	default:
+		p.in = p.in[:len(p.in)-1]
+		p.ended()
+	}
+}
+
+// key reports whether the next string is an object's key, and if it is,
+// notes that the key's value comes after it.
+func (p *jsonPlace) key() bool {
+	n := len(p.in)
+	if n == 0 || !p.in[n-1].keyNext {
+		return false
+	}
+
+	p.in[n-1].keyNext = false
+
+	return true
+}
+
+// ended notes that a value has ended: in an object, a key comes next.
+func (p *jsonPlace) ended() {
+	if n := len(p.in); n > 0 && p.in[n-1].object {
+		p.in[n-1].keyNext = true
+	}
 }
 
 // failedJSON is redactionFailed as a JSON string.
