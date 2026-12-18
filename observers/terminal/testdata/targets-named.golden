@@ -1,0 +1,36 @@
+╭────────────────────────────────────────────────────────────────────────╮
+│                           Pipeline: upgrade                            │
+│                            drain ➔ packages                            │
+╰────────────────────────────────────────────────────────────────────────╯
+· drain
+│ ◌ 2 targets pending: web1, web2
+│ ✓ web2 · 1 of 2 back — drained
+│ ! web1 · 2 of 2 back — slow to drain
+✓ drain · 1 passed, 1 warned
+· packages
+│ ◌ 12 targets pending
+│ ✓ node3 · 2 of 12 back — 2.4 installed
+│ ✓ node1 · 3 of 12 back
+│ ✓ node2 · 4 of 12 back
+│ ✓ node4 · 5 of 12 back
+│ ✗ node5 · 6 of 12 back — dpkg was interrupted
+│ ✓ node6 · 7 of 12 back
+│ ✓ node8 · 8 of 12 back
+│ ⊘ node9 · 9 of 12 back — already on 2.4
+│ ✓ node10 · 10 of 12 back
+│ ✓ node11 · 11 of 12 back
+│ ✓ node12 · 12 of 12 back
+✗ packages — node5: dpkg was interrupted
+  pipeline: no result for node7 · 9 passed, 1 failed, 1 skipped, 1 answered
+╭────────────────────────────────────────────────────────────────────────╮
+│ Pipeline failed                                                        │
+│                                                                        │
+│ Failed:                                                                │
+│   ✗ packages — node5: dpkg was interrupted                             │
+│     pipeline: no result for node7                                      │
+│                                                                        │
+│ 1 warning:                                                             │
+│   ! drain: web1 — slow to drain                                        │
+│                                                                        │
+│ Total time: 0s                                                         │
+╰────────────────────────────────────────────────────────────────────────╯

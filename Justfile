@@ -51,8 +51,11 @@ sync-submodules:
     set -euo pipefail
     sha="$(git rev-parse origin/main)"
     for mod in {{MODULES}}; do
-        (cd "$mod" && GOWORK=off go get "github.com/ruffel/pipeline@${sha}")
+        (cd "$mod" && GOWORK=off go get "github.com/ruffel/pipeline@${sha}" && GOWORK=off go mod tidy)
     done
+    # The examples replace both modules with the local copies, but their
+    # go.mod must still name at least what the submodules require.
+    (cd examples && GOWORK=off go mod tidy)
 
 # Compile the packages and their tests for Windows, without running them.
 # File journals are unsupported there, but the package must still build.
