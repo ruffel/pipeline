@@ -147,8 +147,6 @@ const (
 	ReasonRecovered Reason = "recovered"
 	// ReasonSettled means the group finished and passed in an earlier attempt.
 	ReasonSettled Reason = "settled"
-	// ReasonNotReached means the run ended before the element started.
-	ReasonNotReached Reason = "not-reached"
 	// ReasonGroupSkipped means a step in the element's group returned
 	// ErrSkipGroup before the element started.
 	ReasonGroupSkipped Reason = "group-skipped"
