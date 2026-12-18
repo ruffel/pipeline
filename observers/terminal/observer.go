@@ -411,13 +411,13 @@ func (o *Observer) closeInterrupted() {
 }
 
 // title is the closing box's first line, such as "Pipeline passed".
-func (o *Observer) title(outcome string, c lipgloss.TerminalColor) string {
+func (o *Observer) title(outcome string, c Color) string {
 	what := "Pipeline"
 	if o.rollback {
 		what = "Rollback"
 	}
 
-	return o.style().Bold(true).Foreground(c).Render(what + " " + outcome)
+	return o.style().Bold(true).Foreground(c.terminalColor()).Render(what + " " + outcome)
 }
 
 // outcomeLists is the closing box's lists of what failed and what a cancel
@@ -560,7 +560,7 @@ func warnings(n int) string {
 
 // list is a heading and its entries for the closing box, or nothing if
 // there are none. An entry's lines after the first are indented under it.
-func (o *Observer) list(heading string, entries []string, icon string, c lipgloss.TerminalColor) []string {
+func (o *Observer) list(heading string, entries []string, icon string, c Color) []string {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -862,11 +862,12 @@ func (o *Observer) guides(n int) string {
 //
 // Without colors, as when w is not a terminal or NO_COLOR is set, nothing is
 // asked: lipgloss would ask for an adaptive color all the same, though the
-// answer changes nothing.
+// answer changes nothing. Nor is anything asked when every color of the
+// palette is the same on either background.
 func (o *Observer) settleBackground() {
 	o.background.Do(func() {
 		dark := true // What lipgloss assumes when the terminal doesn't say.
-		if o.r.ColorProfile() != termenv.Ascii {
+		if o.r.ColorProfile() != termenv.Ascii && o.p.adaptive() {
 			dark = o.askBackground(o.r)
 		}
 
@@ -889,7 +890,7 @@ func (o *Observer) box(align lipgloss.Position, lines []string) {
 		lines[i] = inner.Render(l)
 	}
 
-	border := o.style().BorderStyle(lipgloss.RoundedBorder()).BorderForeground(o.p.Primary).
+	border := o.style().BorderStyle(lipgloss.RoundedBorder()).BorderForeground(o.p.Primary.terminalColor()).
 		Width(boxWidth).Padding(0, 1)
 
 	o.println(border.Render(lipgloss.JoinVertical(lipgloss.Left, lines...)))
@@ -901,8 +902,8 @@ func (o *Observer) println(s string) {
 
 // color colors each line of s on its own, so the lines can be written with
 // a prefix each, and lipgloss doesn't pad them to one width.
-func (o *Observer) color(s string, c lipgloss.TerminalColor) string {
-	style := o.style().Foreground(c)
+func (o *Observer) color(s string, c Color) string {
+	style := o.style().Foreground(c.terminalColor())
 
 	ls := strings.Split(s, "\n")
 	for i, l := range ls {
@@ -957,7 +958,7 @@ func (o *Observer) mark(out pipeline.Outcome) string {
 	}
 }
 
-func (o *Observer) outcomeColor(out pipeline.Outcome) lipgloss.TerminalColor {
+func (o *Observer) outcomeColor(out pipeline.Outcome) Color {
 	switch out { //nolint:exhaustive // Runs pass, stop, or fail.
 	case pipeline.OutcomePassed:
 		return o.p.Success
