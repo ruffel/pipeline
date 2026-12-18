@@ -37,8 +37,8 @@
 // and the run just as Run is called, and checks that a rollback after the
 // restart still passes.
 //
-// A crash is simulated by a journal that stops accepting writes right after
-// a chosen event is stored. The run then stops at its next write, exactly as
+// A crash is simulated by [CrashAfter]: a journal that stops accepting
+// writes right after a chosen event is stored. The run then stops at its next write, exactly as
 // if the process had died there, and the test can inspect what the journal
 // recorded, which is what a resumed run will read:
 //
@@ -71,6 +71,13 @@
 //
 // And a resumed run that passes has only passed. Whether it did its work
 // once or twice is for the test to check, on the system's final state.
+//
+// # Time and traces
+//
+// A [FakeClock], given to a run with [pipeline.WithClock] or to RunStep with
+// [WithRunOptions], moves only when the test advances it, so tries, timeouts
+// and a step's own waits take no real time. [Trace] renders a journal's
+// lifecycle events as short lines, for asserting the order a run took.
 //
 // # Golden files
 //
