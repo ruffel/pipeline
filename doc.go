@@ -42,7 +42,7 @@
 // A step reports and records through its [StepContext]: messages, progress
 // and output, values that later steps and attempts can read
 // ([StepContext.Record]), and per-target results ([StepContext.Item], or
-// [StepContext.Items] for a step that fails at the end if any target did).
+// [StepContext.NewItems] for a step that fails at the end if any target did).
 //
 // # Running and resuming
 //

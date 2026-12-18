@@ -300,7 +300,12 @@ func (ws *warnings) note(e Event) {
 		ws.list = append(ws.list, warning{path: e.Path, message: e.Message})
 	case EventTargets:
 		// A target that is pending or answered again has no result, warned
-		// or not.
+		// or not. A status this release doesn't know changes nothing, as
+		// in replay.
+		if e.ItemStatus != ItemPending && e.ItemStatus != ItemAnswered {
+			return
+		}
+
 		for _, id := range e.Targets {
 			ws.replaced(itemKey{e.Path, id})
 		}

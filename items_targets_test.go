@@ -348,6 +348,29 @@ func TestNewItems_NamingAWarnedTargetAgainTakesItsWarning(t *testing.T) {
 	assert.Contains(t, buf.String(), "! 1 warning\n  a: node2 — slow\n", "the plain observer agrees")
 }
 
+// The plain observer keeps a warned target's warning when a targets event
+// with a status this release doesn't know names it, as replay keeps its
+// result.
+func TestPlainObserver_KeepsAWarningOverATargetsStatusItDoesNotKnow(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+
+	o := pipeline.NewPlainObserver(&buf)
+	for _, e := range []pipeline.Event{
+		{Kind: pipeline.EventRunStarted, Run: "r1", Path: "p"},
+		{Kind: pipeline.EventStepStarted, Run: "r1", Path: "p/a"},
+		{Kind: pipeline.EventItem, Run: "r1", Path: "p/a", Item: "node1", ItemStatus: pipeline.ItemWarned, Message: "slow"},
+		{Kind: pipeline.EventTargets, Run: "r1", Path: "p/a", ItemStatus: "queued", Targets: []string{"node1"}},
+		{Kind: pipeline.EventStepFinished, Run: "r1", Path: "p/a", Outcome: pipeline.OutcomePassed},
+		{Kind: pipeline.EventRunFinished, Run: "r1", Path: "p", Outcome: pipeline.OutcomePassed},
+	} {
+		o.OnEvent(t.Context(), e)
+	}
+
+	assert.Contains(t, buf.String(), "! 1 warning\n  a: node1 — slow\n", "the warning stands, as it does in the state")
+}
+
 // A targets event with a status this release doesn't know changes nothing.
 func TestState_PassesOverATargetsStatusItDoesNotKnow(t *testing.T) {
 	t.Parallel()
