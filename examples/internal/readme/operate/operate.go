@@ -17,7 +17,7 @@ func Unit(stop, install, start, verify pipeline.Element) pipeline.GroupNode {
 // prechecks have passed.
 func Staged(ctx context.Context, plan *pipeline.Plan, j *pipeline.Journal) error {
 	res, err := pipeline.Run(ctx, plan, j, pipeline.WithStopAfter("prechecks"))
-	if pipeline.StoppedCleanly(res, err) {
+	if pipeline.StoppedAfter(res, err) {
 		fmt.Println("the prechecks passed: look at what they found, then run again to carry on")
 
 		return nil

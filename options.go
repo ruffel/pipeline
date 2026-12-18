@@ -102,6 +102,10 @@ type config struct {
 
 	// outputBudget is MaxStepOutput, except in tests.
 	outputBudget int
+
+	// workEnded, set only by tests, is called once the work has ended and the
+	// watchers have stopped, before the run's last look for requests.
+	workEnded func()
 }
 
 // newConfig returns the defaults with opts applied, leaving out nil ones.
@@ -165,7 +169,10 @@ const MaxRunDataBytes = 64 << 10
 //
 // [Run] returns an error, and starts no attempt, if v can't be encoded or is
 // larger than [MaxRunDataBytes]. Strings in it are redacted, as a message
-// is, and a [Secret] is recorded as null. Nil is no data.
+// is, and a [Secret] is recorded as null. Nil is no data. Run refuses, with
+// an error matching [ErrSecretRecorded], data that holds the value of an
+// input Secret where redaction does not reach, in an object's key or a
+// number.
 func WithRunData(v any) Option {
 	return func(c *config) {
 		c.data = v
@@ -356,7 +363,8 @@ func WithStrictUndo() Option {
 // such as URL-encoded or escaped inside a JSON string, is caught only if
 // the function looks for that form too. In the data of an event it is given
 // each string decoded, but not the keys of objects, which are kept as they
-// are.
+// are. Data that holds an input secret's value in a key or a number is
+// refused, as a recorded value is.
 //
 // The function is called from several goroutines, and must be safe for
 // that. If it panics, the text it was given is replaced whole.

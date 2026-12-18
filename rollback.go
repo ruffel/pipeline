@@ -35,7 +35,9 @@ import (
 // Rollback stops at the first Undo that fails, and returns its error in a
 // [StepError]. The step keeps its outcome, with the error beside it in
 // [ElementState.UndoError]. A stop or cancel, as for Run, keeps the next Undo from
-// starting. Until a rollback passes, Run refuses the journal with
+// starting, and the Result's Stop says who asked: a [Stopper] or
+// [RequestStop], as a rollback waits at no gate and refuses
+// [WithStopAfter]. Until a rollback passes, Run refuses the journal with
 // [ErrRollbackUnfinished]; calling Rollback again carries on where the last
 // one stopped, without undoing anything twice.
 //

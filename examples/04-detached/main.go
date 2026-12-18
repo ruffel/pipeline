@@ -32,6 +32,7 @@ import (
 	"os"
 	"os/signal"
 	"os/user"
+	"strings"
 	"syscall"
 	"time"
 
@@ -216,20 +217,67 @@ func watch(args []string) error {
 }
 
 // approve releases the gate the run is waiting at, from any terminal.
+// Without -gate it approves the only gate waiting, as the journal shows.
 func approve(args []string) error {
 	fs, journal := flags("approve")
-	gate := fs.String("gate", "upgrade/approve", "the gate's path")
+	gate := fs.String("gate", "", "the gate's path, if more than one is waiting")
 	_ = fs.Parse(args)
+
+	path := *gate
+	if path == "" {
+		var err error
+
+		if path, err = waitingGate(*journal); err != nil {
+			return err
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	err := pipeline.Approve(ctx, *journal, *gate, who())
-	if errors.Is(err, pipeline.ErrGateNotWaiting) {
-		return fmt.Errorf("%s is not waiting for approval", *gate)
+	err := pipeline.Approve(ctx, *journal, path, who())
+
+	switch {
+	case errors.Is(err, pipeline.ErrGateNotWaiting):
+		return fmt.Errorf("%s is not waiting for approval", path)
+	case errors.Is(err, pipeline.ErrNotRunning):
+		return fmt.Errorf("no run is waiting at %s: start one with: detached run", path)
+	case err != nil:
+		return err
 	}
 
-	return err
+	fmt.Println("approved " + path)
+
+	return nil
+}
+
+// waitingGate returns the path of the only gate the latest attempt waits
+// at. It names them all if there are several, as a parallel group can have.
+func waitingGate(journal string) (string, error) {
+	st, err := pipeline.Inspect(journal)
+
+	switch {
+	case errors.Is(err, pipeline.ErrNoJournal):
+		return "", fmt.Errorf("nothing has run on %s yet; start it with: detached run", journal)
+	case err != nil:
+		return "", err
+	}
+
+	waiting := st.WaitingGates()
+
+	switch len(waiting) {
+	case 0:
+		return "", errors.New("no gate is waiting for approval")
+	case 1:
+		return waiting[0].Path, nil
+	default:
+		paths := make([]string, len(waiting))
+		for i, g := range waiting {
+			paths[i] = g.Path
+		}
+
+		return "", fmt.Errorf("%d gates are waiting: name one with -gate: %s", len(waiting), strings.Join(paths, ", "))
+	}
 }
 
 // stop asks the run to stop, from any terminal, and waits until it has

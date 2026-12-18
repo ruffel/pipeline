@@ -46,6 +46,12 @@ const (
 // return when what they would store holds a secret: the value of an input
 // [Secret], or a Secret itself. Nothing was recorded. The error names the
 // key or item, with the secret masked.
+//
+// [StepContext.Custom], [StepContext.ItemWith] and [Items.AddWith] return
+// one too, and send nothing, for data that holds the value of an input
+// Secret where redaction does not reach it: in an object's key or a number.
+// So does [Run], before it starts an attempt, for such data given with
+// [WithRunData].
 var ErrSecretRecorded = errors.New("pipeline: refused to record a secret")
 
 // StepContext gives a running step access to the run: messages, progress,
@@ -313,7 +319,9 @@ func (s *StepContext) Item(id string, status ItemStatus, msg string) error {
 // no data. ItemWith returns an error, and records nothing, if the data
 // can't be encoded or is larger than [MaxItemDataBytes]. Strings in it are
 // redacted, as a message is. Like Item, it refuses an id that holds the
-// value of an input [Secret].
+// value of an input [Secret], and it refuses data that holds one where
+// redaction does not reach, in an object's key or a number, with an error
+// matching [ErrSecretRecorded].
 func (s *StepContext) ItemWith(id string, status ItemStatus, msg string, data any) error {
 	return s.item(id, status, msg, data, nil)
 }
@@ -449,7 +457,10 @@ func (s *StepContext) Load(key string, v any) (bool, error) {
 //
 // The data is encoded as JSON when Custom is called, and observers receive it
 // as [json.RawMessage]. Custom returns an error, and records nothing, if the
-// data can't be encoded or is larger than [MaxCustomBytes].
+// data can't be encoded or is larger than [MaxCustomBytes]. Strings in it
+// are redacted, as a message is. An input [Secret]'s value where redaction
+// does not reach, in an object's key or a number, is refused instead, with
+// an error matching [ErrSecretRecorded].
 func (s *StepContext) Custom(typ string, data any) error {
 	if err := validateName(typ); err != nil {
 		return fmt.Errorf("pipeline: custom event type: %w", err)
@@ -462,6 +473,10 @@ func (s *StepContext) Custom(typ string, data any) error {
 
 	if len(raw) > MaxCustomBytes {
 		return fmt.Errorf("pipeline: custom event %q: data is %d bytes, over the %d limit", typ, len(raw), MaxCustomBytes)
+	}
+
+	if s.r != nil && s.r.redact.keepsJSON(raw) {
+		return fmt.Errorf("%w: custom event %q holds an input secret in a key or number", ErrSecretRecorded, typ)
 	}
 
 	return s.emit(Event{Kind: EventCustom, Type: typ, Data: raw})
@@ -541,6 +556,10 @@ func (s *StepContext) item(id string, status ItemStatus, msg string, data any, f
 
 		if len(raw) > MaxItemDataBytes {
 			return fmt.Errorf("pipeline: item %q: data is %d bytes, over the %d limit", id, len(raw), MaxItemDataBytes)
+		}
+
+		if s.r != nil && s.r.redact.keepsJSON(raw) {
+			return fmt.Errorf("%w: item %q has data that holds an input secret in a key or number", ErrSecretRecorded, id)
 		}
 	}
 

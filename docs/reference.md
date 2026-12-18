@@ -205,6 +205,15 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   marked steps done, and reads that way still; to have them done again,
   roll back once more: the rollback reaches only those steps, undoes
   nothing, and passes.
+- **`NoUndo` relies on the step whose `Undo` covers it having run.** A
+  rollback calls only the `Undo` of a step whose `Run` was called. If that
+  step's `Check` found it done when it was first reached, such as an archive
+  that was already there, its `Undo` is not called, yet the rollback passes
+  and puts the `NoUndo` step back at never started, with its changes still
+  in place. Give the covering step no `Check` that can skip it, and make its
+  `Run` safe to call again instead: an `Effect` with no `Check` that passed
+  is not run again when a later attempt resumes, so it runs once, on the
+  attempt that first reaches it, and its `Undo` is always there to call.
 - A step marked `Irreversible()` is a point of no return. Once any attempt has
   called its `Run`, whether it passed, failed or was interrupted, `Rollback`
   refuses with `ErrIrreversible`, naming the step, and undoes nothing: undoing
@@ -439,8 +448,12 @@ error matching `ErrSecretRecorded`, and record nothing, if the key or the
 value holds the value of an input `Secret` of four bytes or more, however
 JSON escapes it, or if the value holds a
 `Secret` itself, which encodes as `null` and would come back empty. `Item` and
-`ItemWith` refuse an ID that holds an input secret in the same way. A
-shorter secret is neither masked nor refused. Record what names the secret,
+`ItemWith` refuse an ID that holds an input secret in the same way. The data
+of a custom event, an item and `WithRunData` is masked, string by string,
+but an input secret in an object's key or in a number is not a string
+masking rewrites: `Custom`, `ItemWith` and `Items.AddWith` refuse such data
+with `ErrSecretRecorded`, and `Run` refuses it before it starts the attempt.
+A shorter secret is neither masked nor refused. Record what names the secret,
 such as where it is kept, and not the secret.
 
 A `Secret` never shows its value however it is printed. fmt writes
@@ -1013,8 +1026,18 @@ each element in turn and resumes it each time.
 error is `ErrStopped` alone. It is false for a stop whose error also has a
 failure in it, such as a parallel sibling that failed while the run stopped;
 for a cancel, whose error matches `ErrStopped` too; for a failure; and for a
-run that passed. A tool uses it to tell "stopped where you asked" from
-everything that needs someone to look.
+run that passed. It does not say who made the stop.
+
+`StoppedAfter(res, err)` is `StoppedCleanly` and the stop was the one
+`WithStopAfter` made. A tool uses it to tell "stopped where you asked" from
+everything that needs someone to look, which includes a clean stop made
+before the run got there: by Ctrl-C through a `Stopper`, by another process
+with `RequestStop`, or by a gate's `TimeoutStop`. Whoever made it, the
+`Result`'s `Stop` says, as the journal records it: `By` is `stopper`,
+`control`, `timeout` or `stop-after`, and `Who` who asked. Only the first
+stop counts, so one made after the run stopped after the element changes
+nothing; a cancel outranks it, so `StoppedAfter` is false for a run asked to
+cancel as it stopped.
 
 ## Keeping an incompatible build out
 
@@ -1249,6 +1272,42 @@ st, err = pipeline.Follow(ctx, journal, pipeline.FollowOptions{After: after, Nex
 - **It can't be combined with `KeepFollowing`:** `Follow` returns an error at
   once.
 
+`Next` attaches a viewer to an attempt that is already running, too. A
+viewer that comes along during the eleventh attempt, after ten that failed
+say, wants that attempt from its start: its `run.started`, which has the
+plan the viewer draws, then where it stands, then what it writes. Following
+the latest attempt, `After: 0` replays the ten before it too, and the
+journal's `LastSeq` leaves out its `run.started`. Each of `State.Attempts`
+has `Seq`, the sequence number of the attempt's `run.started`, and `Next`
+with `After` one before it follows that attempt alone:
+
+```go
+st, err := pipeline.Inspect(journal)
+if err != nil {
+	return err
+}
+
+attempt := st.Attempts[len(st.Attempts)-1]
+
+st, err = pipeline.Follow(ctx, journal, pipeline.FollowOptions{
+	After:   attempt.Seq - 1,
+	Next:    true,
+	History: pipeline.HistoryLifecycle,
+}, view)
+```
+
+- **The attempt's `run.started` is the first after `After`,** so `Next`
+  follows that attempt, and the observers get it from its start and nothing
+  of the attempts before. `HistoryLifecycle` leaves out the output it wrote
+  before `Follow` was called; what it writes after is delivered whole.
+- **`Follow` returns at the attempt's `run.finished`,** or with
+  `ErrRunnerGone` if its runner dies first, as for any `Next`.
+- **It works for any attempt, running or not,** a rollback as much as a run:
+  a viewer can replay the third of ten in the same way. It returns at once
+  for one that has finished.
+- **`Seq` is read from every journal,** those written before it was added
+  among them: every event has always had its sequence number.
+
 ## Observers that deliver later
 
 An observer is called on the goroutine that wrote the event, so one that hands
@@ -1308,19 +1367,21 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
   journal leaves them out: `attempt`, `pid`, `host`, `forced` and `rollback`
   on `run.started`, with the attempt it resumes as `resumes_run`,
   `resumes_attempt`, `resumes_rollback`, `resumes_outcome`,
-  `resumes_interrupted` and `resumes_in_flight`; `outcome`, `reason`, `skip` and `ms` on what finished;
-  `try` on a retry, on `step.running` and on a warning; `key` on a value; `item`, `item_status` and `message` on
-  an item; `item_status` and `targets` on `targets`; `key`, `message`, `current`, `total` and `started` on progress; `stream` and
-  `continued` on output; `type` and `data` on a custom event; `prompt` and
-  `deadline` on `gate.waiting`; `by`, `who`, `uid` and `policy` on
-  `gate.released`; `mode`, `by`, `who` and `uid` on `stop.requested`; `added`
-  and `removed` on `plan.changed`; `order` on `group.started`. An error, a
-  failed item's included, is `error`, its message, `error_kind`,
-  `error_stack` for a panic, `error_code` from an `ErrorCoder`,
-  `error_permanent` for a `Permanent` error, and `error_details`, an
-  `ErrorDetailer`'s details as JSON, cut to `ValueLimit` bytes. Details are
-  logged by default: they are recorded redacted, and the limit keeps a
-  record small.
+  `resumes_interrupted` and `resumes_in_flight`; `outcome`, `reason`, `skip`
+  and `ms` on what finished, and `no_undo`, the reason given, on the
+  `undo.finished` of a step marked `NoUndo`; `try` on a retry, on
+  `step.running` and on a warning; `key` on a value; `item`, `item_status` and `message` on an item; `item_status` and
+  `targets` on `targets`; `key`, `message`, `current`, `total` and `started`
+  on progress; `stream` and `continued` on output; `type` and `data` on a
+  custom event; `prompt` and `deadline` on `gate.waiting`; `by`, `who`, `uid`
+  and `policy` on `gate.released`; `mode`, `by`, `who` and `uid` on
+  `stop.requested`; `added` and `removed` on `plan.changed`; `order` on
+  `group.started`. An error, a failed item's included, is `error`, its
+  message, `error_kind`, `error_stack` for a panic, `error_code` from an
+  `ErrorCoder`, `error_permanent` for a `Permanent` error, and
+  `error_details`, an `ErrorDetailer`'s details as JSON, cut to `ValueLimit`
+  bytes. Details are logged by default: they are recorded redacted, and the
+  limit keeps a record small.
 - **`SlogOptions`** turns on `Output` and `Progress`, logged at Debug, and
   `Values`, which adds a recorded value as JSON, cut to `ValueLimit` bytes:
   300 unless it says otherwise, and no limit if it is negative. The same
@@ -1329,6 +1390,10 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
   run data, an item's data, or a recorded value unless `Values` is on.
   Recorded values are not redacted, so turn `Values` on only where every one
   may be logged. Messages, output, errors and custom data arrive redacted.
+  Nor does it log `fingerprint`, `inputsDigest` or `inputsChanged` from
+  `run.started`: the first two only identify the plan and the inputs, and the
+  JSON pointers of `inputsChanged` can hold the inputs' own data, such as a
+  map's keys.
 - **It writes on the run's goroutine,** as every observer is called. Put it
   behind `NewAsyncObserver` if its handler can block. It keeps nothing
   between events, so one can serve several runs at once.

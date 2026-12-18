@@ -193,6 +193,13 @@ run itself as its element finishes passed or skipped, and is refused for the
 root, a gate, a failure handler and a rollback. A third signal ends the
 process, which is a crash.
 
+Only the first stop counts, and a cancel outranks it. The one that counts is
+the attempt's `Stop` in the journal, and the `Result`'s `Stop` when `Run` or
+`Rollback` returns: its `By` is `stopper`, `control`, `timeout` or
+`stop-after`. It is nil when nothing asked, as for a cancel of the context,
+and it is set for a request that came too late to change anything too, so it
+is the outcome that says whether the request held anything back.
+
 ## Gates
 
 A gate is a step with no code: it starts, waits, and ends as the diagram

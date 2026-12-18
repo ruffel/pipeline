@@ -437,6 +437,15 @@ func (s StepNode) Irreversible() StepNode {
 // next [Run] does it again, with the step whose Undo took its work back. A
 // step with no Undo that is not marked keeps its outcome.
 //
+// The marker relies on that other step having run. A rollback calls only
+// the Undo of a step whose Run an attempt called: if the other step's Check
+// found it done when it was first reached, its Undo is not called, and a
+// rollback that passes still puts the marked step back at never started,
+// with its work left in place. So give the step whose Undo takes back a
+// marked step's work no Check that can skip it, and make its Run safe to
+// call again instead: an Effect with no Check that passed is not run again
+// when a later attempt resumes.
+//
 // [WithStrictUndo] refuses a rollback that would reach a step with no Undo,
 // unless the step is marked. The reason is shown by [Describe], and in a
 // message when a rollback reaches the step.
