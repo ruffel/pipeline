@@ -180,6 +180,10 @@ type ElementState struct {
 // one of the step's own.
 type stepWarning struct {
 	message, run, item string
+	// undo marks a warning that an Undo which passed recorded, which only a
+	// step's next Run, a recovery handler's reset or a forced attempt
+	// forgets.
+	undo bool
 	// try is the try that recorded it, or 0 if the journal does not say:
 	// it was written before v0.11.0, or by an Undo.
 	try int
@@ -627,7 +631,7 @@ func (s *State) apply(e Event) {
 	case EventGroupFinished, EventStepFinished:
 		s.finish(e)
 	case EventGroupReset:
-		s.reset(e.Path)
+		s.reset(e.Path, false)
 	case EventUndoFinished:
 		s.undone(e)
 	case EventUndoStarted:
@@ -960,13 +964,33 @@ func (s *State) startOver() {
 // rollback leaves the group to its recovery handler. The group has nothing
 // left of what it did, so the order it settled goes too, with those of the
 // groups beneath it: each reads its order again when it next starts.
-func (s *State) reset(path string) {
+//
+// A rollback that leaves a group with nothing done beneath it resets the
+// group too, as unwound: it is not the group starting over, and what the
+// Undos beneath it that passed recorded stands, as for the step undone.
+func (s *State) reset(path string, unwound bool) {
 	beneath := func(p string) bool { return strings.HasPrefix(p, path+"/") }
 
 	maps.DeleteFunc(s.elements, func(p string, _ ElementState) bool { return beneath(p) })
 	maps.DeleteFunc(s.values, func(p string, _ map[string]json.RawMessage) bool { return beneath(p) })
 	maps.DeleteFunc(s.items, func(p string, _ map[string]ItemState) bool { return beneath(p) })
-	maps.DeleteFunc(s.warnings, func(p string, _ []stepWarning) bool { return beneath(p) })
+
+	for p, ws := range s.warnings {
+		if !beneath(p) {
+			continue
+		}
+
+		if unwound {
+			ws = slices.DeleteFunc(ws, func(w stepWarning) bool { return !w.undo })
+		}
+
+		if !unwound || len(ws) == 0 {
+			delete(s.warnings, p)
+		} else {
+			s.warnings[p] = ws
+		}
+	}
+
 	maps.DeleteFunc(s.begun, func(p string, _ bool) bool { return beneath(p) })
 
 	within := func(p string, _ []string) bool { return p == path || beneath(p) }
@@ -1033,13 +1057,14 @@ func (s *State) undoWarnings(path, run string) []stepWarning {
 
 	for _, w := range s.warnings[path] {
 		if w.run == run {
+			w.undo = true
 			kept = append(kept, w)
 		}
 	}
 
 	for _, id := range slices.Sorted(maps.Keys(s.items[path])) {
 		if item := s.items[path][id]; item.Status == ItemWarned && item.Run == run {
-			kept = append(kept, stepWarning{message: item.Message, run: run, item: id})
+			kept = append(kept, stepWarning{message: item.Message, run: run, item: id, undo: true})
 		}
 	}
 
@@ -1088,7 +1113,7 @@ func (s *State) unwind(path string) {
 		path = path[:i]
 
 		if !s.workBeneath(path) {
-			s.reset(path)
+			s.reset(path, true)
 			delete(s.elements, path)
 
 			continue

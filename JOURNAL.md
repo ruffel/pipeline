@@ -379,7 +379,11 @@ knows the kind should still pass over an `itemStatus` it doesn't know.
   target's latest status is `warned`. Those items stand from then as
   warnings of the step's own, after its `warning` events, by target, and not
   as items: a step undone has none. A rollback calls a step's `Undo` once, so
-  the events of its `run` at the step's `path` are the `Undo`'s. A reader
+  the events of its `run` at the step's `path` are the `Undo`'s. They stand
+  through what the rollback does after: a group it leaves with nothing done
+  beneath going back to never started, and the gates and `noUndo` steps it
+  takes back once it passes. The step's next `step.running`, a `group.reset`
+  around it or a `forced` `run.started` forgets them. A reader
   from before v0.11.0 forgets these with the rest.
 - **What a step was when it ran is in the attempt that ran it.** A
   `step.running` for a step that its own attempt's `plan` marks `irreversible`

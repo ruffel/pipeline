@@ -390,13 +390,16 @@ func TestObserver_TheClosingBoxListsWarnings(t *testing.T) {
 	pipelinetest.Golden(t, "closing-box-warnings", []byte(out[strings.LastIndex(out, "╭"):]))
 }
 
-// A rollback's closing box lists what an Undo that passed recorded: it is
+// A rollback's closing box lists what each Undo that passed recorded: it is
 // about the undoing, and stands.
 func TestObserver_TheClosingBoxListsAnUndosWarnings(t *testing.T) {
 	t.Parallel()
 
 	out := render(t,
 		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade(), Rollback: true},
+		pipeline.Event{Kind: pipeline.EventUndoStarted, Path: "upgrade/apply"},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/apply", Message: "left a lock file"},
+		pipeline.Event{Kind: pipeline.EventUndoFinished, Path: "upgrade/apply", Outcome: pipeline.OutcomeUndone},
 		pipeline.Event{Kind: pipeline.EventUndoStarted, Path: "upgrade/backup"},
 		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/backup", Message: "could not remove a temp archive"},
 		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/backup", Item: "node1", ItemStatus: pipeline.ItemWarned, Message: "restored by hand"},
@@ -405,7 +408,8 @@ func TestObserver_TheClosingBoxListsAnUndosWarnings(t *testing.T) {
 	)
 
 	box := out[strings.LastIndex(out, "╭"):]
-	assert.Contains(t, box, "2 warnings:")
+	assert.Contains(t, box, "3 warnings:")
+	assert.Contains(t, box, "apply — left a lock file")
 	assert.Contains(t, box, "backup — could not remove a temp archive")
 	assert.Contains(t, box, "backup: node1 — restored by hand")
 }

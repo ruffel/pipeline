@@ -156,3 +156,96 @@ func TestRecordWarning_AFailedUndosWarningsGoWhenALaterOnePasses(t *testing.T) {
 	require.NoError(t, resumeRollback(t, j, plan).err)
 	assert.Equal(t, []string{"p/a: the second undo restored the config by hand"}, warned(stateOf(t, j)))
 }
+
+// warn11Undoer is a step whose Undo records the warning it is given.
+func warn11Undoer(warning string) warn11Step {
+	return warn11Step{undo: func(_ context.Context, s *pipeline.StepContext) error {
+		return s.RecordWarning(warning)
+	}}
+}
+
+// What each Undo that passed recorded stands through everything a rollback
+// does after it: the reset of a group it leaves with nothing done beneath,
+// and, once the rollback passes, the return of NoUndo steps and gates to
+// never started, which empties their groups too. The state, DescribeState
+// and the rollback's closing list agree.
+func TestRecordWarning_AnUndosWarningsOutliveTheRollbacksResets(t *testing.T) {
+	t.Parallel()
+
+	for name, beside := range map[string][]pipeline.Element{
+		"other steps it undoes": nil,
+		"a step marked NoUndo": {
+			pipeline.Effect("restored", pipeline.StepFunc(warn11Step{}.Run)).NoUndo("a's Undo restores it too"),
+		},
+		"a gate": {
+			pipeline.Gate("go", pipeline.GateOptions{Approvers: []pipeline.Approver{approves("ok", "alice")}}),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			elems := append([]pipeline.Element{
+				pipeline.Effect("a", warn11Undoer("a left a temp archive")),
+			}, beside...)
+			elems = append(elems,
+				pipeline.Effect("b", warn11Undoer("b left a lock file")),
+				pipeline.Effect("c", warn11Undoer("c restored by hand")),
+			)
+
+			plan := mustPlan(t, pipeline.Group("node", elems...))
+			j := pipeline.MemoryJournal()
+
+			require.NoError(t, resumeOn(t, j, plan).err)
+
+			var b strings.Builder
+
+			require.NoError(t, resumeRollback(t, j, plan, pipeline.WithObservers(pipeline.NewPlainObserver(&b))).err)
+
+			want := []string{
+				"p/node/a: a left a temp archive",
+				"p/node/b: b left a lock file",
+				"p/node/c: c restored by hand",
+			}
+			state := stateOf(t, j)
+			assert.Equal(t, want, warned(state))
+			assert.Equal(t, pipeline.StatusNotReached, state.Element("p/node").Status, "the group went back to never started")
+
+			described := pipeline.DescribeState(state)
+			for _, w := range want {
+				assert.Contains(t, described, w)
+			}
+
+			assert.Contains(t, b.String(), "! 3 warnings\n")
+		})
+	}
+}
+
+// A recovery handler's reset of its group is the group starting over, and
+// takes what an Undo recorded beneath it with the rest, where the reset of a
+// group that a rollback leaves with nothing done beneath keeps it.
+func TestReplay_ARecoveryResetForgetsAnUndosWarnings(t *testing.T) {
+	t.Parallel()
+
+	events := func(more ...pipeline.Event) []pipeline.Event {
+		return append([]pipeline.Event{
+			runStarted("r1", 1),
+			started("r1", "p/node/a"),
+			running("p/node/a"),
+			finished("r1", "p/node/a", pipeline.OutcomePassed, ""),
+			runFinished("r1", pipeline.OutcomePassed),
+			{Kind: pipeline.EventRunStarted, Run: "r2", Attempt: 2, Rollback: true},
+			{Kind: pipeline.EventUndoStarted, Run: "r2", Path: "p/node/a"},
+			{Kind: pipeline.EventWarning, Run: "r2", Path: "p/node/a", Message: "a left a temp archive"},
+			{Kind: pipeline.EventUndoFinished, Run: "r2", Path: "p/node/a", Outcome: pipeline.OutcomeUndone},
+			runFinished("r2", pipeline.OutcomePassed),
+		}, more...)
+	}
+
+	assert.Equal(t, []string{"p/node/a: a left a temp archive"}, warned(replay(t, events()...)),
+		"the rollback's own reset of the emptied group kept it")
+
+	assert.Empty(t, warned(replay(t, events(
+		runStarted("r3", 3),
+		pipeline.Event{Kind: pipeline.EventGroupReset, Run: "r3", Path: "p/node"},
+	)...)))
+}
