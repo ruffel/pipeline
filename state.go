@@ -108,8 +108,15 @@ type noReturn struct {
 
 // AttemptState is one run of the plan.
 type AttemptState struct {
-	Run      string
-	Attempt  int
+	Run     string
+	Attempt int
+	// Seq is the sequence number of the attempt's run.started: the
+	// attempt's first event. A viewer attaching to the attempt, even one
+	// still running, follows it from there with [Follow], After set to
+	// Seq-1 and [FollowOptions.Next]: it gets the attempt's events from its
+	// run.started, the plan included, and none of an earlier attempt's. It
+	// is set for journals of every release, which all number their events.
+	Seq      int64
 	Started  time.Time
 	Finished time.Time
 	// Outcome is empty while the attempt is running, or if it was
@@ -757,7 +764,7 @@ func (s *State) applyAttempt(e Event) {
 		s.replan(e.Plan, e.Fingerprint)
 		s.Inputs, s.InputsDigest = e.Inputs, e.InputsDigest
 		s.Attempts = append(s.Attempts, AttemptState{
-			Run: e.Run, Attempt: e.Attempt, Started: e.TS, Rollback: e.Rollback, Forced: e.Forced,
+			Run: e.Run, Attempt: e.Attempt, Seq: e.Seq, Started: e.TS, Rollback: e.Rollback, Forced: e.Forced,
 			InputsChanged: e.InputsChanged, Data: e.Data,
 		})
 

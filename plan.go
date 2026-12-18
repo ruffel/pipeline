@@ -169,6 +169,19 @@ func (p *Plan) Spec() NodeSpec {
 	return p.root.spec()
 }
 
+// Element returns the element at path, as [Plan.Spec] describes it: the
+// plan's root, or any element beneath it, failure handlers included, with
+// everything beneath it. It is p.Spec().Element(path), without describing the
+// rest of the plan to find it.
+func (p *Plan) Element(path string) (NodeSpec, bool) {
+	n, ok := p.nodes[path]
+	if !ok {
+		return NodeSpec{}, false
+	}
+
+	return n.spec(), true
+}
+
 // usable returns an error if p is nil, or was not made by NewPlan or
 // NewPlanFromGroup.
 func (p *Plan) usable() error {

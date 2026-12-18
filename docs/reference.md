@@ -1251,6 +1251,42 @@ st, err = pipeline.Follow(ctx, journal, pipeline.FollowOptions{After: after, Nex
 - **It can't be combined with `KeepFollowing`:** `Follow` returns an error at
   once.
 
+`Next` attaches a viewer to an attempt that is already running, too. A
+viewer that comes along during the eleventh attempt, after ten that failed
+say, wants that attempt from its start: its `run.started`, which has the
+plan the viewer draws, then where it stands, then what it writes. Following
+the latest attempt, `After: 0` replays the ten before it too, and the
+journal's `LastSeq` leaves out its `run.started`. Each of `State.Attempts`
+has `Seq`, the sequence number of the attempt's `run.started`, and `Next`
+with `After` one before it follows that attempt alone:
+
+```go
+st, err := pipeline.Inspect(journal)
+if err != nil {
+	return err
+}
+
+attempt := st.Attempts[len(st.Attempts)-1]
+
+st, err = pipeline.Follow(ctx, journal, pipeline.FollowOptions{
+	After:   attempt.Seq - 1,
+	Next:    true,
+	History: pipeline.HistoryLifecycle,
+}, view)
+```
+
+- **The attempt's `run.started` is the first after `After`,** so `Next`
+  follows that attempt, and the observers get it from its start and nothing
+  of the attempts before. `HistoryLifecycle` leaves out the output it wrote
+  before `Follow` was called; what it writes after is delivered whole.
+- **`Follow` returns at the attempt's `run.finished`,** or with
+  `ErrRunnerGone` if its runner dies first, as for any `Next`.
+- **It works for any attempt, running or not,** a rollback as much as a run:
+  a viewer can replay the third of ten in the same way. It returns at once
+  for one that has finished.
+- **`Seq` is read from every journal,** those written before it was added
+  among them: every event has always had its sequence number.
+
 ## Observers that deliver later
 
 An observer is called on the goroutine that wrote the event, so one that hands
