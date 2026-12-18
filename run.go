@@ -317,6 +317,12 @@ func (r *runner) run(ctx context.Context, given any) (*Result, error) {
 		r.version = max(r.version, schemaOrder)
 	}
 
+	// A rollback that reaches a step marked NoUndo takes the step back to
+	// never started once it passes, which older programs would not.
+	if r.rollingBack && reachesNoUndo(r.prior, r.plan) {
+		r.version = max(r.version, schemaNoUndo)
+	}
+
 	err = r.emit(Event{
 		Kind: EventRunStarted, Path: r.plan.root.path, Attempt: r.attempt,
 		Plan: &spec, Fingerprint: r.plan.Fingerprint(),

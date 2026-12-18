@@ -385,7 +385,9 @@ Nobody wrote a reverse plan. `Rollback` reads the journal, and:
   go back past it. With `WithStrictUndo()` the rollback is refused instead,
   before it undoes anything, unless the step is marked `NoUndo(reason)`:
   one whose work another step's `Undo` takes back, such as an edit inside a
-  directory that an earlier step archived and restores whole.
+  directory that an earlier step archived and restores whole. Such a step
+  does not stay done: once the rollback passes, it is back at never started,
+  and `Run` does it again.
 - **It is an attempt like any other.** If an `Undo` fails, call `Rollback`
   again and it carries on from that step. Like `Run`, an `Undo` must be safe
   to call again.

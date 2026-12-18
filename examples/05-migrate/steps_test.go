@@ -237,12 +237,23 @@ func TestStrictRollbackGoesPastAnalyze(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The rollback recorded that it left analyze as it was, and why.
+	// The rollback recorded that analyze had nothing of its own to undo,
+	// and why. Now that it has passed, analyze is back at never started,
+	// as the migrations are.
 	left := slices.ContainsFunc(events, func(e pipeline.Event) bool {
 		return e.Kind == pipeline.EventUndoFinished && e.Path == "migrate/analyze" &&
-			e.Outcome == pipeline.OutcomeSkipped && e.Reason == pipeline.ReasonNoUndo
+			e.Outcome == pipeline.OutcomeSkipped && e.Reason == pipeline.ReasonNoUndo && e.NoUndo != ""
 	})
 	if !left {
 		t.Error("the rollback did not record analyze as left with no undo")
+	}
+
+	state, err := journal.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if st := state.Element("migrate/analyze").Status; st != pipeline.StatusNotReached {
+		t.Errorf("after the rollback, analyze is %s, want %s", st, pipeline.StatusNotReached)
 	}
 }

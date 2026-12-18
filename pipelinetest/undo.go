@@ -12,7 +12,7 @@ import (
 // Run records what its Undo reads, and then rolls the run back with
 // [pipeline.Rollback]. It returns what the rollback did to the step: its
 // events and messages, and where the step stands after it, which for a
-// step undone is never started.
+// step undone, or marked [pipeline.StepNode.NoUndo], is never started.
 //
 // [StepRun.Err] is the error Rollback returned: nil if the Undo passed, or
 // the step has none, and otherwise its error in a [pipeline.StepError]. The

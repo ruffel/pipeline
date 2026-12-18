@@ -326,8 +326,9 @@ func WithPlanChange(how PlanChange) Option {
 // recorded as skipped with [ReasonNoUndo] and the rollback can still pass,
 // leaving that step's work in place. The error matches [ErrNoUndo] and names
 // every such step. A step marked [StepNode.NoUndo], whose work another
-// step's Undo takes back, is not refused: it is recorded as skipped, as
-// without the option. [Run] ignores the option.
+// step's Undo takes back, is not refused: it is recorded as skipped, and
+// goes back to never started once the rollback passes, as without the
+// option. [Run] ignores the option.
 func WithStrictUndo() Option {
 	return func(c *config) {
 		c.strictUndo = true

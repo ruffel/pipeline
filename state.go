@@ -86,6 +86,10 @@ type State struct {
 	// Unlike orders, a forced attempt does not forget it: like RunCalled, it
 	// is what a rollback goes by, and the steps that ran are still to undo.
 	ranIn map[string][]string
+	// passedOver are the steps marked NoUndo that the open rollback has
+	// reached, in the order it reached them. Once it passes, they go back
+	// to never started.
+	passedOver []string
 }
 
 // noReturn is a step's Run called while the step was irreversible.
@@ -135,11 +139,12 @@ type AttemptState struct {
 // like any other: it starts and finishes with each attempt that runs it.
 //
 // A rollback changes where elements stand. A step it undoes goes back to
-// [StatusNotReached]. A group around such a step is then [StatusStarted],
-// part-way through, while work beneath it is still done: a step that could
-// not be undone, or a gate still released. Once nothing beneath it is left
-// but what Observe steps read, the group goes back to StatusNotReached, and
-// so does everything beneath it.
+// [StatusNotReached], and so, once the rollback passes, does a step marked
+// [StepNode.NoUndo] that it reached. A group around such a step is then
+// [StatusStarted], part-way through, while work beneath it is still done: a
+// step that could not be undone, or a gate still released. Once nothing
+// beneath it is left but what Observe steps read, the group goes back to
+// StatusNotReached, and so does everything beneath it.
 type ElementState struct {
 	Status Status
 	Reason Reason
@@ -743,6 +748,8 @@ func (s *State) applyAttempt(e Event) {
 			s.startOver()
 		}
 
+		s.passedOver = nil
+
 		s.replan(e.Plan, e.Fingerprint)
 		s.Inputs, s.InputsDigest = e.Inputs, e.InputsDigest
 		s.Attempts = append(s.Attempts, AttemptState{
@@ -784,7 +791,7 @@ func (s *State) applyAttempt(e Event) {
 		}
 
 		if s.Attempts[n-1].Rollback && e.Outcome == OutcomePassed {
-			s.unreleaseGates()
+			s.rolledBack()
 		}
 	case EventStopRequested:
 		// A cancel outranks a graceful stop, whichever came first.
@@ -966,20 +973,29 @@ func (s *State) gate(e Event) {
 // never started, with its recorded values and items forgotten, and the
 // groups around it are no longer settled. One whose undo was skipped keeps
 // its outcome, and so does one whose undo failed, with the error beside it.
+// A step marked NoUndo keeps it only until the rollback passes.
 func (s *State) undone(e Event) {
 	path := e.Path
 
-	if e.Outcome == OutcomeFailed {
+	switch e.Outcome { //nolint:exhaustive // An undo is undone, skipped or failed.
+	case OutcomeFailed:
 		if el, ok := s.elements[path]; ok {
 			el.UndoError = e.Error
 			s.elements[path] = el
 		}
+	case OutcomeSkipped:
+		if n := len(s.Attempts); e.NoUndo != "" && n > 0 && s.Attempts[n-1].Rollback && s.Attempts[n-1].Run == e.Run {
+			s.passedOver = append(s.passedOver, path)
+		}
+	case OutcomeUndone:
+		s.forget(path)
 	}
+}
 
-	if e.Outcome != OutcomeUndone {
-		return
-	}
-
+// forget takes a step back to never started, as an Undo that passed does:
+// its recorded values, items and warnings go, and the groups around it are
+// no longer settled.
+func (s *State) forget(path string) {
 	delete(s.elements, path)
 	delete(s.values, path)
 	delete(s.items, path)
@@ -989,8 +1005,17 @@ func (s *State) undone(e Event) {
 	s.unwind(path)
 }
 
-// unreleaseGates applies a rollback that passed: every gate waits again.
-func (s *State) unreleaseGates() {
+// rolledBack applies a rollback that passed. The steps marked NoUndo that
+// it reached go back to never started, as if undone: the Undo that takes
+// their work back has passed, as every Undo in the rollback has. And every
+// gate waits again.
+func (s *State) rolledBack() {
+	for _, path := range s.passedOver {
+		s.forget(path)
+	}
+
+	s.passedOver = nil
+
 	for path := range s.gates {
 		delete(s.elements, path)
 		delete(s.begun, path)
