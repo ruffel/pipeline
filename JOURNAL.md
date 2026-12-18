@@ -10,7 +10,10 @@ to know where a run stands doesn't need it: `Inspect` returns a typed `State`.
 
 In Go an event is a `pipeline.Event`, whose fields have the names below with a
 capital letter, except `ms`, which is `DurationMs`. An observer receives
-exactly what the journal stores.
+exactly what the journal stores. An `Event` holds only the fields its release
+knows, though: one decoded from a newer release's line leaves the rest out, so
+an observer that writes events out again, such as a `JSONObserver` under
+`Follow`, writes them without those fields.
 
 ## A line
 
@@ -20,47 +23,62 @@ exactly what the journal stores.
 
 Every event has these fields:
 
-| Field  | Meaning                                                                    |
-| ------ | -------------------------------------------------------------------------- |
+| Field  | Meaning                                                                       |
+| ------ | ----------------------------------------------------------------------------- |
 | `v`    | The schema version it was written as: 1 to 4, see [Reading one](#reading-one) |
-| `seq`  | A number that only increases through the file                              |
-| `ts`   | When it was written, in UTC                                                |
-| `kind` | What it records, from the table below                                      |
-| `run`  | The attempt that wrote it: every call to `Run` or `Rollback` has its own   |
-| `path` | The element it is about, such as `migrate/schema/001-create-users`         |
+| `seq`  | Its place in the file: 1 for the first line, and one more for each line after |
+| `ts`   | When it was written, in UTC                                                   |
+| `kind` | What it records, from the table below                                         |
+| `run`  | The attempt that wrote it: every call to `Run` or `Rollback` has its own      |
+| `path` | The element it is about, such as `migrate/schema/001-create-users`            |
 
 A field with nothing to say is left out of the line.
+
+The file is UTF-8, and each line ends with `\n`, the last one too: a last line
+without one is still being written, or was cut off by a crash. `ts`, and the
+other times in an event (`deadline`, `started`), are RFC 3339 in UTC, to the
+nanosecond with trailing zeros left out, as `2026-11-15T13:14:01.551714Z`. They
+come from the clock, which can step back: order events by `seq`, not by `ts`.
+This package numbers lines with no gaps, but a reader should rely only on
+each `seq` being greater than the one before, which is all `Replay` checks.
+
+There is no limit on a line's length. Most lines are short, as output is cut
+into pieces of at most 16 KiB (`MaxOutputLine`), but a `run.started` carries
+the whole plan, inputs of up to 4 MiB (`MaxInputsBytes`) and data of up to 64
+KiB (`MaxRunDataBytes`), and a `targets` event names every target of its step.
+Read lines with no fixed limit: Go's `bufio.Scanner`, for one, stops at 64 KiB
+unless given a larger buffer. This package's own readers have no limit.
 
 ## Events
 
 Durable events are synced to disk before the run moves on, and a run stops if
 one can't be written. The rest are best-effort: a crash can lose the last few.
 
-| `kind`           | Durable | About        | Its fields                                                                                                                         |
-| ---------------- | ------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`           | Durable | About        | Its fields                                                                                                                          |
+| ---------------- | ------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `run.started`    | yes     | the root     | `attempt`, `plan`, `fingerprint`, `inputs`, `inputsDigest`, `inputsChanged`, `forced`, `rollback`, `resumes`, `pid`, `host`, `data` |
-| `run.finished`   | yes     | the root     | `outcome`, `error`, `ms`                                                                                                           |
-| `group.started`  | yes     | a group      | `order`                                                                                                                            |
-| `group.finished` | yes     | a group      | `outcome`, `reason`, `error`, `ms`                                                                                                 |
-| `group.reset`    | yes     | a group      |                                                                                                                                    |
-| `step.started`   | yes     | a step, gate |                                                                                                                                    |
-| `step.running`   | yes     | a step       |                                                                                                                                    |
-| `step.finished`  | yes     | a step, gate | `outcome`, `reason`, `skip`, `error`, `ms`                                                                                         |
-| `step.retry`     | no      | a step       | `try`, `error`                                                                                                                     |
-| `gate.waiting`   | yes     | a gate       | `prompt`, `deadline`                                                                                                               |
-| `gate.released`  | yes     | a gate       | `by`, `who`, `uid`, `policy`                                                                                                       |
-| `value`          | yes     | a step       | `key`, `value`                                                                                                                     |
-| `item`           | yes     | a step       | `item`, `itemStatus`, `message`, `data`, `error`                                                                                   |
-| `targets`        | yes     | a step       | `itemStatus`, `targets`                                                                                                            |
-| `warning`        | yes     | a step       | `message`                                                                                                                          |
-| `message`        | no      | a step       | `level`, `message`                                                                                                                 |
-| `progress`       | no      | a step       | `key`, `message`, `current`, `total`, `started`                                                                                    |
-| `output`         | no      | a step       | `stream`, `line`, `continued`                                                                                                      |
-| `custom`         | no      | a step       | `type`, `data`                                                                                                                     |
-| `stop.requested` | yes     | the root     | `mode`, `by`, `who`, `uid`                                                                                                         |
-| `plan.changed`   | yes     | the root     | `added`, `removed`                                                                                                                 |
-| `undo.started`   | yes     | a step       |                                                                                                                                    |
-| `undo.finished`  | yes     | a step       | `outcome`, `reason`, `noUndo`, `error`, `ms`                                                                                       |
+| `run.finished`   | yes     | the root     | `outcome`, `error`, `ms`                                                                                                            |
+| `group.started`  | yes     | a group      | `order`                                                                                                                             |
+| `group.finished` | yes     | a group      | `outcome`, `reason`, `error`, `ms`                                                                                                  |
+| `group.reset`    | yes     | a group      |                                                                                                                                     |
+| `step.started`   | yes     | a step, gate |                                                                                                                                     |
+| `step.running`   | yes     | a step       |                                                                                                                                     |
+| `step.finished`  | yes     | a step, gate | `outcome`, `reason`, `skip`, `error`, `ms`                                                                                          |
+| `step.retry`     | no      | a step       | `try`, `error`                                                                                                                      |
+| `gate.waiting`   | yes     | a gate       | `prompt`, `deadline`                                                                                                                |
+| `gate.released`  | yes     | a gate       | `by`, `who`, `uid`, `policy`                                                                                                        |
+| `value`          | yes     | a step       | `key`, `value`                                                                                                                      |
+| `item`           | yes     | a step       | `item`, `itemStatus`, `message`, `data`, `error`                                                                                    |
+| `targets`        | yes     | a step       | `itemStatus`, `targets`                                                                                                             |
+| `warning`        | yes     | a step       | `message`                                                                                                                           |
+| `message`        | no      | a step       | `level`, `message`                                                                                                                  |
+| `progress`       | no      | a step       | `key`, `message`, `current`, `total`, `started`                                                                                     |
+| `output`         | no      | a step       | `stream`, `line`, `continued`                                                                                                       |
+| `custom`         | no      | a step       | `type`, `data`                                                                                                                      |
+| `stop.requested` | yes     | the root     | `mode`, `by`, `who`, `uid`                                                                                                          |
+| `plan.changed`   | yes     | the root     | `added`, `removed`                                                                                                                  |
+| `undo.started`   | yes     | a step       |                                                                                                                                     |
+| `undo.finished`  | yes     | a step       | `outcome`, `reason`, `noUndo`, `error`, `ms`                                                                                        |
 
 What each one means:
 
@@ -147,9 +165,10 @@ A step that is skipped without being started has a `step.finished` and no
 one its condition skipped. An element that a failure, a stop or a cancel kept
 from starting has no event at all, and stays as the attempt before left it.
 
-An element with `skipWhen` in the plan, an `observe` step or a group of only
-those, asks its condition each time an attempt reaches it, before it starts. One
-that the condition skips has a `step.finished` or `group.finished` that is
+An element with `skipWhen` in the plan, an `observe` step or a group with
+nothing beneath it but `observe` steps, failure handlers aside, asks its
+condition each time an attempt reaches it, before it starts. One that the
+condition skips has a `step.finished` or `group.finished` that is
 `skipped` with `condition`, and no `step.started` or `group.started`. A
 `message` at its `path` before the finish says why, if the condition said. A
 skipped group has nothing else: what is beneath it keeps what earlier attempts
@@ -162,26 +181,32 @@ what it is, so it raises no `v`.
 
 ## Values
 
-| Field        | On                             | Values                                                                                                                   |
-| ------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `outcome`    | `run.finished`                 | `passed`, `failed`, `stopped`, `cancelled`                                                                               |
-| `outcome`    | `group.finished`               | `passed`, `skipped`, `failed`, `stopped`                                                                                 |
-| `outcome`    | `step.finished`                | `passed`, `skipped`, `failed`, and `stopped` for a gate a stop interrupted                                               |
-| `outcome`    | `undo.finished`                | `undone`, `skipped`, `failed`                                                                                            |
-| `reason`     | a skipped or recovered outcome | `done`, `earlier-attempt`, `recovered`, `settled`, `group-skipped`, `run-skipped`, `no-undo`, `condition`                |
-| `skip`       | `step.finished`                | `skip-group`, `skip-run`: what the step's `Run` asked for                                                                |
-| `itemStatus` | `item`                         | `passed`, `failed`, `skipped`, `warned`                                                                                  |
-| `itemStatus` | `targets`                      | `pending`, `answered`                                                                                                    |
-| `level`      | `message`                      | `info`, `warn`                                                                                                           |
-| `stream`     | `output`                       | `stdout`, `stderr`                                                                                                       |
-| `mode`       | `stop.requested`               | `graceful`, `cancel`                                                                                                     |
-| `by`         | `stop.requested`               | `stopper`, `control` for `RequestStop`, `timeout` for a gate's timeout, `stop-after` for `WithStopAfter`                 |
-| `by`         | `gate.released`                | The approver's name, `control` for `Approve`, `timeout` for a gate's timeout                                             |
-| `policy`     | `gate.released`                | `continue`, `decline`: the timeout policy applied, when a timeout released it                                            |
+| Field        | On                             | Values                                                                                                    |
+| ------------ | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `outcome`    | `run.finished`                 | `passed`, `failed`, `stopped`, `cancelled`                                                                |
+| `outcome`    | `group.finished`               | `passed`, `skipped`, `failed`, `stopped`                                                                  |
+| `outcome`    | `step.finished`                | `passed`, `skipped`, `failed`, and `stopped` for a gate a stop interrupted                                |
+| `outcome`    | `undo.finished`                | `undone`, `skipped`, `failed`                                                                             |
+| `reason`     | a skipped or recovered outcome | `done`, `earlier-attempt`, `recovered`, `settled`, `group-skipped`, `run-skipped`, `no-undo`, `condition` |
+| `skip`       | `step.finished`                | `skip-group`, `skip-run`: what the step's `Run` asked for                                                 |
+| `itemStatus` | `item`                         | `passed`, `failed`, `skipped`, `warned`                                                                   |
+| `itemStatus` | `targets`                      | `pending`, `answered`                                                                                     |
+| `level`      | `message`                      | `info`, `warn`                                                                                            |
+| `stream`     | `output`                       | `stdout`, `stderr`                                                                                        |
+| `mode`       | `stop.requested`               | `graceful`, `cancel`                                                                                      |
+| `by`         | `stop.requested`               | `stopper`, `control` for `RequestStop`, `timeout` for a gate's timeout, `stop-after` for `WithStopAfter`  |
+| `by`         | `gate.released`                | The approver's name, `control` for `Approve`, `timeout` for a gate's timeout                              |
+| `policy`     | `gate.released`                | `continue`, `decline`: the timeout policy applied, when a timeout released it                             |
 
 `who` is whoever asked or approved, as they named themselves, or the full
 path of the element for `stop-after`, and `uid` the user that owned a request
 made from another process.
+
+On a `gate.released`, `control` and `timeout` are the run's own words, but
+nothing stops an `Approver` from giving one of them as its name. Tell the
+releases apart by what else they carry: one by the gate's timeout has a
+`policy`, which no other has, and one by `Approve` has a `uid`. An approver
+whose name is empty leaves `by` out.
 
 An `error` is an object, never a string:
 
@@ -256,33 +281,49 @@ knows the kind should still pass over an `itemStatus` it doesn't know.
 
 `plan` in `run.started` is a tree of nodes. In Go it is a `pipeline.NodeSpec`.
 
-| Field                    | On     | Meaning                                                            |
-| ------------------------ | ------ | ------------------------------------------------------------------ |
-| `name`, `path`           | all    | The element's name, and its path from the root                     |
-| `kind`                   | all    | `group`, `effect`, `ensure`, `observe` or `gate`                   |
-| `description`, `labels`  | all    | As given in the plan                                               |
-| `children`               | groups | The group's elements, in order                                     |
-| `parallel`, `limit`      | groups | Whether children run at once, and how many (0 is no limit)         |
-| `failure`                | groups | `stop`, `cancel` or `continue`: what a failing child does          |
-| `onFailure`, `recovers`  | groups | The failure handler's node, and whether it resets the group first  |
-| `drainOnStop`            | groups | Whether a graceful stop lets the group finish once it has started  |
-| `orderFrom`              | groups | Where the group's order comes from: a step's `path` and its `key`  |
-| `check`, `undo`          | steps  | Whether the step has a `Check` and an `Undo`                       |
-| `irreversible`           | steps  | Whether the step is marked `Irreversible`: no rollback once it ran |
-| `noUndo`                 | steps  | Why a step marked `NoUndo` has nothing of its own to undo          |
-| `skipWhen`               | all    | Whether a `SkipWhen` condition can skip the step or group          |
-| `tries`, `backoff`       | steps  | How many tries, and the wait between them, in nanoseconds          |
-| `timeout`                | steps  | The limit on each try, or on a gate's wait, in nanoseconds         |
-| `prompt`, `onTimeout`    | gates  | What the gate asks, and its timeout policy                         |
+| Field                   | On           | Meaning                                                            |
+| ----------------------- | ------------ | ------------------------------------------------------------------ |
+| `name`, `path`          | all          | The element's name, and its path from the root                     |
+| `kind`                  | all          | `group`, `effect`, `ensure`, `observe` or `gate`                   |
+| `description`, `labels` | all          | As given in the plan                                               |
+| `children`              | groups       | The group's elements, in order                                     |
+| `parallel`, `limit`     | groups       | Whether children run at once, and how many (0 is no limit)         |
+| `failure`               | groups       | `stop`, `cancel` or `continue`: what a failing child does          |
+| `onFailure`, `recovers` | groups       | The failure handler's node, and whether it resets the group first  |
+| `drainOnStop`           | groups       | Whether a graceful stop lets the group finish once it has started  |
+| `orderFrom`             | groups       | Where the group's order comes from: a step's `path` and its `key`  |
+| `check`, `undo`         | steps        | Whether the step has a `Check` and an `Undo`                       |
+| `irreversible`          | steps        | Whether the step is marked `Irreversible`: no rollback once it ran |
+| `noUndo`                | steps        | Why a step marked `NoUndo` has nothing of its own to undo          |
+| `skipWhen`              | all          | Whether a `SkipWhen` condition can skip the step or group          |
+| `tries`, `backoff`      | steps        | How many tries, and the wait between them, in nanoseconds          |
+| `timeout`               | steps, gates | The limit on each try, or on a gate's wait, in nanoseconds         |
+| `prompt`, `onTimeout`   | gates        | What the gate asks, and its timeout policy                         |
 
 ## Reading one
 
 - **Read it without locking.** A run appends whole lines. A last line with no
   line break is still being written, or was cut off by a crash: leave it.
 - **Follow it** by reading on from the last `seq` you saw.
-- **Ignore what you don't know.** A newer release may add kinds and fields that
-  an older reader can pass over. A change that an older reader would get wrong
-  raises `v`, and a reader should refuse a `v` newer than it knows.
+- **Ignore what you don't know.** A newer release may add kinds, fields and
+  values without raising `v`, as long as a reader that treats them as below
+  still gets every element's state right. A change that such a reader would
+  get wrong raises `v`, and a reader should refuse a `v` newer than it knows.
+  Pass over an event of a kind you don't know, and a field you don't know. A
+  value you don't know is read this way:
+  - an `outcome` on a `run.finished`, `group.finished` or `step.finished`:
+    the element keeps the status it had, and whether it was done, and a
+    rollback that ends so did not pass;
+  - a `reason` on a `skipped` outcome: the element is skipped, and keeps
+    whether it was done, as for `condition`;
+  - an `outcome` on an `undo.finished`: the step keeps what it had;
+  - a `policy` on a `gate.released`: the gate is released, and its work done,
+    as for `continue`;
+  - an `itemStatus` on a `targets` event: pass over the event. On an `item`,
+    it is still the target's latest result;
+  - a `skip`: the step asked for nothing to be skipped;
+  - any other, such as a `level`, `stream`, `mode` or `by`, an error's `kind`,
+    or a `kind` or `failure` in `plan`: show it as it is.
 - **`v` is each attempt's own.** An attempt is written as the oldest version
   that says everything about it, so one journal can hold several. Version 2
   has the events of version 1. It marks an attempt whose `plan` has a
@@ -325,3 +366,39 @@ knows the kind should still pass over an `itemStatus` it doesn't know.
   `undo.finished`, a `forced` attempt, or a later `plan` that drops the marker
   or the path. Read the marker from the `run.started` before the
   `step.running`, not from the latest one.
+
+## Requests from other processes
+
+`RequestStop` and `Approve` reach a run through files in a directory beside
+its journal, named after it with `.control` added. The run makes the
+directory as an attempt starts, open to its own user only, and removes it as
+the attempt ends, if it is empty.
+
+A request is one file, named for what it asks and for the attempt it asks it
+of: `<run>` is that attempt's `run`.
+
+| Name                  | Asks                                                                                                                        |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `stop.<run>`          | For a graceful stop                                                                                                         |
+| `cancel.<run>`        | For a cancel                                                                                                                |
+| `approve.<run>.<key>` | To release the gate whose path is in the file. `<key>` is the first 16 bytes of the SHA-256 of that path, in lower-case hex |
+
+The file holds a JSON object of at most 4 KiB: `who`, who is asking, and for
+an approval `gate`, the gate's path. A requester writes it under a name that
+starts with `.`, and renames it into place, so the run never reads half of
+one.
+
+The run looks in the directory every 250 ms, or as `WithControlPoll` says,
+and takes every file whose name doesn't start with `.`, deleting it. It acts
+on those for its own attempt, a cancel first, and drops the rest: those for
+another attempt, of a kind it doesn't know, that it can't read, or that
+approve a gate that is not waiting. Its answer is in the journal: a
+`stop.requested` or `gate.released` with `by` `control`, the file's `who`,
+and as `uid` the user that owned the file. A requester learns it was heard
+by reading the journal for that event.
+
+The names and what the files hold are the same in every release since
+v0.3.0, so `RequestStop` and `Approve` work with a run of another release.
+They read the journal to find the attempt in progress, and their answer, so
+they must know its schema version: one that meets an attempt of a newer `v`
+returns `ErrJournalTooNew`.

@@ -229,7 +229,7 @@ type ErrorInfo struct {
 	Permanent bool `json:"permanent,omitempty"`
 
 	// Why the error's code or details were left out, until the event is
-	// written and a message says so. Strings, so ErrorInfo stays comparable.
+	// written and a message says so.
 	codeDropped, detailsDropped string
 }
 

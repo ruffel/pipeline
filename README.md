@@ -1925,11 +1925,77 @@ its own directory, and says at the top of its `main.go` what to try.
 
 ## Stability
 
-pipeline is pre-1.0, and its API can change between minor versions. The
-journal's format carries a schema version: a release reads journals written by
-every earlier schema version, and refuses a newer one with `ErrJournalTooNew`.
-An attempt is written as the oldest version that can say everything about it, so
-a journal that uses nothing new stays readable by older releases.
+pipeline is pre-1.0: until v1.0.0, a minor release can change the API, and
+[UPGRADING.md](./UPGRADING.md) says what to do about each change. From v1.0.0
+it follows [semantic versioning](https://semver.org), and makes the promises
+below. Those about the journal hold already.
 
-[UPGRADING.md](./UPGRADING.md) says what each release changed for a tool
-built on the one before.
+### The API
+
+Code written for a v1 release of `pipeline`, `pipelinetest` or
+`observers/terminal` builds and means the same with every later v1 release.
+A minor release can still:
+
+- **add values to an enumeration**, such as `EventKind`, `Outcome`, `Reason`,
+  `Status`, `ItemStatus`, `ErrorKind`, `Situation` or `RollbackVerdict`. Give
+  every `switch` over one a `default`;
+- **add fields to a struct.** Use keyed struct literals. Comparing structs
+  with `==`, or using them as map keys, is covered only where a type's
+  documentation says so: a new field can be a slice;
+- **raise a limit**, a `Max…` constant. A limit is never lowered;
+- **change text meant for people**: error messages, `Describe`,
+  `DescribeSpec`, `DescribeState`, and what the plain, slog and terminal
+  observers write. Match errors with `errors.Is` and `errors.As`, read
+  `State` and `State.Next` rather than parsing that text, and treat golden
+  files of it as yours to update. `pipelinetest.Trace` is the exception: its
+  lines, `kind path [outcome[/reason]]`, are made of the journal's own words,
+  and keep their form.
+
+No interface you implement, such as `Step`, `Observer` or `Approver`, gains
+a method: a new capability comes as an optional interface, as `Checker` and
+`Flusher` did.
+
+New behaviour comes by composition where it can: a step wrapped with
+`WrapWith`, code in the step itself, or a recipe on this page built from
+those. The core grows only for what needs the journal's rules, such as what
+counts as done, which a tool built on it can't reach.
+
+### The journal
+
+[JOURNAL.md](./JOURNAL.md) is part of the API.
+
+- **Each attempt carries a schema version**, written as the oldest that can
+  say everything about the attempt, so a journal that uses nothing new stays
+  readable by older releases. A rollback, for one, is written as version 4
+  only if it reaches a step marked `NoUndo`.
+- **A release refuses a newer version** with `ErrJournalTooNew`, and changes
+  nothing in the journal. UPGRADING.md says which features raise the version:
+  upgrade whatever else reads the journal, such as a status command, before a
+  tool starts using one.
+- **A new event kind, field or value comes without a new version** only if a
+  reader that treats it as JOURNAL.md says, ignoring kinds and fields it
+  doesn't know, still gets every element's state right.
+- **A release reads every journal written by v0.3.0 or later** in versions
+  it knows, and from v1.0.0 resumes and rolls one back as the release that
+  wrote it would have, unless UPGRADING.md says a fix changed that.
+- **`Approve` and `RequestStop` work with a run of another release**, as long
+  as they can read its journal's version.
+
+### Go and platforms
+
+pipeline needs the Go that its `go.mod` names, Go 1.26 today, and CI tests
+with that version. A minor release can raise it, but not past the older of
+the two releases the Go project supports at the time. File journals need
+Linux, macOS or a BSD. Elsewhere, Windows included, the packages build, and
+`OpenJournal` and `OpenExistingJournal` return an error matching
+`errors.ErrUnsupported`.
+
+### The terminal module
+
+`observers/terminal` is a module of its own, to keep its dependencies out of
+the core, but it shares the core's version. The release workflow tags both
+together, and `observers/terminal` vX.Y.Z requires core vX.Y.Z, which
+`go get` brings with it: use the same version of both. Between releases,
+main's `observers/terminal/go.mod` names an earlier core, by design; only the
+tags matter to a tool. The terminal's output, and the versions of its own
+dependencies, can change in a minor release.
