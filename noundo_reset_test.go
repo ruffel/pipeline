@@ -422,7 +422,7 @@ not-reached  ├── archive
 not-reached  ├── edit
 not-reached  └── setting
 
-next: it is undone; run does the work again
+next: run does again what the rollback undid
 `, pipeline.DescribeState(stateOf(t, j)))
 }
 

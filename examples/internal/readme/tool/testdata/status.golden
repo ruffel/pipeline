@@ -6,4 +6,4 @@ not-reached  ├── style.css
 not-reached  ├── go-live
 not-reached  └── index.html
 
-next: it is undone; run does the work again
+next: run does again what the rollback undid

@@ -284,5 +284,5 @@ func TestNext_RollingBack(t *testing.T) {
 	st, err := pipeline.Inspect(path)
 	require.NoError(t, err)
 	next10Check(t, st, pipeline.Next{Situation: pipeline.SituationRolledBack, Rollback: pipeline.RollbackNothingToUndo},
-		"next: it is undone; run does the work again")
+		"next: run does again what the rollback undid")
 }
