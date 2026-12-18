@@ -1722,6 +1722,10 @@ A run that called no step's `Run`, because `Check` found every step done or
 it failed before any ran, has nothing to roll back, and the status says so:
 `Rollback` would refuse it with `ErrNothingToRollBack`.
 
+`State.Next()` gives the same decision as a value, for a status command that
+says which of its own commands to run: whether an attempt is running, waiting
+at a gate or stopping, what to do if not, and whether a rollback would start.
+
 ## Reference
 
 [docs/reference.md](./docs/reference.md) has the rules in full: what a

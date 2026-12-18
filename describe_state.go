@@ -9,7 +9,8 @@ import (
 // DescribeState renders a journal's state as plain text, for a status
 // command: every attempt and how it ended, the plan as a tree like
 // [Describe]'s with where each element stands, the elements a change of plan
-// removed, the warnings, and what the operator can do next.
+// removed, the warnings, and what the operator can do next, from
+// [State.Next].
 //
 //	attempt 1  run       failed
 //	attempt 2  run       passed
@@ -41,7 +42,8 @@ import (
 // The text has no times in it, so the same journal always gives the same
 // text. A state with no attempts gives one line that says nothing has run.
 func DescribeState(st *State) string {
-	if st == nil || len(st.Attempts) == 0 {
+	next := st.Next()
+	if next.Situation == SituationNothingRun {
 		return "nothing has run yet\n"
 	}
 
@@ -84,7 +86,7 @@ func DescribeState(st *State) string {
 		}
 	}
 
-	b.WriteString("\n" + describeNext(st) + "\n")
+	b.WriteString("\n" + describeNext(next) + "\n")
 
 	return b.String()
 }
@@ -309,47 +311,56 @@ func childFailed(n NodeSpec, st *State) bool {
 	})
 }
 
-// describeNext says what the operator can do next, which depends only on
-// the latest attempt.
-func describeNext(st *State) string {
-	last := st.Attempts[len(st.Attempts)-1]
-	undo := rollbackNote(st)
+// describeNext says what the operator can do next, as [State.Next] says it.
+func describeNext(next Next) string {
+	undo := rollbackNote(next)
 
-	switch {
-	case last.Outcome == "" && st.Live && last.Stop != nil:
+	switch next.Situation {
+	case SituationNothingRun:
+		return "next: run starts it"
+	case SituationDraining, SituationStopping:
 		return "next: wait, it is stopping"
-	case last.Outcome == "" && st.Live:
+	case SituationWaiting, SituationRollingBack, SituationRunning:
 		return "next: wait, it is running now"
-	case last.Rollback && last.Outcome == OutcomePassed:
+	case SituationRolledBack:
 		return "next: it is undone; run does the work again"
-	case last.Rollback:
+	case SituationFinishRollback:
 		return "next: rollback again; run is refused until it passes"
-	case last.Outcome == OutcomePassed && undo == "":
-		return "next: nothing to do, and nothing to roll back"
-	case last.Outcome == OutcomePassed:
+	case SituationFinished:
+		if undo == "" {
+			return "next: nothing to do, and nothing to roll back"
+		}
+
 		return "next: nothing to do; " + undo
-	case undo == "":
-		return "next: run resumes it; there is nothing to roll back"
-	default:
-		return "next: run resumes it, or " + undo
+	case SituationResume:
 	}
+
+	if undo == "" {
+		return "next: run resumes it; there is nothing to roll back"
+	}
+
+	return "next: run resumes it, or " + undo
 }
 
-// rollbackNote says what a rollback of the latest plan would do: undo it, be
-// refused, or, with nothing to reach, nothing, as "".
-func rollbackNote(st *State) string {
-	switch p, gone := st.PointOfNoReturn(), removedWithUndo(st); {
-	case p != "":
-		return "rollback is refused: " + p + " can't be undone"
-	case len(gone) == 1:
-		return "rollback is refused: " + gone[0] + " ran and was removed from the plan, with its Undo"
-	case len(gone) > 1:
-		return "rollback is refused: " + strings.Join(gone, ", ") + " ran and were removed from the plan, with their Undo"
-	case !ranSince(st):
-		return ""
-	default:
+// rollbackNote says what a rollback would do, as [Next.Rollback] says it:
+// undo it, or be refused, or, with nothing to reach or while an attempt is
+// running, nothing, as "".
+func rollbackNote(next Next) string {
+	switch next.Rollback {
+	case RollbackIrreversible:
+		return "rollback is refused: " + next.PointOfNoReturn + " can't be undone"
+	case RollbackRemoved:
+		if len(next.Removed) == 1 {
+			return "rollback is refused: " + next.Removed[0] + " ran and was removed from the plan, with its Undo"
+		}
+
+		return "rollback is refused: " + strings.Join(next.Removed, ", ") + " ran and were removed from the plan, with their Undo"
+	case RollbackUndoes:
 		return "rollback undoes it"
+	case RollbackBusy, RollbackNothingToUndo:
 	}
+
+	return ""
 }
 
 // ranSince reports whether an Effect or Ensure step of the latest plan had

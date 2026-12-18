@@ -720,7 +720,8 @@ next: run resumes it, or rollback undoes it
 - **Then the elements a change of plan removed, and the warnings.**
 - **The last line says what comes next,** from the latest attempt, as in the
   README's table. A rollback is refused there for the point of no return, and
-  for a step that ran and that a change of plan removed with its `Undo`.
+  for a step that ran and that a change of plan removed with its `Undo`. It is
+  written from `State.Next()`, below, so the two always agree.
 
 It has no times in it, so the same journal always gives the same text, and a
 test can compare it. A state with no attempts gives `nothing has run yet`.
@@ -740,6 +741,33 @@ A status or approve command that wants more than the text reads the same
   only one without being told which, and list them when a parallel group has
   several. Check `State.Live`: if the runner has gone, they wait for nothing
   until a resume reaches them again.
+- **`State.Next()`** says what comes next as a value, so a status command
+  can say which of its own commands to run without repeating the decision.
+  Its `Situation` is one of:
+
+  | `Situation`       | The latest attempt                                                            | Next                                      |
+  | ----------------- | ----------------------------------------------------------------------------- | ----------------------------------------- |
+  | `nothing-run`     | There is none                                                                 | `Run` starts it                           |
+  | `draining`        | Is live, and a graceful stop waits for the `DrainOnStop` groups in `Draining` | Wait                                      |
+  | `stopping`        | Is live, a run or a rollback, and was asked to stop or cancel                 | Wait                                      |
+  | `waiting`         | Is a live run waiting at the gates in `Gates`                                 | Approve one, or wait                      |
+  | `rolling-back`    | Is a live rollback                                                            | Wait                                      |
+  | `running`         | Is a live run, and none of the above                                          | Wait                                      |
+  | `rolled-back`     | Is a rollback that passed                                                     | `Run` does the work again                 |
+  | `finish-rollback` | Is a rollback that didn't                                                     | `Rollback` again; `Run` is refused        |
+  | `finished`        | Is a run that passed                                                          | Nothing; `Run` is refused without `Force` |
+  | `resume`          | Is a run that didn't                                                          | `Run` resumes it                          |
+
+  Live is as `State.Live` says: an attempt with no outcome whose runner has
+  gone was interrupted, and is resumed or rolled back again like one that
+  failed. `Rollback` says whether a rollback would start: `undoes` if it
+  would, and if not, why: `busy` while an attempt is live, `nothing-to-undo`
+  (`ErrNothingToRollBack`), `irreversible`, with the step in
+  `PointOfNoReturn` (`ErrIrreversible`), or `removed-with-undo`, with the
+  steps in `Removed` (`ErrPlanChanged`). Neither can say what depends on the
+  call: a plan of another shape, other inputs, or `WithStrictUndo`. More
+  situations and verdicts may come in a minor release, so a `switch` over
+  either needs a `default`.
 - **`NodeSpec.Element(path)`** finds the element at a path anywhere in a
   spec, its failure handlers' included, with everything beneath it:
   `st.Plan.Element(path)` looks up an element a user named, or one a `State`
