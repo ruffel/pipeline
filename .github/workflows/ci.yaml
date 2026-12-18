@@ -136,14 +136,20 @@ jobs:
       # so the shallow checkout is enough. It writes what it found to the
       # job summary, where a reviewer sees it without opening the log.
       #
-      # An incompatible change does not fail the job: before v1 a minor
-      # release may make one, and gorelease's exit status ignores it too. The
-      # pull request's title needs a `!` instead, which the summary asks for.
-      # Exit 1 with a report means gorelease found a problem with the
-      # release itself, such as a missing requirement, and that too is
-      # reported rather than failed. What fails the job is no report at all:
-      # gorelease could not load the module or reach the proxy, so nothing
-      # was checked.
+      # Whether an incompatible change fails the job depends on the base
+      # version gorelease compared against, the module's latest release,
+      # which its summary names. Before v1 it does not: a minor release may
+      # make one, and the pull request's title needs a `!` instead, which
+      # the summary asks for. From v1.0.0 it does, as the README's
+      # Stability section promises: the change has to keep the old API
+      # working, or go to a new major version under a /v2 module path. A
+      # base on another module path is the latter, and a pre-release such
+      # as v1.0.0-rc.1 promises nothing, so neither fails; gorelease
+      # applies the same rules. Exit 1 with a report otherwise means
+      # gorelease found a problem with the release itself, such as a
+      # missing requirement, and that is reported rather than failed. What
+      # also fails the job is no report at all: gorelease could not load
+      # the module or reach the proxy, so nothing was checked.
       - name: Check API compatibility
         run: |
           status=0
@@ -157,11 +163,31 @@ jobs:
             cat "$out" "$err"
             echo "::endgroup::"
 
+            # "Inferred base version: v1.2.0", or "Base version: v1.2.0
+            # (latest)" when given one. Only a release of v1 or later of
+            # this same module path promises compatibility.
+            base=$(sed -nE 's/^(Inferred base version|Base version): ([^ ]+).*$/\2/p' "$out" | head -n 1)
+            stable=false
+            if [[ $base =~ ^v[1-9][0-9]*\.[0-9]+\.[0-9]+$ ]]; then
+              stable=true
+            fi
+            incompatible=false
+            if grep -qx '## incompatible changes' "$out"; then
+              incompatible=true
+            fi
+
             {
               echo "### $module"
               echo
               if [[ $code -eq 0 ]] || grep -qx '# summary' "$out"; then
-                if grep -qx '## incompatible changes' "$out"; then
+                if [[ $incompatible == true && $stable == true ]]; then
+                  echo "**Incompatible API changes, which fail the check: the latest release, $base, is v1 or later.** From v1.0.0 every release keeps the API compatible, as the README's Stability section says. Keep the old API working beside the new, or make the change in a new major version, under a new module path such as \`/v2\`."
+                  echo
+                  status=1
+                elif [[ $incompatible == true && $base == *@* ]]; then
+                  echo "**Incompatible API changes against $base**, the previous major version's module path, which a new major version may make."
+                  echo
+                elif [[ $incompatible == true ]]; then
                   echo "**Incompatible API changes.** Allowed before v1, in a minor release; the pull request title needs a \`!\` after its scope."
                   echo
                 fi
@@ -183,7 +209,11 @@ jobs:
               echo
             } >>"$GITHUB_STEP_SUMMARY"
 
-            if grep -qx '## incompatible changes' "$out"; then
+            if [[ $incompatible == true && $stable == true ]]; then
+              echo "::error title=API compatibility::$module has incompatible API changes, which its latest release, $base, rules out"
+            elif [[ $incompatible == true && $base == *@* ]]; then
+              echo "::notice title=API compatibility::$module has incompatible API changes against $base, its previous major version"
+            elif [[ $incompatible == true ]]; then
               echo "::warning title=API compatibility::$module has incompatible API changes"
             fi
             if grep -qx '# diagnostics' "$out"; then

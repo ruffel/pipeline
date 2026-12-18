@@ -1,7 +1,7 @@
 // Package standing is the reference's "A step left standing": a wrapper that
 // keeps an Ensure or Effect step from running once a later step has started,
-// and records it as passed with its earlier work left standing. The node is
-// a stub; the code the reference shows is real.
+// and records it as done with its earlier work left standing. The node is a
+// stub; the code the reference shows is real.
 package standing
 
 import (
@@ -11,26 +11,39 @@ import (
 	"github.com/ruffel/pipeline"
 )
 
-// standing wraps inner so that, once stands says so, it does not run:
-// its Check is not called, and its Run says why, records the attempt it
-// first stood in, and returns nil, so the step passes with its earlier work
-// left as it is. Until then, inner runs as it is. An error from stands fails
-// the step, which then does nothing.
+// standing wraps inner so that, once stands says so, it does not run. Its
+// Check says why, records the attempt it first stood in, and finds the work
+// done, so the step is recorded as done with its earlier work left as it
+// is: its Run is not called, and whether an earlier attempt called it stays
+// as that attempt left it. Until then, inner runs as it is. An error from
+// stands fails the step, which then does nothing.
+//
+// WrapWith adds no Check, so a step without one is left standing by its Run
+// instead, which does the same and returns nil: the step passes, and its
+// Run counts as called.
 func standing(inner pipeline.Step, stands func(sc *pipeline.StepContext) (why string, ok bool, err error)) pipeline.Step {
+	stand := func(sc *pipeline.StepContext, why string) error {
+		sc.Info("left standing: " + why)
+
+		_, err := sc.RecordOnce("standing-since", sc.Attempt())
+
+		return err
+	}
+
 	return pipeline.WrapWith(inner, pipeline.StepHooks{
 		Check: func(ctx context.Context, sc *pipeline.StepContext,
 			next func(context.Context, *pipeline.StepContext) (bool, error),
 		) (bool, error) {
-			_, ok, err := stands(sc)
+			why, ok, err := stands(sc)
 			if err != nil {
 				return false, err
 			}
 
-			if ok {
-				return false, nil // Not done, so Run is called, and says why.
+			if !ok {
+				return next(ctx, sc)
 			}
 
-			return next(ctx, sc)
+			return true, stand(sc, why) // Done, so Run is not called.
 		},
 		Run: func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
 			why, ok, err := stands(sc)
@@ -42,11 +55,7 @@ func standing(inner pipeline.Step, stands func(sc *pipeline.StepContext) (why st
 				return next(ctx, sc)
 			}
 
-			sc.Info("left standing: " + why)
-
-			_, err = sc.RecordOnce("standing-since", sc.Attempt())
-
-			return err
+			return stand(sc, why)
 		},
 	})
 }
