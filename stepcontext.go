@@ -274,11 +274,15 @@ func (s *StepContext) Progress(key, msg string, current, total int) {
 // PreviousItems.
 //
 // It is a record, and nothing acts on it. The run does not know which
-// targets a step has, so one that is never reported is not missed. A failed
-// item does not fail the step, which passes or fails by what its Run
-// returns. And what a later attempt does about each target is the step's to
-// decide, from PreviousItems. The latest result for a target replaces the
-// one before.
+// targets a step has, so one that is never reported is not missed, even one
+// the step named with [StepContext.NewItems]. A failed item does not fail
+// the step, which passes or fails by what its Run returns. And what a later
+// attempt does about each target is the step's to decide, from
+// PreviousItems. The latest result for a target replaces the one before.
+//
+// The status is a result: [ItemPassed], [ItemFailed], [ItemSkipped] or
+// [ItemWarned]. [ItemPending] and [ItemAnswered] are not, and Item refuses
+// them: NewItems names a step's targets, and [Items.Answered] marks one.
 //
 // A target that passed with something wrong is [ItemWarned], with the
 // message saying what. [State.Warnings] lists such items.
@@ -308,6 +312,11 @@ func (s *StepContext) ItemWith(id string, status ItemStatus, msg string, data an
 
 // PreviousItems returns the results this step recorded for each target in
 // earlier attempts, so a retry can skip the targets that already passed.
+//
+// A target an earlier attempt named with [StepContext.NewItems] and gave no
+// result is [ItemPending] or [ItemAnswered]: that attempt was interrupted,
+// or its step ended without the target's result. Neither says the target's
+// work was done, so treat it as a target to act on again.
 func (s *StepContext) PreviousItems() map[string]ItemState {
 	if s.r == nil {
 		return map[string]ItemState{}
@@ -500,16 +509,15 @@ func (s *StepContext) clock() Clock {
 
 // item is ItemWith, recording failed, if not nil, as the item's error.
 func (s *StepContext) item(id string, status ItemStatus, msg string, data any, failed *ErrorInfo) error {
-	if id == "" {
-		return errors.New("pipeline: item id is empty")
-	}
-
-	if s.r != nil && s.r.redact.holds(id) {
-		return fmt.Errorf("%w: item %q holds an input secret", ErrSecretRecorded, s.r.redact.text(id))
+	if err := s.checkItemID(id); err != nil {
+		return err
 	}
 
 	switch status {
 	case ItemPassed, ItemFailed, ItemSkipped, ItemWarned:
+	case ItemPending, ItemAnswered:
+		return fmt.Errorf("pipeline: item %q: %s is not a result: name the targets with NewItems, "+
+			"and mark one with Items.Answered", id, status)
 	default:
 		return fmt.Errorf("pipeline: unknown item status %q", status)
 	}
@@ -529,6 +537,26 @@ func (s *StepContext) item(id string, status ItemStatus, msg string, data any, f
 	}
 
 	return s.emit(Event{Kind: EventItem, Item: id, ItemStatus: status, Message: msg, Data: raw, Error: failed})
+}
+
+// checkItemID returns an error if id can't be recorded as an item's: it is
+// empty, or holds the value of an input secret.
+func (s *StepContext) checkItemID(id string) error {
+	if id == "" {
+		return errors.New("pipeline: item id is empty")
+	}
+
+	if s.r != nil && s.r.redact.holds(id) {
+		return fmt.Errorf("%w: item %q holds an input secret", ErrSecretRecorded, s.r.redact.text(id))
+	}
+
+	return nil
+}
+
+// targets records that the targets with these ids, already checked, are
+// pending or answered.
+func (s *StepContext) targets(status ItemStatus, ids []string) error {
+	return s.emit(Event{Kind: EventTargets, ItemStatus: status, Targets: ids})
 }
 
 // record stores value under key, and reports whether it did. If once is

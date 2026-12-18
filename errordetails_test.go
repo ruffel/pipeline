@@ -393,7 +393,7 @@ func TestErrorInfo_AFailedItemCarriesItsError(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
-			items := s.Items()
+			items := s.NewItems()
 			items.Add("node1", nil, "upgraded")
 			items.AddWith("node2", fmt.Errorf("upgrade: %w", &sshAuthError{host: "node2"}), "", map[string]int{"port": 22})
 			items.Add("node3", context.DeadlineExceeded, "")
@@ -429,7 +429,7 @@ func TestErrorInfo_RoundTripsThroughTheJournal(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
-			items := s.Items()
+			items := s.NewItems()
 			items.Add("node1", &sshAuthError{host: "node1"}, "")
 
 			return pipeline.Permanent(items.Err())

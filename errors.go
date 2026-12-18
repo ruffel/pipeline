@@ -76,6 +76,12 @@ var (
 	// step has returned, for example from a goroutine it left running.
 	ErrStepReturned = errors.New("pipeline: the step has returned")
 
+	// ErrNoResult is matched by the error [Items.Err] returns for the
+	// targets that were named with [StepContext.NewItems], or marked
+	// [Items.Answered], and have no result: they are still [ItemPending]
+	// or [ItemAnswered].
+	ErrNoResult = errors.New("pipeline: a target has no result")
+
 	// ErrUnknownPath is matched by the error [StepContext.Recorded] and
 	// [SkipContext.Recorded] return for a path that is not a step of the
 	// plan: a mistyped path, a group, or a step the plan no longer has. Only

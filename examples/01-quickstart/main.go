@@ -155,7 +155,7 @@ func (broken) Run(context.Context, *pipeline.StepContext) error {
 // so a failure names the files that are wrong, and the step goes on to the
 // rest before it fails.
 func verify(_ context.Context, sc *pipeline.StepContext) error {
-	items := sc.Items()
+	items := sc.NewItems()
 
 	for _, f := range site {
 		got, err := os.ReadFile(f.path)

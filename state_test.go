@@ -264,7 +264,7 @@ func TestEventKind_Durable(t *testing.T) {
 
 	for _, k := range []pipeline.EventKind{
 		pipeline.EventRunStarted, pipeline.EventRunFinished, pipeline.EventGroupStarted, pipeline.EventGroupFinished,
-		pipeline.EventStepStarted, pipeline.EventStepRunning, pipeline.EventStepFinished, pipeline.EventValue, pipeline.EventItem,
+		pipeline.EventStepStarted, pipeline.EventStepRunning, pipeline.EventStepFinished, pipeline.EventValue, pipeline.EventItem, pipeline.EventTargets,
 		"some.future.kind",
 	} {
 		assert.True(t, k.Durable(), k)

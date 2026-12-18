@@ -83,6 +83,16 @@ func (o *JSONObserver) Err() error {
 // parallel group interleave. Each line of a message of several lines is
 // marked and named.
 //
+// The targets a step names with [StepContext.NewItems] are counted on one
+// line, and each has a line of its own once its result is recorded. That a
+// target answered, with [Items.Answered], is not shown:
+//
+//	▶ upgrade
+//	    │ highstate: 3 targets pending
+//	    │ highstate: node2 passed — 14 states
+//	    │ highstate: node1 failed — 2 states failed
+//	  ✗ highstate — node1: 2 states failed; pipeline: no result for node3 (2m4s)
+//
 // For the same reason, anything beneath a child of a parallel group is named
 // by its path below that group, so the lines of two nodes upgraded side by
 // side can be told apart:
@@ -163,6 +173,12 @@ func (o *PlainObserver) OnEvent(_ context.Context, e Event) {
 		o.printf("%s%s %s%s%s%s\n", indent, mark(e.Outcome), o.name(e.Path), reasonText(e.Reason), errorText(e.Error), elapsed(e.DurationMs))
 	case EventOutput, EventMessage, EventWarning, EventProgress, EventItem, EventCustom, EventStepRetry:
 		o.detail(indent, e.Path, detailText(e))
+	case EventTargets:
+		// One line for the targets a step names, which can be many; their
+		// results each have one. A reply is not shown: its result follows.
+		if e.ItemStatus == ItemPending {
+			o.detail(indent, e.Path, count(len(e.Targets), "target")+" pending")
+		}
 	case EventStopRequested:
 		o.printf("%s\n", stopText(e))
 	case EventGateWaiting:
@@ -282,14 +298,24 @@ func (ws *warnings) note(e Event) {
 	switch e.Kind { //nolint:exhaustive // Only these change what stands.
 	case EventWarning:
 		ws.list = append(ws.list, warning{path: e.Path, message: e.Message})
+	case EventTargets:
+		// A target that is pending or answered again has no result, warned
+		// or not. A status this release doesn't know changes nothing, as
+		// in replay.
+		if e.ItemStatus != ItemPending && e.ItemStatus != ItemAnswered {
+			return
+		}
+
+		for _, id := range e.Targets {
+			ws.replaced(itemKey{e.Path, id})
+		}
+
+		if ws.gone > len(ws.list)/2 {
+			ws.drop(nil)
+		}
 	case EventItem:
 		key := itemKey{e.Path, e.Item}
-
-		if i, ok := ws.items[key]; ok {
-			ws.list[i].gone = true
-			ws.gone++
-			delete(ws.items, key)
-		}
+		ws.replaced(key)
 
 		if e.ItemStatus == ItemWarned {
 			if ws.items == nil {
@@ -309,6 +335,16 @@ func (ws *warnings) note(e Event) {
 		}
 	case EventGroupReset:
 		ws.drop(func(w warning) bool { return strings.HasPrefix(w.path, e.Path+"/") })
+	}
+}
+
+// replaced marks the warning of the item at key, if it has one, gone: the
+// item has something new recorded for it.
+func (ws *warnings) replaced(key itemKey) {
+	if i, ok := ws.items[key]; ok {
+		ws.list[i].gone = true
+		ws.gone++
+		delete(ws.items, key)
 	}
 }
 

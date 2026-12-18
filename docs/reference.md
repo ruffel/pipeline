@@ -348,8 +348,10 @@ The `StepContext` is the step's way into the run:
   step's to decide. `ItemWith` adds small data of the step's own to a result,
   such as the host it is about, so that a viewer need not parse it out of the
   ID or the message.
-- `Items` returns a collector for a step that goes through all its targets
-  and fails at the end if any of them did, safe to share between goroutines.
+- `NewItems` returns a new collector for a step that goes through all its
+  targets and fails at the end if any of them did, safe to share between
+  goroutines. Each call returns a new one that keeps no errors from any
+  other, so call it once and share it.
   `Add(id, err, msg)` records the target as passed with `msg` if `err` is nil,
   and otherwise as failed with the error's text, keeping the error prefixed
   with the ID, so that `errors.Is` and `errors.As` still find it. `Warn` and
@@ -360,6 +362,23 @@ The `StepContext` is the step's way into the run:
   be written, for the step to return. The items are records like any other:
   what fails the step is that it returns `Err`. A failed item keeps its
   error, with its code and details, in `ItemState.Error`.
+- `NewItems(ids...)` also names the targets the step is about to act on, for
+  a step that has nothing to show until they reply, such as one call that
+  runs on every node at once. They are recorded at once, in one event, as
+  `ItemPending`, so `State.Items`, `Follow` and observers have every target
+  before any result: a view can draw "3 of 12 nodes back". `Answered(id)`
+  marks a target `ItemAnswered`: it has replied, and its result is still to
+  be recorded. It records nothing for a target that already has its result,
+  so a reply and its result may race. A result from `Add`, `Warn` or `Skip`
+  replaces either. A target that never gets one stays pending or answered in
+  the journal, and `Err` returns an error matching `ErrNoResult` that names
+  it, so a step that returns `Err` fails if a target never replied; one that
+  returns nil passes, as the run does not act on items. A target named again
+  goes back to pending, whatever an earlier attempt recorded for it, so a
+  retry that reads `PreviousItems` names only the targets it acts on again.
+  There, a pending or answered target is one an earlier attempt gave no
+  result: it was interrupted, or its step ended without one. `Item` refuses
+  `ItemPending` and `ItemAnswered`, which are not results.
 - `RecordWarning` records, durably, that something is wrong which does not
   fail the step, and an item can have the status `ItemWarned`. The run takes
   no notice of either. `State.Warnings()` lists those that stand, which is how
@@ -840,7 +859,8 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
 - **The level** is Error for a run, group, step or undo that failed or was
   cancelled, and for a failed item; Warn for one that was stopped, a retry, a
   warning, a warned item, a warn message and a change of plan; Debug for
-  `step.running`, custom events, output and progress; Info for the rest. The
+  `step.running`, custom events, targets that answered, output and progress;
+  Info for the rest, a step's targets named as pending among them. The
   handler's level decides what is written, and nothing is built for a record
   it leaves out.
 - **The attributes** are `run`, the attempt, and `path`, then the event's
@@ -850,7 +870,7 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
   `resumes_attempt`, `resumes_rollback`, `resumes_outcome`,
   `resumes_interrupted` and `resumes_in_flight`; `outcome`, `reason`, `skip` and `ms` on what finished;
   `try` on a retry; `key` on a value; `item`, `item_status` and `message` on
-  an item; `key`, `message`, `current`, `total` and `started` on progress; `stream` and
+  an item; `item_status` and `targets` on `targets`; `key`, `message`, `current`, `total` and `started` on progress; `stream` and
   `continued` on output; `type` and `data` on a custom event; `prompt` and
   `deadline` on `gate.waiting`; `by`, `who`, `uid` and `policy` on
   `gate.released`; `mode`, `by`, `who` and `uid` on `stop.requested`; `added`

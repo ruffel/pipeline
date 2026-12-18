@@ -247,7 +247,7 @@ func TestErrorInfo_SaysWhyAFailedItemsDetailsWereDropped(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
-			items := s.Items()
+			items := s.NewItems()
 			items.Add("node1", nil, "upgraded")
 			items.Add("node2", detailedError{details: map[string]any{adminPassword: 1}, err: errors.New("down")}, "")
 

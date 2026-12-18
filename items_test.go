@@ -24,7 +24,7 @@ func TestItems_RecordsEachResult(t *testing.T) {
 	var errs error
 
 	out, _ := recordInStep(t, nil, func(s *pipeline.StepContext) error {
-		items := s.Items()
+		items := s.NewItems()
 		items.Add("node1", nil, "upgraded")
 		items.AddWith("node2", nil, "upgraded", hostKey{Node: "node2"})
 		items.Add("node3", errors.New("unreachable\nafter 3 tries"), "upgraded")
@@ -81,7 +81,7 @@ func TestItems_ErrJoinsTheFailuresInOrder(t *testing.T) {
 	)
 
 	_, _ = recordInStep(t, nil, func(s *pipeline.StepContext) error {
-		items := s.Items()
+		items := s.NewItems()
 		require.NoError(t, items.Err(), "nothing kept yet")
 
 		items.Add("node1", fs.ErrNotExist, "")
@@ -115,7 +115,7 @@ func TestItems_OnlyAFailureFailsTheStep(t *testing.T) {
 
 	step := func(fail bool) pipeline.Step {
 		return pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
-			items := s.Items()
+			items := s.NewItems()
 			items.Add("node1", nil, "upgraded")
 			items.Warn("node2", "upgraded, slowly")
 			items.Skip("node3", "drained")
@@ -154,7 +154,7 @@ func TestItems_KeepsAnErrorRecordingAResult(t *testing.T) {
 			t.Parallel()
 
 			out, errs := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
-				items := s.Items()
+				items := s.NewItems()
 				add(items, "host-"+adminPassword)
 				add(items, "node1")
 
@@ -175,7 +175,7 @@ func TestItems_KeepsAFailureItCouldNotRecord(t *testing.T) {
 	t.Parallel()
 
 	_, errs := recordInStep(t, nil, func(s *pipeline.StepContext) error {
-		items := s.Items()
+		items := s.NewItems()
 		items.AddWith("node1", fs.ErrNotExist, "", func() {})
 
 		return items.Err()
@@ -194,7 +194,7 @@ func TestItems_ConcurrentAdds(t *testing.T) {
 	var errs error
 
 	out, _ := recordInStep(t, nil, func(s *pipeline.StepContext) error {
-		items := s.Items()
+		items := s.NewItems()
 
 		var wg sync.WaitGroup
 
@@ -233,16 +233,16 @@ func TestItems_ConcurrentAdds(t *testing.T) {
 	assert.Len(t, out.state.Items("p/a"), n)
 }
 
-// Each call to Items starts afresh, so a step's next try doesn't return the
+// Each call to NewItems starts afresh, so a step's next try doesn't return the
 // failures of the one before.
 func TestItems_EachCallStartsAfresh(t *testing.T) {
 	t.Parallel()
 
 	_, _ = recordInStep(t, nil, func(s *pipeline.StepContext) error {
-		first := s.Items()
+		first := s.NewItems()
 		first.Add("node1", errors.New("boom"), "")
 
-		second := s.Items()
+		second := s.NewItems()
 		second.Add("node1", nil, "ok")
 
 		require.Error(t, first.Err())
@@ -260,7 +260,7 @@ func TestItems_AfterTheStepReturned(t *testing.T) {
 	var late *pipeline.Items
 
 	out, _ := recordInStep(t, nil, func(s *pipeline.StepContext) error {
-		late = s.Items()
+		late = s.NewItems()
 
 		return nil
 	})
@@ -288,7 +288,7 @@ func ExampleItems() {
 	}
 
 	run := func(ctx context.Context, sc *pipeline.StepContext) error {
-		items := sc.Items()
+		items := sc.NewItems()
 
 		for _, host := range []string{"node1", "node2", "node3"} {
 			if host == "node3" {
@@ -340,7 +340,7 @@ func TestItems_AnObserverCanReadErr(t *testing.T) {
 	})
 
 	step := pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
-		it := sc.Items()
+		it := sc.NewItems()
 		items.Store(it)
 		it.Add("a", errors.New("refused"), "")
 		it.Add("b", nil, "ok")
