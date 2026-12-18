@@ -40,7 +40,8 @@ const (
 type FollowOptions struct {
 	// After skips events up to and including this sequence number. A viewer
 	// that has a [State] follows on from its LastSeq. With Next, it says
-	// where to look for the attempt to follow.
+	// where to look for the attempt to follow: one before an attempt's
+	// [AttemptState.Seq] to follow that attempt from its start.
 	After int64
 	// History chooses what is replayed of the events already in the journal
 	// when Follow is called. Events written later are always delivered.
@@ -70,6 +71,16 @@ type FollowOptions struct {
 	// then follows the attempt that run writes, whatever its run ID. Without
 	// Next, Follow could find the attempt before, which has finished, and
 	// return before the new one had started.
+	//
+	// It is for a viewer that attaches to an attempt already started too,
+	// such as the one running: it passes the attempt's [AttemptState.Seq]
+	// less one, from [Inspect], as After. The attempt's run.started is then
+	// the first after After, so the viewer gets the attempt from its start,
+	// plan and all, and nothing of the attempts before it; with
+	// [HistoryLifecycle], without its old output. Without Next, Follow can't
+	// do that: from After zero it replays every attempt before, and from the
+	// journal's LastSeq it leaves out the attempt's run.started, and with it
+	// the plan.
 	//
 	// Follow waits for the attempt to start, and for the journal to appear,
 	// however long that takes. It returns once it has read the attempt's

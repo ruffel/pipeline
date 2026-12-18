@@ -1637,8 +1637,10 @@ Any process can read the journal while a run writes it:
   returns the `State` as it read it, so a viewer can exit with the run's
   outcome. A viewer that joins late can skip the old output, and a launcher
   that starts a run elsewhere can follow the attempt it starts, the next
-  after where the journal ended: see
-  [Following a run](./docs/reference.md#following-a-run).
+  after where the journal ended. A viewer can attach to the attempt that is
+  running, from its `run.started`, whose sequence number each of
+  `State.Attempts` has as `Seq`, without replaying the attempts before it:
+  see [Following a run](./docs/reference.md#following-a-run).
 - **`Inspect`** replays it into a `State`: every attempt, and where each
   element stands.
 

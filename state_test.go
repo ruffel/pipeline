@@ -195,7 +195,7 @@ func TestReplay_AttemptsAndPlan(t *testing.T) {
 	assert.Equal(t, plan, s.Plan)
 	assert.Equal(t, "sha256:abc", s.Fingerprint)
 	assert.Equal(t, []pipeline.AttemptState{{
-		Run: "r1", Attempt: 1, Started: t0, Finished: t0.Add(time.Minute), Outcome: pipeline.OutcomePassed,
+		Run: "r1", Attempt: 1, Seq: 1, Started: t0, Finished: t0.Add(time.Minute), Outcome: pipeline.OutcomePassed,
 	}}, s.Attempts)
 	assert.Equal(t, int64(2), s.LastSeq)
 }
