@@ -64,7 +64,8 @@ const (
 
 	EventStepStarted EventKind = "step.started"
 	// EventStepRunning records that Check found the work not done and Run is
-	// about to be called. Rollback uses it to tell which steps changed anything.
+	// about to be called: by each try that calls it, with the try's number.
+	// Rollback uses it to tell which steps changed anything.
 	EventStepRunning  EventKind = "step.running"
 	EventStepFinished EventKind = "step.finished"
 
@@ -359,7 +360,9 @@ type Event struct {
 	Order []string `json:"order,omitempty"`
 
 	// *.finished and step.retry. Error is on a failed item too, when it was
-	// recorded with Items.Add or Items.AddWith.
+	// recorded with Items.Add or Items.AddWith. Try is on step.running and
+	// a step's warning too: the try that called Run, or that recorded the
+	// warning.
 	Outcome    Outcome    `json:"outcome,omitempty"`
 	Reason     Reason     `json:"reason,omitempty"`
 	Skip       Skip       `json:"skip,omitempty"`

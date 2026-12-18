@@ -125,9 +125,10 @@ func TestRecordWarning_IsKeptAndListedInPlanOrder(t *testing.T) {
 	assert.Contains(t, b.String(), "upgrade: node7 warned — clock is 2s out\n")
 }
 
-// A step's warnings stand until an attempt calls its Run again. So a step
-// that finished with a warning still has it after the attempts that skipped
-// it, and one that runs again says afresh what is wrong.
+// A step's warnings stand until its Run is called again, by a later try or
+// a later attempt. So a step that finished with a warning still has it after
+// the attempts that skipped it, and one that runs again says afresh what is
+// wrong.
 func TestRecordWarning_StandsUntilTheStepRunsAgain(t *testing.T) {
 	t.Parallel()
 
@@ -174,7 +175,8 @@ func TestRecordWarning_StandsUntilTheStepRunsAgain(t *testing.T) {
 		j := pipeline.MemoryJournal()
 
 		require.ErrorContains(t, resumeOn(t, j, plan).err, "boom")
-		assert.Len(t, warned(stateOf(t, j)), 4, "what both tries of the attempt said")
+		assert.Equal(t, []string{"p/a: the mirror is slow", "p/a: the mirror timed out once"}, warned(stateOf(t, j)),
+			"what the last try said: the first try's went when the second called Run")
 
 		warnings, fails = []string{"the mirror is still slow"}, false
 

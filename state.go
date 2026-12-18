@@ -180,6 +180,9 @@ type ElementState struct {
 // one of the step's own.
 type stepWarning struct {
 	message, run, item string
+	// try is the try that recorded it, or 0 if the journal does not say:
+	// it was written before v0.11.0, or by an Undo.
+	try int
 }
 
 // Warning is something a step recorded as wrong that did not fail it: with
@@ -306,8 +309,10 @@ func (s *State) Values(path string) map[string]json.RawMessage {
 //
 // They come in plan order: for each step its own warnings, as it recorded
 // them, and then its warned items, by target. A step's own warnings stand
-// until a later attempt calls its Run again, and an item until its target's
-// next result. So a step that an earlier attempt finished with a warning
+// until its Run is called again, by a later try or a later attempt, and an
+// item until its target's next result. So of a step whose first try failed
+// and whose second passed, what the second said stands, and what the first
+// said does not. So a step that an earlier attempt finished with a warning
 // still has it after the attempts that skipped it as done. Both are
 // forgotten with the step's other records: when a rollback undoes it, a
 // recovery step resets its group, or a forced attempt starts over. What
@@ -641,7 +646,7 @@ func (s *State) apply(e Event) {
 	case EventItem, EventTargets:
 		s.item(e)
 	case EventWarning:
-		s.warnings[e.Path] = append(s.warnings[e.Path], stepWarning{message: e.Message, run: e.Run})
+		s.warnings[e.Path] = append(s.warnings[e.Path], stepWarning{message: e.Message, run: e.Run, try: e.Try})
 	case EventOutput, EventProgress, EventMessage, EventCustom, EventStepRetry, EventPlanChanged:
 		// Best-effort chatter: viewers render it, but it changes no state.
 		// So do they a change of plan, which run.started has applied.
@@ -721,9 +726,10 @@ func (s *State) start(e Event) {
 	}
 }
 
-// running applies a step's Run being called. What the step was when it ran
-// is settled here, from the plan of the attempt that ran it, and not from
-// whatever plan a later attempt brings.
+// running applies a step's Run being called, by any of an attempt's tries.
+// What the step was when it ran is settled here, from the plan of the
+// attempt that first ran it, and not from whatever plan a later attempt
+// brings.
 func (s *State) running(e Event) {
 	path := e.Path
 
@@ -732,8 +738,13 @@ func (s *State) running(e Event) {
 	s.elements[path] = el
 
 	// The step is doing its work again, and says afresh what is wrong: what
-	// it warned of in earlier attempts no longer stands.
-	if kept := slices.DeleteFunc(s.warnings[path], func(w stepWarning) bool { return w.run != e.Run }); len(kept) > 0 {
+	// it warned of in earlier attempts, and in this attempt's earlier tries,
+	// no longer stands. What this try's Check has just said does. A journal
+	// written before v0.11.0 numbers neither, and has one step.running an
+	// attempt: there, the attempt's warnings all stand.
+	if kept := slices.DeleteFunc(s.warnings[path], func(w stepWarning) bool {
+		return w.run != e.Run || w.try < e.Try
+	}); len(kept) > 0 {
 		s.warnings[path] = kept
 	} else {
 		delete(s.warnings, path)

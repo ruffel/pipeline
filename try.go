@@ -129,7 +129,7 @@ func (r *runner) tries(
 	ranOnce := false
 
 	for try := 1; ; try++ {
-		done, err := r.try(ctx, n, sc, &ranOnce)
+		done, err := r.try(ctx, n, sc, try, &ranOnce)
 
 		if skip := skipOf(err); skip != "" {
 			return OutcomePassed, "", skip, nil
@@ -246,16 +246,16 @@ func (r *runner) untried(n *node) {
 
 // try runs one Check and, if the work isn't done, Run, within the step's
 // timeout. It reports whether Check found the work done.
-func (r *runner) try(ctx context.Context, n *node, sc *StepContext, ranOnce *bool) (bool, error) {
+func (r *runner) try(ctx context.Context, n *node, sc *StepContext, try int, ranOnce *bool) (bool, error) {
 	tctx, cancel := r.withTimeout(ctx, n.timeout)
 	defer cancel()
 
 	// Sleep reads it, so a context the step derives from tctx can't hide
 	// the timeout from it: see StepContext.Sleep.
-	sc.setTry(tctx)
+	sc.setTry(tctx, try)
 	defer sc.clearTry()
 
-	done, err := r.checkAndRun(tctx, n, sc, ranOnce)
+	done, err := r.checkAndRun(tctx, n, sc, try, ranOnce)
 	if late := returnedLate(ctx, tctx, n.timeout, err); late != nil {
 		return false, late
 	}
@@ -442,8 +442,9 @@ func returnedLate(ctx, tctx context.Context, timeout time.Duration, err error) e
 	return nil
 }
 
-// checkAndRun runs one Check and, if the work isn't done, Run.
-func (r *runner) checkAndRun(ctx context.Context, n *node, sc *StepContext, ranOnce *bool) (bool, error) {
+// checkAndRun runs one Check and, if the work isn't done, Run. It sets
+// ranOnce once it has called Run.
+func (r *runner) checkAndRun(ctx context.Context, n *node, sc *StepContext, try int, ranOnce *bool) (bool, error) {
 	if checker, ok := n.step.(Checker); ok {
 		var done bool
 
@@ -471,13 +472,14 @@ func (r *runner) checkAndRun(ctx context.Context, n *node, sc *StepContext, ranO
 		return false, err
 	}
 
-	if !*ranOnce {
-		if err := r.emit(Event{Kind: EventStepRunning, Path: n.path}); err != nil {
-			return false, err
-		}
-
-		*ranOnce = true
+	// Every try that calls Run says so, durably, with its number: replay
+	// takes it that the step says afresh what is wrong, so what the tries
+	// before recorded no longer stands.
+	if err := r.emit(Event{Kind: EventStepRunning, Path: n.path, Try: try}); err != nil {
+		return false, err
 	}
+
+	*ranOnce = true
 
 	return false, safely(func() error { return n.step.Run(ctx, sc) })
 }

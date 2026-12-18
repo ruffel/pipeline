@@ -85,6 +85,9 @@ type StepContext struct {
 	// timeout, while one runs. Sleep checks it as well as the context it
 	// is given, which may be derived from it and learn late that it ended.
 	try context.Context //nolint:containedctx // Read by Sleep; set and cleared around each try.
+	// tryN is the step's current try, counted from 1, or its last once that
+	// try has ended. It is 0 for an Undo, which has no tries.
+	tryN int
 }
 
 // Path returns the step's path, such as "upgrade/node7/packages".
@@ -205,10 +208,13 @@ func (s *StepContext) Warn(msg string) {
 //
 // It is a record, and the run takes no notice of it: the step passes or
 // fails by what its Run returns, and the run's outcome is the same either
-// way. A step's warnings stand until a later attempt calls its Run again,
-// which then says afresh what is wrong, and are forgotten with its other
-// records: when a rollback undoes the step, a recovery step resets its
-// group, or a forced attempt starts over. What an Undo records is about the
+// way. A step's warnings stand until its Run is called again, by a later
+// try or a later attempt, which then says afresh what is wrong: what a try
+// that failed recorded no longer stands once the next try calls Run. What
+// that try's Check recorded before it stands with what its Run then
+// records. They are forgotten with the step's other records: when a
+// rollback undoes the step, a recovery step resets its group, or a forced
+// attempt starts over. What an Undo records is about the
 // undoing, and stands once it passes, its warned items too, until the step
 // runs again. A warning about one target of many is an item with status
 // [ItemWarned].
@@ -231,7 +237,7 @@ func (s *StepContext) RecordWarning(msg string) error {
 		return fmt.Errorf("pipeline: the step's recorded warnings would exceed %d bytes", MaxWarningBytes)
 	}
 
-	if err := s.emitLocked(Event{Kind: EventWarning, Message: msg}); err != nil {
+	if err := s.emitLocked(Event{Kind: EventWarning, Message: msg, Try: s.tryN}); err != nil {
 		return err
 	}
 
@@ -476,12 +482,12 @@ func (s *StepContext) Stderr() io.Writer {
 	return s.writer(&s.stderr, "stderr")
 }
 
-// setTry records the context of the step's current try.
-func (s *StepContext) setTry(ctx context.Context) {
+// setTry records the step's current try, and its context.
+func (s *StepContext) setTry(ctx context.Context, try int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.try = ctx
+	s.try, s.tryN = ctx, try
 }
 
 // clearTry forgets the context of a try that has ended.

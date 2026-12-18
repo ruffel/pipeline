@@ -62,7 +62,7 @@ one can't be written. The rest are best-effort: a crash can lose the last few.
 | `group.finished` | yes     | a group      | `outcome`, `reason`, `error`, `ms`                                                                                                  |
 | `group.reset`    | yes     | a group      |                                                                                                                                     |
 | `step.started`   | yes     | a step, gate |                                                                                                                                     |
-| `step.running`   | yes     | a step       |                                                                                                                                     |
+| `step.running`   | yes     | a step       | `try`                                                                                                                               |
 | `step.finished`  | yes     | a step, gate | `outcome`, `reason`, `skip`, `error`, `ms`                                                                                          |
 | `step.retry`     | no      | a step       | `try`, `error`                                                                                                                      |
 | `gate.waiting`   | yes     | a gate       | `prompt`, `deadline`                                                                                                                |
@@ -70,7 +70,7 @@ one can't be written. The rest are best-effort: a crash can lose the last few.
 | `value`          | yes     | a step       | `key`, `value`                                                                                                                      |
 | `item`           | yes     | a step       | `item`, `itemStatus`, `message`, `data`, `error`                                                                                    |
 | `targets`        | yes     | a step       | `itemStatus`, `targets`                                                                                                             |
-| `warning`        | yes     | a step       | `message`                                                                                                                           |
+| `warning`        | yes     | a step       | `message`, `try`                                                                                                                    |
 | `message`        | no      | a step       | `level`, `message`                                                                                                                  |
 | `progress`       | no      | a step       | `key`, `message`, `current`, `total`, `started`                                                                                     |
 | `output`         | no      | a step       | `stream`, `line`, `continued`                                                                                                       |
@@ -108,7 +108,11 @@ What each one means:
   back to never started.
 - **`step.running`** means `Check` found the work not done and `Run` is about to
   be called. A step with a `step.running` may have changed the system, which is
-  what a rollback goes by.
+  what a rollback goes by. Each try that calls `Run` writes one, and `try` is
+  its number, counting from 1. Releases before v0.11.0 wrote one only for the
+  first such try of an attempt, without `try`. A reader that expects one gets
+  every element's state right from several: the first says that the step's
+  `Run` was called, and the rest say it again. So the change raises no `v`.
 - **`step.retry`** is a try that failed and will be tried again. `try` counts
   from 1.
 - **`gate.waiting`** and **`gate.released`** bracket a gate's wait. A gate that
@@ -136,6 +140,8 @@ What each one means:
 - **`warning`** is a `RecordWarning`: something a step found wrong that did
   not fail it, kept for whatever decides what a run that passed with warnings
   is worth. An `item` with the status `warned` says the same of one target.
+  `try` is the try whose `Check` or `Run` recorded it. One that an `Undo`
+  recorded has none, nor has one written before v0.11.0.
 - **`message`** is an `Info` or a `Warn`. A warning from the run itself, such as
   an observer being dropped, has no `path`. One at a group's `path` is the run
   saying that the group, a `drainOnStop` one, is finishing before a stop. A
@@ -355,8 +361,16 @@ knows the kind should still pass over an `itemStatus` it doesn't know.
     groups around each new path are no longer finished. Paths it no longer
     has keep what they had.
 - **A step's `warning` events add up,** where the latest `item` or `targets`
-  naming a target wins. They stand until a later attempt has a `step.running` for the step,
-  which forgets those of the attempts before it, and they go with the step's
+  naming a target wins. They stand until a later `step.running` for the
+  step. That forgets the step's `warning` events from the attempts before
+  its own, and those from its own attempt with a lower `try`: what the tries
+  that failed before it recorded. What its own try's `Check` recorded, just
+  before it, stands. A `warning` or `step.running` without `try` reads as
+  try 0. A journal written before v0.11.0 has one `step.running` an
+  attempt, so there all of an attempt's warnings stand, every try's, and a
+  reader from before v0.11.0 keeps every try's in a journal written since.
+  `item` events are not by try: a target's latest result stands, whichever
+  try recorded it. The step's warnings go with its
   values and items: at a `group.reset` around it, an `undo.finished` that
   undoes it, a rollback that passes after its `undo.finished` with `noUndo`,
   or a `run.started` with `forced`. An `undo.finished` that undoes the step

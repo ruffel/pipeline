@@ -410,6 +410,35 @@ func TestObserver_TheClosingBoxListsAnUndosWarnings(t *testing.T) {
 	assert.Contains(t, box, "backup: node1 — restored by hand")
 }
 
+// What a try that failed recorded no longer stands once the next try calls
+// Run, but what that try's Check recorded before does. A core before
+// v0.11.0 numbers no try, and every try's warnings stand.
+func TestObserver_TheClosingBoxListsTheLastTrysWarnings(t *testing.T) {
+	t.Parallel()
+
+	out := render(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
+		pipeline.Event{Kind: pipeline.EventStepRunning, Path: "upgrade/backup", Try: 1},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/backup", Message: "the mirror timed out", Try: 1},
+		pipeline.Event{Kind: pipeline.EventStepRetry, Path: "upgrade/backup", Try: 1},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/backup", Message: "the clock is out", Try: 2},
+		pipeline.Event{Kind: pipeline.EventStepRunning, Path: "upgrade/backup", Try: 2},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/backup", Message: "the mirror is slow", Try: 2},
+		pipeline.Event{Kind: pipeline.EventStepRunning, Path: "upgrade/apply"},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/apply", Message: "held back"},
+		pipeline.Event{Kind: pipeline.EventStepRetry, Path: "upgrade/apply", Try: 1},
+		pipeline.Event{Kind: pipeline.EventWarning, Path: "upgrade/apply", Message: "held back"},
+		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomePassed},
+	)
+
+	box := out[strings.LastIndex(out, "╭"):]
+	assert.Contains(t, box, "4 warnings:")
+	assert.NotContains(t, box, "timed out")
+	assert.Contains(t, box, "backup — the clock is out")
+	assert.Contains(t, box, "backup — the mirror is slow")
+	assert.Equal(t, 2, strings.Count(box, "apply — held back"))
+}
+
 // A run that passes or is cancelled lists its warnings too, and one with
 // none has no heading for them.
 func TestObserver_WarningsWhateverTheOutcome(t *testing.T) {

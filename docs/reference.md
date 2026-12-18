@@ -270,6 +270,10 @@ change what is a skip: `Permanent(ErrSkipGroup)` still ends the group, and a
 skip joined with a permanent error fails, as a skip joined with any failure
 does. A try that passes its timeout is tried again, as any failure is, unless
 it returned a permanent error. A failure handler's tries work the same way.
+What a try that failed recorded with `RecordWarning` no longer stands once the
+next try calls `Run`, which says afresh what is wrong, so a warning that every
+try repeats is listed once. An item's result stands until its target's next
+one, whichever try recorded it.
 
 A failure is recorded with its error's message, and with a code and details
 if the error has them, for an operator or a tool to act on without parsing
@@ -405,7 +409,8 @@ The `StepContext` is the step's way into the run:
   fail the step, and an item can have the status `ItemWarned`. The run takes
   no notice of either. `State.Warnings()` lists those that stand, which is how
   a tool tells a run that passed from one that passed with warnings. A step's
-  own warnings stand until its `Run` is called again. When a rollback undoes
+  own warnings stand until its `Run` is called again, by a later try or a
+  later attempt. When a rollback undoes
   the step, what its `Run` recorded goes with the work, but what its `Undo`
   recorded, warned items included, is about the undoing, and stands.
 - `Inputs` returns what the run was given with `WithInputs`, and
@@ -1277,7 +1282,7 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
   on `run.started`, with the attempt it resumes as `resumes_run`,
   `resumes_attempt`, `resumes_rollback`, `resumes_outcome`,
   `resumes_interrupted` and `resumes_in_flight`; `outcome`, `reason`, `skip` and `ms` on what finished;
-  `try` on a retry; `key` on a value; `item`, `item_status` and `message` on
+  `try` on a retry, on `step.running` and on a warning; `key` on a value; `item`, `item_status` and `message` on
   an item; `item_status` and `targets` on `targets`; `key`, `message`, `current`, `total` and `started` on progress; `stream` and
   `continued` on output; `type` and `data` on a custom event; `prompt` and
   `deadline` on `gate.waiting`; `by`, `who`, `uid` and `policy` on
