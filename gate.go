@@ -89,7 +89,8 @@ type GateOptions struct {
 // terminal.
 type Approver interface {
 	// Name identifies the approver, such as "stdin". It is recorded as what
-	// released the gate.
+	// released the gate. Don't use "control" or "timeout", which the journal
+	// uses for [Approve] and a gate's timeout.
 	Name() string
 	Wait(ctx context.Context, gate GateInfo) (who string, err error)
 }
