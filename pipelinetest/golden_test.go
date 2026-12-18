@@ -100,7 +100,7 @@ func TestGolden_ARecordedJournalReplays(t *testing.T) {
 
 	var plain bytes.Buffer
 
-	for _, attempt := range pipelinetest.Attempts(events) {
+	for _, attempt := range pipeline.SplitAttempts(events) {
 		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&plain))
 	}
 
@@ -144,28 +144,10 @@ func TestReadJournal_FailsOnWhatIsNotAJournal(t *testing.T) {
 	assert.Contains(t, g.fatal, pipeline.ErrJournalCorrupt.Error())
 }
 
-func TestAttempts_GroupsEventsByRunInTheOrderRunsAppear(t *testing.T) {
+func TestSplitAttempts_SplitsARecordingIntoItsAttempts(t *testing.T) {
 	t.Parallel()
 
-	assert.Empty(t, pipelinetest.Attempts(nil))
-
-	ev := func(seq int64, run string) pipeline.Event {
-		return pipeline.Event{Seq: seq, Run: run}
-	}
-
-	events := []pipeline.Event{ev(1, "b"), ev(2, "b"), ev(3, "a"), ev(4, "c"), ev(5, "a")}
-
-	assert.Equal(t, [][]pipeline.Event{
-		{ev(1, "b"), ev(2, "b")},
-		{ev(3, "a"), ev(5, "a")},
-		{ev(4, "c")},
-	}, pipelinetest.Attempts(events))
-}
-
-func TestAttempts_SplitsARecordingIntoItsAttempts(t *testing.T) {
-	t.Parallel()
-
-	attempts := pipelinetest.Attempts(pipelinetest.ReadJournal(t, filepath.Join("testdata", "deploy.jsonl")))
+	attempts := pipeline.SplitAttempts(pipelinetest.ReadJournal(t, filepath.Join("testdata", "deploy.jsonl")))
 
 	require.Len(t, attempts, 2)
 	assert.Len(t, attempts[0], 19)

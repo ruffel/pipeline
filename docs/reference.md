@@ -747,6 +747,38 @@ opts := pipeline.FollowOptions{
 }
 ```
 
+`Follow` returns when the journal's latest attempt has ended and no process
+holds the journal, or with `ErrRunnerGone` when its runner died without
+ending it. `KeepFollowing` waits for the next attempt instead, until the
+context is done. `Run` follows one attempt, by its run ID, in place of the
+latest:
+
+- **It is for a launcher** that starts a run in another process and attaches
+  at once. Without `Run`, `Follow` can find the attempt before, which has
+  finished, before the new runner has taken the journal, and return with it.
+- **`Follow` waits for the attempt to start,** and for the journal file to
+  appear, however long that takes. It can't tell an attempt yet to start from
+  one that never will: a run refused before it starts, with
+  `ErrJournalBusy` or `ErrPlanChanged` say, writes nothing. Bound the wait
+  with the context. Once the run's process has exited, `Inspect` says
+  whether the attempt is in the journal: if it isn't, it never will be, and
+  if it is, `Follow` returns of itself once it has read it.
+- **It returns at the attempt's `run.finished`,** and reads no further, even
+  while the runner holds the journal or later attempts follow. The attempt
+  is the last of the returned state's `Attempts`, and its `LastSeq` is the
+  `run.finished`'s.
+- **The observers get that attempt's events alone,** as its runner's
+  observers did. A run gives its observers one attempt, and a view built for
+  one would otherwise draw the attempts before it too. `After`, `History`
+  and `HistoryInclude` apply to the attempt's events as to any, so a viewer
+  that attaches late still gets what the attempt wrote before. The returned
+  state counts every event read, of every attempt.
+- **`ErrRunnerGone`** comes when the attempt has started and not finished,
+  and no process holds the journal, or another attempt has started since:
+  its runner is gone either way.
+- **It can't be combined with `KeepFollowing`:** `Follow` returns an error at
+  once.
+
 ## Observers that deliver later
 
 An observer is called on the goroutine that wrote the event, so one that hands
@@ -875,10 +907,11 @@ copied from a run or written by a test, and hold the text to a golden file:
   with `ReadEvents`. It fails the test on what a run would refuse: no file,
   something that is not a regular file, a damaged line, or a journal from a
   newer release. It takes no lock, so it works on every platform.
-- **`pipelinetest.Attempts(events)`** splits the events by their `Run`, one
+- **`pipeline.SplitAttempts(events)`** splits the events by their `Run`, one
   slice for each attempt, a rollback included, in the order they appear. A
   run gives its observers one attempt's events, so give each attempt to a
-  fresh observer to see what that attempt showed.
+  fresh observer to see what that attempt showed. It is in the core
+  package, for a status command that shows what an attempt wrote.
 - **`pipelinetest.Play(t, events, observers...)`** gives each event to every
   observer in turn, as a run does, then waits for a `Flusher` such as an
   `AsyncObserver` to catch up. The journal holds the events a run's

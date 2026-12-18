@@ -9,10 +9,14 @@ import (
 	"time"
 )
 
-// ErrRunnerGone is returned by [Follow] when the journal's latest attempt
-// never finished and no process holds the journal: the runner crashed or was
-// killed. The run can be resumed.
+// ErrRunnerGone is returned by [Follow] when the journal's latest attempt,
+// or the one [FollowOptions.Run] names, never finished and its runner is
+// gone: it crashed or was killed. The run can be resumed.
 var ErrRunnerGone = errors.New("pipeline: the run did not finish, and its runner is gone")
+
+// errFollowDone ends a read once the attempt Follow was asked to follow
+// has finished.
+var errFollowDone = errors.New("pipeline: follow: the attempt has finished")
 
 // DefaultFollowPoll is how often [Follow] looks for new events.
 const DefaultFollowPoll = 250 * time.Millisecond
@@ -50,8 +54,30 @@ type FollowOptions struct {
 	HistoryInclude []EventKind
 	// KeepFollowing makes Follow wait for further attempts instead of
 	// returning when the run has ended, or its runner has gone. It then
-	// returns only when its context is done.
+	// returns only when its context is done. It can't be used with Run.
 	KeepFollowing bool
+	// Run makes Follow follow the attempt with this run ID, its
+	// [Event.Run], to its end, instead of the journal's latest attempt: for
+	// a launcher that starts a run in another process and attaches at once.
+	// Without it, Follow could find the attempt before, which has finished,
+	// and return before the new one had started.
+	//
+	// Follow waits for the attempt to start, and for the journal to appear,
+	// however long that takes. It returns once it has read the attempt's
+	// run.finished, and reads no further: the attempt is the last of the
+	// returned state's Attempts, whatever came after it. The observers are
+	// given that attempt's events alone, as its runner's observers were;
+	// After and History apply to them as to any, so a viewer that attaches
+	// late still gets the attempt's earlier events. The state counts every
+	// event, of every attempt, up to where Follow stopped.
+	//
+	// Follow can't tell an attempt yet to start from one that never will: a
+	// run refused before it starts, by [ErrJournalBusy] or [ErrPlanChanged]
+	// say, writes nothing. Bound the wait with ctx. A launcher that has seen
+	// the run's process exit can end it if [Inspect] shows no attempt with
+	// the ID: one that ended has written all it will, and Follow returns of
+	// itself once it has read it.
+	Run string
 	// Poll is how often to look for new events. Zero means
 	// [DefaultFollowPoll].
 	Poll time.Duration
@@ -77,22 +103,34 @@ type FollowOptions struct {
 //
 //   - nil, when it has delivered the end of the latest attempt and no process
 //     holds the journal. A journal file with no attempts, or none yet, counts.
+//     With Run set, as soon as it has read the end of that attempt.
 //   - an error that matches [ErrNoJournal] and [io/fs.ErrNotExist], when
 //     there has been no journal file at the path while Follow looked, and no
 //     process holds one there.
 //   - [ErrRunnerGone], when the latest attempt never finished and no process
-//     holds the journal. Everything written has been delivered.
+//     holds the journal. Everything written has been delivered. With Run
+//     set, when that attempt never finished and no process holds the
+//     journal, or another attempt has started since: everything it wrote
+//     has been delivered.
 //   - the context's error, when ctx is done.
+//   - an error, at once, when Run and KeepFollowing are both set.
 //   - [ErrJournalCorrupt], for a journal that is damaged, or
 //     [ErrJournalTooNew], for one a newer release wrote.
 //
 // With KeepFollowing set, the first three cases wait for another attempt
 // instead: a viewer started before the run waits for its journal to appear.
+// With Run set, Follow waits in the first two until that attempt has
+// started.
 //
 // A panic in an observer ends Follow with an error. Before it returns,
 // Follow waits for observers that are a [Flusher], such as an
 // [AsyncObserver], to deliver what they were given, even when ctx is done.
 func Follow(ctx context.Context, journal string, opts FollowOptions, observers ...Observer) (*State, error) {
+	if opts.Run != "" && opts.KeepFollowing {
+		// One attempt has one end: there is nothing to keep following.
+		return newState(), errors.New("pipeline: follow: FollowOptions.Run and KeepFollowing can't be used together")
+	}
+
 	f := &follower{
 		reader:    journalReader{path: journal},
 		opts:      opts,
@@ -102,6 +140,9 @@ func Follow(ctx context.Context, journal string, opts FollowOptions, observers .
 	}
 
 	err := f.run(ctx)
+	if errors.Is(err, errFollowDone) {
+		err = nil
+	}
 
 	timeout := opts.FlushTimeout
 	if timeout == 0 {
@@ -131,6 +172,8 @@ type follower struct {
 	// attempt has started and not finished.
 	seq  int64
 	open bool
+	// started is whether the attempt that opts.Run names has started.
+	started bool
 	// missing is the error that found no journal file at the path, as long
 	// as none has been found there.
 	missing error
@@ -185,6 +228,12 @@ const (
 
 // afterRead decides what follows a read that reached the end of the journal.
 func (f *follower) afterRead(ctx context.Context) (int, error) {
+	// The attempt asked for may not have started yet, whoever holds the
+	// journal: its runner may not have taken it.
+	if f.opts.Run != "" && !f.started {
+		return followWait, nil
+	}
+
 	if f.locked(f.reader.path) {
 		return followWait, nil
 	}
@@ -213,46 +262,9 @@ func (f *follower) afterRead(ctx context.Context) (int, error) {
 // read delivers the complete events written since the last read. A journal
 // that does not exist yet has none: missing says so, until one does. It
 // returns the context's error as soon as the context is done, leaving the
-// rest unread.
+// rest unread, and stops at the end of the attempt opts.Run names.
 func (f *follower) read(ctx context.Context) error {
-	err := f.reader.next(func(line []byte) error {
-		if err := ctx.Err(); err != nil {
-			return halt(err)
-		}
-
-		if f.passOver(line) {
-			return nil
-		}
-
-		e, err := decodeEvent(line)
-		if err != nil {
-			return err
-		}
-
-		if e.Seq <= f.seq {
-			return fmt.Errorf("sequence number %d follows %d", e.Seq, f.seq)
-		}
-
-		f.seq = e.Seq
-
-		f.state.apply(e)
-
-		switch e.Kind { //nolint:exhaustive // Only these two say whether an attempt is open.
-		case EventRunStarted:
-			f.open = true
-		case EventRunFinished:
-			f.open = false
-		}
-
-		// The reader's offset is still where this line starts.
-		old := f.reader.offset < f.history
-
-		if e.Seq <= f.opts.After || (old && f.skipsOld(e.Kind)) {
-			return nil
-		}
-
-		return f.deliver(ctx, e)
-	})
+	err := f.reader.next(func(line []byte) error { return f.line(ctx, line) })
 
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -266,6 +278,70 @@ func (f *follower) read(ctx context.Context) error {
 	}
 
 	return ctx.Err()
+}
+
+// line takes in one line of the journal, unless it is old output passed
+// over. The reader's offset is still where the line starts.
+func (f *follower) line(ctx context.Context, line []byte) error {
+	if err := ctx.Err(); err != nil {
+		return halt(err)
+	}
+
+	if f.passOver(line) {
+		return nil
+	}
+
+	e, err := decodeEvent(line)
+	if err != nil {
+		return err
+	}
+
+	if e.Seq <= f.seq {
+		return fmt.Errorf("sequence number %d follows %d", e.Seq, f.seq)
+	}
+
+	return f.take(ctx, e)
+}
+
+// take counts an event towards the state, and delivers it if the options
+// say to. The reader's offset is still where the event's line starts.
+func (f *follower) take(ctx context.Context, e Event) error {
+	target := f.opts.Run != "" && e.Run == f.opts.Run
+
+	// One runner holds the journal at a time, and Follow stops at the end
+	// of the attempt it follows: another attempt's event after its start
+	// means its runner let go of the journal without finishing it. The
+	// state ends with the attempt, as the read does.
+	if f.started && !target {
+		return halt(ErrRunnerGone)
+	}
+
+	f.seq = e.Seq
+
+	f.state.apply(e)
+
+	switch e.Kind { //nolint:exhaustive // Only these two say whether an attempt is open.
+	case EventRunStarted:
+		f.open = true
+		f.started = f.started || target
+	case EventRunFinished:
+		f.open = false
+	}
+
+	old := f.reader.offset < f.history
+	other := f.opts.Run != "" && !target
+
+	if !other && e.Seq > f.opts.After && (!old || !f.skipsOld(e.Kind)) {
+		if err := f.deliver(ctx, e); err != nil {
+			return err
+		}
+	}
+
+	if target && e.Kind == EventRunFinished {
+		return halt(errFollowDone)
+	}
+
+	return nil
 }
 
 // passOver reports whether line is old output that the viewer asked to skip,

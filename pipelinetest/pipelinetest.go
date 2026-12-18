@@ -75,14 +75,15 @@
 // # Golden files
 //
 // An observer or a status view is tested against journals recorded from
-// real runs, checked in under testdata. [ReadJournal] reads one, [Attempts]
-// splits its events by attempt, [Play] gives them to an observer as a run
-// would, and [Golden] compares the text with testdata/<name>.golden:
+// real runs, checked in under testdata. [ReadJournal] reads one,
+// [pipeline.SplitAttempts] splits its events by attempt, [Play] gives them to
+// an observer as a run would, and [Golden] compares the text with
+// testdata/<name>.golden:
 //
 //	events := pipelinetest.ReadJournal(t, "testdata/deploy.jsonl")
 //
 //	var out bytes.Buffer
-//	for _, attempt := range pipelinetest.Attempts(events) {
+//	for _, attempt := range pipeline.SplitAttempts(events) {
 //		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&out))
 //	}
 //	pipelinetest.Golden(t, "deploy-plain", out.Bytes())
