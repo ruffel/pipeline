@@ -830,6 +830,13 @@ func explained(inner pipeline.Step) pipeline.Step {
 		pipeline.Effect("config", explained(timed(writeConfig(path, "port = 8080\n")))),
 ```
 
+The reference builds two more: one that
+[classifies errors](docs/reference.md#classifying-errors), giving each
+step's failure a code and details from the tool's own classifiers, and one
+that leaves an `Ensure` or `Effect` step
+[standing](docs/reference.md#a-step-left-standing) once a later step has
+started.
+
 ### Running a command
 
 Most steps in an installer or an upgrade run a program. Give it the step's
@@ -1205,6 +1212,9 @@ to say so. A failure handler on the group does not count, since a skipped
 group cannot fail, so the handler does not run. `NewPlan` refuses one anywhere else, and in a
 `DrainOnStop` group. A condition is code, not part of the plan's shape, so a
 fixed build can add one and resume a journal that is stuck on its checks.
+For an `Ensure` or `Effect` step that is wrong to run once a later step has
+started, a wrapper can leave its earlier work standing instead: see
+[A step left standing](docs/reference.md#a-step-left-standing).
 
 ### When a group fails
 
