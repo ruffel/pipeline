@@ -55,7 +55,7 @@ func newPlan(in inputs) (*pipeline.Plan, error) {
 
 // Run reads the inputs the run was given. Its Secret holds its value.
 func (activate) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	in, ok := sc.Inputs().(inputs)
+	in, ok := pipeline.InputsOf[inputs](sc)
 	if !ok {
 		return errors.New("the run was given no inputs")
 	}
@@ -92,9 +92,7 @@ func load(journal string, password pipeline.Secret) (inputs, bool, error) {
 		return inputs{}, false, err
 	}
 
-	var in inputs
-
-	found, err := st.DecodeInputs(&in)
+	in, found, err := pipeline.DecodeInputsOf[inputs](st)
 	in.Password = password
 
 	return in, found, err

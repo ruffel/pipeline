@@ -11,7 +11,8 @@ import (
 	"github.com/ruffel/pipeline/pipelinetest"
 )
 
-// The README's "Testing" shows these three tests whole.
+// The README's "Testing" shows the first of these tests whole, and
+// docs/reference.md the other two.
 
 func TestFile_WritesTheFile(t *testing.T) {
 	t.Parallel()

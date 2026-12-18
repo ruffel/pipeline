@@ -37,16 +37,18 @@ further:
 3. [Make it undoable](#make-it-undoable): steps that can reverse their work.
 4. [A tool around it](#a-tool-around-it): `run`, `rollback` and `status`
    commands.
-5. [Writing steps](#writing-steps): the rules every step keeps, and steps
-   that run a program.
+5. [Writing steps](#writing-steps): the rules every step keeps, and what a
+   step has to hand.
 6. [Bigger plans](#bigger-plans): groups, parallel work, failure handlers and
-   approval gates.
+   approval gates, with an `approve` command.
 7. [Inputs](#inputs): what the plan is built from, secrets, and reading them
    back on a resume.
-8. [Operating a run](#operating-a-run): stopping it, watching it and reading
-   its status from another terminal.
+8. [Operating a run](#operating-a-run): stopping it, in stages too, watching
+   it and reading its status from another terminal.
 
-The [reference](./docs/reference.md) has the rules in full.
+The [reference](./docs/reference.md) has the rules in full, and
+[recipes](./docs/recipes.md) has steps and wrappers to copy, such as one that
+runs a command on hosts over SSH.
 
 ## Install
 
@@ -381,15 +383,10 @@ Nobody wrote a reverse plan. `Rollback` reads the journal, and:
   which wrote no files, is refused with `ErrNothingToRollBack`: there is
   nothing to roll back, and nothing is written to the journal.
 - **A step with no `Undo` is reported and keeps its outcome.** The rollback
-  carries on, and still passes. A later `Run` skips the step if it is an
-  `Effect` that passed and has no `Check`; an `Ensure` step runs again, and
-  an `Effect` with a `Check` is checked. Mark a step `Irreversible()` if a
-  rollback must not go back past it. With `WithStrictUndo()` the rollback is
-  refused instead, before it undoes anything, unless the step is marked
-  `NoUndo(reason)`: one whose work another step's `Undo` takes back, such as
-  an edit inside a directory that an earlier step archived and restores
-  whole. Such a step does not keep its outcome: once the rollback passes, it
-  is back at never started, and `Run` does it again.
+  carries on, and still passes. Mark a step `Irreversible()` if a rollback
+  must not go back past it, and `NoUndo(reason)` if another step's `Undo`
+  takes its work back. `WithStrictUndo()` refuses a rollback that would pass
+  a step with neither.
 - **It is an attempt like any other.** If an `Undo` fails, call `Rollback`
   again and it carries on from that step. Like `Run`, an `Undo` must be safe
   to call again.
@@ -403,8 +400,7 @@ The whole program so far is
 ## A tool around it
 
 A tool wants three commands: one to run or resume, one to roll back, and one
-to say where things stand. Each is a few lines around the journal. This one
-has a gate before it publishes the page, so it wants a fourth, to approve it.
+to say where things stand. Each is a few lines around the journal.
 
 `run` is the same call for a first run and for a resume. What matters is what
 it tells the operator when it doesn't pass:
@@ -412,7 +408,7 @@ it tells the operator when it doesn't pass:
 ```go
 const journal = "site.jsonl"
 
-func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopAfter string) error {
+func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error {
 	j, err := pipeline.OpenJournal(journal)
 	if err != nil {
 		return err // ErrJournalBusy: another process is running it
@@ -423,22 +419,11 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopA
 	stopper := pipeline.NewStopper()
 	defer pipeline.HandleSignals(stopper, pipeline.SignalOptions{})()
 
-	opts := []pipeline.Option{pipeline.WithObservers(view), pipeline.WithStopper(stopper)}
-	if stopAfter != "" {
-		opts = append(opts, pipeline.WithStopAfter(stopAfter))
-	}
-
-	res, err := pipeline.Run(ctx, plan, j, opts...)
+	res, err := pipeline.Run(ctx, plan, j, pipeline.WithObservers(view), pipeline.WithStopper(stopper))
 
 	switch {
 	case err == nil:
 		return nil
-	case pipeline.StoppedAfter(res, err): // not Ctrl-C, another process, or a gate's timeout
-		fmt.Println("stopped, and nothing failed: run again to carry on")
-
-		return nil
-	case errors.Is(err, pipeline.ErrBadStopAfter):
-		return fmt.Errorf("--stop-after %s: %w", stopAfter, err) // nothing ran
 	case errors.Is(err, pipeline.ErrAlreadyComplete):
 		return errors.New("already published: roll it back, or use a new journal to publish again")
 	case errors.Is(err, pipeline.ErrRollbackUnfinished):
@@ -456,24 +441,15 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopA
 `Run` returns nil when everything passed. Otherwise its error is the cause:
 the failed steps' errors, each in a `StepError` with its path, or the
 journal's own error if it could not be written. `res.Outcome` says how the
-attempt ended: `failed`, `stopped` or `cancelled`. The error of a stop and
-of a cancel both match `ErrStopped`, joined with the errors of any steps that
-failed, so it is the outcome that tells them apart, and `StoppedCleanly(res,
-err)` that tells a stop with nothing failed from one that found a failure too.
-`res.Stop` says who asked for the stop or cancel.
-`res` is nil when `Run`
-refuses the journal before starting an attempt. `run` wraps the error rather
-than replacing it, so the operator sees the cause as well as what to do next.
+attempt ended, `failed`, `stopped` or `cancelled`, and `res` is nil when
+`Run` refuses the journal before starting an attempt. `run` wraps the error
+rather than replacing it, so the operator sees the cause as well as what to
+do next.
 
-`--stop-after` runs the operation in stages: `publish run --stop-after
-style.css` writes the stylesheet and stops, for the operator to look at it
-before the next `run` carries on. `WithStopAfter` makes the stop itself as the
-step finishes, so nothing after it starts. A run that stopped there with
-nothing failed, as `StoppedAfter` says, went as asked, and `run` returns nil
-for it. Any other stop, by Ctrl-C, by another process with `RequestStop` or
-by a gate's timeout, left the run short of the step, and `run` says to run
-again. A path the run can't stop after, such as a mistyped
-one or a gate, is refused with `ErrBadStopAfter` before anything runs.
+`rollback` has nothing to work from without a journal, so it opens one with
+`OpenExistingJournal`, which creates nothing: `OpenJournal` would create an
+empty one at a mistyped path. With no journal there, its error matches
+`ErrNoJournal`:
 
 ```go
 func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error {
@@ -497,23 +473,10 @@ func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) 
 }
 ```
 
-`rollback` opens the journal with `OpenExistingJournal`, not `OpenJournal`:
-a rollback has nothing to work from without a journal, and `OpenJournal`
-would create an empty one at a mistyped path. `OpenExistingJournal` creates
-nothing, and with no journal at the path its error matches `ErrNoJournal`.
-Otherwise it opens the journal as `OpenJournal` does, lock and all.
-
-`rollback` tells the operator when there is nothing to undo. `Rollback`
-refuses, with `ErrNothingToRollBack`, a journal with no attempts, or one
-whose attempts ran no step that hasn't been undone since, and writes nothing
-to it.
-
 `status` needs no plan and no lock. `Inspect` reads the journal, even while a
 run is writing it, and `DescribeState` renders what it finds: every attempt,
 the plan with where each group and step stands, the warnings, and what to do
-next. No journal at the path is not the same as nothing having run yet: a
-mistyped path, or the wrong directory, gets an error that matches
-`ErrNoJournal`, and `status` says so:
+next:
 
 ```go
 func status() error {
@@ -532,136 +495,17 @@ func status() error {
 }
 ```
 
+A `main` then only builds the plan and picks a command by its first argument.
+`run` and `rollback` open the journal themselves, so the earlier
+`OpenJournal` goes. The whole program is
+[examples/internal/readme/tool](./examples/internal/readme/tool/main.go).
+
 The journal is the record that a resume and a rollback work from, so a tool
 should never tell its operator to delete one that isn't finished with.
 
-The plan below has a [gate](#gates), `go-live`, between the stylesheet and
-the page. The run waits there until `approve`, from another terminal,
-releases it with `Approve`. That needs the gate's path, which the operator
-shouldn't have to type when only one gate could be meant: `WaitingGates`
-lists the gates the latest attempt waits at, from the journal, so `approve`
-picks the only one, and names them all when a parallel group has several:
-
-```go
-func approve(ctx context.Context, gate string) error {
-	if gate == "" {
-		st, err := pipeline.Inspect(journal)
-
-		switch {
-		case errors.Is(err, pipeline.ErrNoJournal):
-			return fmt.Errorf("no journal at %s: nothing has been published from here", journal)
-		case err != nil:
-			return err
-		}
-
-		waiting := st.WaitingGates()
-
-		switch len(waiting) {
-		case 0:
-			return errors.New("no gate is waiting for approval")
-		case 1:
-			gate = waiting[0].Path
-		default:
-			paths := make([]string, len(waiting))
-			for i, g := range waiting {
-				paths[i] = g.Path
-			}
-
-			return fmt.Errorf("%d gates are waiting: name one of %s", len(waiting), strings.Join(paths, ", "))
-		}
-	}
-
-	err := pipeline.Approve(ctx, journal, gate, "publish approve")
-
-	switch {
-	case errors.Is(err, pipeline.ErrGateNotWaiting):
-		return fmt.Errorf("%s is not waiting for approval", gate)
-	case errors.Is(err, pipeline.ErrNotRunning):
-		return fmt.Errorf("no run is waiting at %s: start one with publish run", gate)
-	case err != nil:
-		return err
-	}
-
-	fmt.Println("approved " + gate)
-
-	return nil
-}
-```
-
-`Approve` returns once the journal shows the gate released. A gate that a run
-which has since died was waiting at is listed too, until a resume reaches it
-again, and `Approve` says `ErrNotRunning` for it.
-
-A `main` then only builds the plan and picks a command. `run` and `rollback`
-open the journal themselves, so the earlier `OpenJournal` goes:
-
-```go
-func newPlan() (*pipeline.Plan, error) {
-	return pipeline.NewPlan("publish",
-		pipeline.Effect("style.css", file{"style.css", "h1 { color: teal }\n"}),
-		pipeline.Gate("go-live", pipeline.GateOptions{Prompt: "Publish index.html?"}),
-		pipeline.Effect("index.html", file{"index.html", "<h1>hello</h1>\n"}),
-	)
-}
-
-func main() {
-	plan, err := newPlan()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: publish run [--stop-after step] | rollback | status | approve [gate]")
-		os.Exit(2)
-	}
-
-	flags := flag.NewFlagSet("publish "+os.Args[1], flag.ExitOnError)
-	stopAfter := flags.String("stop-after", "", "stop once this step has finished; run again to carry on")
-	_ = flags.Parse(os.Args[2:])
-
-	ctx := context.Background()
-	view := pipeline.NewPlainObserver(os.Stdout)
-
-	switch os.Args[1] {
-	case "rollback":
-		err = rollback(ctx, plan, view)
-	case "status":
-		err = status()
-	case "approve":
-		err = approve(ctx, flags.Arg(0))
-	default:
-		err = run(ctx, plan, view, *stopAfter)
-	}
-
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-}
-```
-
-A run in stages, with its gate approved from a second terminal:
-
-```bash
-publish run --stop-after style.css   # writes style.css, and stops
-publish run                          # carries on, and waits at go-live
-publish approve                      # in the second terminal: approves publish/go-live
-```
-
-A step reads `skipped` when a run found its work already done, which is as
-good as `passed`, and says `done` beside it:
-[Reading the status](#reading-the-status) says how to tell. A tool that wants
-its own layout reads the same `State` itself, and `DescribeSpec(*st.Plan)`
-draws the plan without the steps' code.
-
-The whole program so far is
-[examples/internal/readme/tool](./examples/internal/readme/tool/main.go).
-
-[examples/01-quickstart](./examples/01-quickstart) is this program without the
-gate and `--stop-after`, complete, with two more steps, a check that reads each
-file back, the styled terminal view and a `-fail` flag. It is what the
-recording at the top shows:
+[examples/01-quickstart](./examples/01-quickstart) is this program with two
+more steps, a check that reads each file back, the styled terminal view and a
+`-fail` flag. It is what the recording at the top shows:
 
 ```bash
 cd examples/01-quickstart
@@ -683,6 +527,14 @@ passed       └── verify
 
 next: nothing to do; rollback undoes it
 ```
+
+A step reads `skipped` when a run found its work already done, which is as
+good as `passed`, and says `done` beside it:
+[Reading the status](#reading-the-status) says how to tell.
+
+Later sections add to the tool: an `approve` command for a
+[gate](#gates), and a `--stop-after` flag to run it
+[in stages](#stopping).
 
 ## How it fits together
 
@@ -746,8 +598,8 @@ Every step keeps these, whatever it does:
 - **A wrapper forwards `Check` and `Undo`.** They are found on the value given
   to the plan, so a step that wraps another, such as one that adds logging,
   loses them unless it has them too. `Wrap` and `WrapWith` build one that
-  keeps them, as [Steps from functions](#steps-from-functions) shows. `Describe` shows what
-  each step has.
+  keeps them, as [Steps from functions](#steps-from-functions) shows.
+  `Describe` shows what each step has.
 
 ### Steps from functions
 
@@ -797,274 +649,76 @@ func timed(inner pipeline.Step) pipeline.Step {
 what to return. It tells the time with `sc.Now`, on the run's clock, so a
 test's fake clock times it too.
 
-`WrapWith` does the same around `Check` and `Undo` too, with a hook for each
-in `StepHooks`. A hook is called only if the inner step has that method, and
-adds none it hasn't got, so one wrapper can go around any step. A nil hook
-leaves the inner step's method as it is:
-
-```go
-// explained says what an error from a step's Check means, and notes each
-// Undo.
-func explained(inner pipeline.Step) pipeline.Step {
-	return pipeline.WrapWith(inner, pipeline.StepHooks{
-		Check: func(ctx context.Context, sc *pipeline.StepContext,
-			next func(context.Context, *pipeline.StepContext) (bool, error),
-		) (bool, error) {
-			done, err := next(ctx, sc)
-			if err != nil {
-				return false, fmt.Errorf("couldn't tell whether it was done, so changed nothing: %w", err)
-			}
-
-			return done, nil
-		},
-		Undo: func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
-			sc.Info("undoing")
-
-			return next(ctx, sc)
-		},
-	})
-}
-```
-
-```go
-		pipeline.Effect("config", explained(timed(writeConfig(path, "port = 8080\n")))),
-```
-
-The reference builds two more: one that
-[classifies errors](docs/reference.md#classifying-errors), giving each
+`WrapWith` puts a hook around `Check` and `Undo` too.
+[Recipes](./docs/recipes.md) has a wrapper built with it, and two more: one
+that [classifies errors](./docs/recipes.md#classifying-errors), giving each
 step's failure a code and details from the tool's own classifiers, and one
 that leaves an `Ensure` or `Effect` step
-[standing](docs/reference.md#a-step-left-standing) once a later step has
+[standing](./docs/recipes.md#a-step-left-standing) once a later step has
 started.
 
-### Running a command
+### What a step has to hand
 
-Most steps in an installer or an upgrade run a program. Give it the step's
-context and output:
+Beyond `Info`, a step's `StepContext` has a few things that most tools need
+sooner or later:
 
-```go
-// command is a step that runs a program, and records what it prints.
-type command struct {
-	name string
-	args []string
-}
-
-func (c command) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	cmd := exec.CommandContext(ctx, c.name, c.args...)
-	cmd.Stdout, cmd.Stderr = sc.Stdout(), sc.Stderr()
-
-	// Run the program in a process group of its own, and kill the whole group
-	// when the step is cancelled: killing only the program would leave what it
-	// started still changing things after the run has moved on.
-	ownProcessGroup(cmd)
-
-	// Something the program leaves running, such as a process it started in
-	// the background, can hold its output open. Stop waiting for it after this.
-	cmd.WaitDelay = 10 * time.Second
-
-	return cmd.Run()
-}
-```
-
-Process groups are Unix, so `ownProcessGroup` goes in a file built only there,
-with `//go:build unix`:
+- **`sc.NewItems(ids...)`** gives a step that works on many targets a result
+  for each, and its `Err` fails the step at the end if any of them failed.
+  The IDs name the targets up front, as pending, so a viewer can draw "2 of 3
+  nodes back".
+- **`sc.Heartbeat(key, interval, fn)`** reports that a call which may be
+  silent for minutes is still running, so it can be told from a hung one.
+- **`sc.Sleep` and `sc.Now`** wait and tell the time on the run's clock, so a
+  step's waits and its `Timeout` agree, and a test's fake clock drives both:
+  [What a step can do](./docs/reference.md#what-a-step-can-do) has a step
+  that waits for a service to come up.
+- **`sc.Logger()`** is a `*slog.Logger` to give a library that logs: its
+  records become the step's messages, redacted as they are.
 
 ```go
-// ownProcessGroup runs cmd in a process group of its own, and has a cancel
-// kill the whole group, not only the program.
-func ownProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-}
-```
-
-```go
-pipeline.Effect("restart", command{"systemctl", []string{"restart", "app"}}).
-	Timeout(2 * time.Minute)
-```
-
-- **`exec.CommandContext`** kills the program when the step's context is
-  cancelled: by its `Timeout`, a cancel or a second Ctrl-C.
-- **`Setpgid` and `Cancel`**, set by `ownProcessGroup`, make that kill reach
-  everything the program started as well, so nothing it started keeps running
-  after a timeout, a cancel or a second Ctrl-C. `CommandContext` alone kills
-  only the program, and a process it started goes on changing the system while
-  the run retries the step, rolls back or exits. In a group of its own, the
-  program also no longer gets the terminal's first Ctrl-C, so a stop lets the
-  step finish, as it says. On Windows, a file with `//go:build !unix` gives
-  `ownProcessGroup` an empty body: the step builds, but a cancel kills only the
-  program, and what it started may keep running.
-- **`sc.Stdout()` and `sc.Stderr()`** record each line in the journal, where
-  observers and `Follow` show it and secrets are masked. A program that fails
-  fails the step with `exit status 1`, and what it printed is in the lines
-  before.
-- **`WaitDelay`** keeps the step from hanging once the program has gone.
-  Without it, `Run` waits for whatever still holds the program's output, such
-  as a process it left running when it exited, however long, and so the step
-  never returns, whatever its context says.
-
-The program has to be safe to run again too. `systemctl restart` is; a command
-that isn't needs a `Check` that asks first.
-[examples/02-demo](./examples/02-demo) runs one, `go version`, among its
-checks. [Running a command with invoke](#running-a-command-with-invoke) does
-the same with a library that also reaches hosts over SSH.
-
-### Running a command with invoke
-
-[invoke](https://github.com/ruffel/invoke) runs commands on the local machine,
-on hosts over SSH and in containers, through one interface, and has a fake to
-test with. A step that runs a command with it needs none of the code above,
-and works the same on each:
-
-```go
-// commandStep runs Cmd on Env: the local machine, a host over SSH, or a
-// test's fake. If Check is set, the step runs it first: exit status 0 means
-// the work is done, and 1 that it is not.
-type commandStep struct {
-	Env   invoke.Environment
-	Cmd   invoke.Command
-	Check invoke.Command
+// restartAll restarts the app on every node with one call, which answers
+// node by node as each comes back.
+type restartAll struct {
+	fleet *fleet
+	nodes []string
 }
 
-// Step returns the step, with a Check only if c.Check is set.
-func (c commandStep) Step() pipeline.Step {
-	f := pipeline.StepFuncs{
-		Run: func(ctx context.Context, sc *pipeline.StepContext) error {
-			return c.run(ctx, sc, c.Cmd)
-		},
-	}
+func (r restartAll) Run(ctx context.Context, sc *pipeline.StepContext) error {
+	// Every node is shown as pending until it answers.
+	items := sc.NewItems(r.nodes...)
 
-	if c.Check.Path != "" {
-		f.Check = func(ctx context.Context, sc *pipeline.StepContext) (bool, error) {
-			err := c.run(ctx, sc, c.Check)
-
-			var exit *invoke.ExitError
-			if errors.As(err, &exit) && exit.Code == 1 {
-				return false, nil // Not done, so Run is the answer.
-			}
-
-			return err == nil, err // Done, or it can't tell.
-		}
-	}
-
-	return f.Step()
-}
-
-// run runs cmd once, with its output in the step's.
-func (c commandStep) run(ctx context.Context, sc *pipeline.StepContext, cmd invoke.Command) error {
-	// invoke.Run tries once: the step's Tries are its retries.
-	_, err := invoke.Run(ctx, c.Env, cmd, invoke.IO{Stdout: sc.Stdout(), Stderr: sc.Stderr()})
-
-	if cmd.Validate() != nil || errors.Is(err, invoke.ErrNotFound) ||
-		errors.Is(err, invoke.ErrInvalidWorkdir) || errors.Is(err, invoke.ErrNotSupported) {
-		// The command can't be run here, and another try won't change that.
-		return pipeline.Permanent(err)
-	}
-
-	// Nil, an exit status, a failed connection, or the step's own context.
-	return err
-}
-```
-
-- **`sc.Stdout()` and `sc.Stderr()`** record each line the command prints in
-  the journal, with secrets masked, as in the recipe above. The Check's output
-  is recorded too.
-- **The Check** runs a command that only looks, such as `cmp -s`, `test -f` or
-  a tool's own status command. Exit status 0 means the work is done, and 1
-  that it isn't. Anything else, such as `cmp`'s 2 for a file it couldn't read,
-  means it can't tell, and the step fails with nothing run.
-- **What goes wrong** is in invoke's errors. A command that ran and failed is
-  an `*invoke.ExitError`, and one a failed connection kept from starting is an
-  `*invoke.TransportError`: both are ordinary failures, which the step's
-  `Tries` try again. One that can't be run at all, because it isn't there, its
-  directory isn't, the target can't do what it asks or the `Command` is
-  invalid, is `pipeline.Permanent`: another try would fail the same way. A
-  timeout or a cancel comes back as the context's own error, which the run
-  handles as it does for any step. An `ExitError` names only the program, as
-  in `systemctl: process exited with code 1`; what it printed is in the lines
-  before.
-- **One kind of retry.** `invoke.Run` tries a command once. Don't use an
-  `invoke.Executor` made `WithRetry` here: it would try again inside each of
-  the step's tries, with no `Check` in between. Give the step `Tries`.
-- **A cancel stops everything the command started.** invoke's local target
-  runs a command in a process group of its own, kills the whole group when
-  the context is done, and stops waiting for output left open after a grace
-  period: what the recipe above builds by hand. Over SSH, the command itself
-  is killed, but what it started may not be. invoke builds for Windows, but
-  `local.New` refuses to run there.
-
-To run the work on many hosts, give each a group, and a connection, of its
-own:
-
-```go
-// inputs are what a rollout is given. Run masks the password in what steps
-// write.
-type inputs struct {
-	Hosts    []string        `json:"hosts"`
-	Password pipeline.Secret `json:"password"`
-}
-
-// rollout migrates and restarts the app on each host, two hosts at a time,
-// over an SSH connection to each that stays open for the whole run.
-func rollout(ctx context.Context, j *pipeline.Journal, in inputs, opts ...ssh.Option) error {
-	groups := make([]pipeline.Element, 0, len(in.Hosts))
-
-	for _, host := range in.Hosts {
-		env, err := ssh.New(ctx, host, opts...)
-		if err != nil {
-			return fmt.Errorf("%s: %w", host, err)
-		}
-
-		defer func() { _ = env.Close() }()
-
-		groups = append(groups, onHost(host, env, in.Password))
-	}
-
-	plan, err := pipeline.NewPlan("rollout", pipeline.Group("hosts", groups...).Parallel(2))
+	// The call can be silent for minutes: report that it is still running.
+	err := sc.Heartbeat("restart", 30*time.Second, func() error {
+		return r.fleet.restart(ctx, r.nodes, func(node string, err error) {
+			items.Add(node, err, "restarted")
+		})
+	})
 	if err != nil {
 		return err
 	}
 
-	_, err = pipeline.Run(ctx, plan, j, pipeline.WithInputs(in))
-
-	return err
-}
-
-// onHost is the work on one host, done on env.
-func onHost(host string, env invoke.Environment, password pipeline.Secret) pipeline.GroupNode {
-	// The password goes in the command's environment, never in its Args.
-	migrate := func(arg string) invoke.Command {
-		return invoke.Command{
-			Path: "/opt/app/bin/migrate",
-			Args: []string{arg},
-			Env:  []string{"DB_PASSWORD=" + password.Reveal()},
-		}
-	}
-
-	return pipeline.Group(host,
-		pipeline.Effect("migrate", commandStep{Env: env, Cmd: migrate("up"), Check: migrate("status")}.Step()),
-		pipeline.Effect("restart", commandStep{Env: env, Cmd: invoke.New("systemctl", "restart", "app")}.Step()).
-			Tries(3, 5*time.Second).
-			Timeout(2*time.Minute),
-	)
+	// A node that failed, or never answered, fails the step.
+	return items.Err()
 }
 ```
 
-- **A group per host** gives each its own path, failure, tries and rollback,
-  as `node` does in [Bigger plans](#bigger-plans). `Parallel(2)` works on two
-  hosts at a time. A host with a port in it is not a valid name: see
-  [Inputs](#inputs).
-- **The connections** are made before the run, so no host is changed unless
-  every one can be reached, and are closed when it's over. invoke never
-  reconnects a lost SSH connection: the host's later steps, and their tries,
-  fail, and a resume connects again.
-- **Secrets go in `Command.Env` or on standard input, never in `Args`.** Every
-  account on a host can read a program's arguments with `ps`, but not its
-  environment, and invoke sends that apart from the command line over SSH. A
-  reader given as `IO.Stdin` is used up by one try, so make a new one in each
-  `Run`. Pipeline records neither: the journal has the command's output and
-  error, and an `ExitError` names the program alone. As an input `Secret`, the
-  password is masked in what the command prints, too.
+[What a step can do](./docs/reference.md#what-a-step-can-do) lists all of
+the `StepContext`, with the rules of each.
+
+### Running a command
+
+Most steps in an installer or an upgrade run a program. Give it the step's
+context, so that its `Timeout`, a cancel or a second Ctrl-C kills it, and
+`sc.Stdout()` and `sc.Stderr()`, so that each line it prints is recorded in
+the journal with secrets masked. The program has to be safe to run again too:
+`systemctl restart` is; a command that isn't needs a `Check` that asks first.
+
+[Running a command](./docs/recipes.md#running-a-command) has the step in full,
+with what `exec.CommandContext` alone gets wrong: a process the program
+started goes on running after a cancel, and output it left open can keep the
+step from ever returning.
+[Running a command with invoke](./docs/recipes.md#running-a-command-with-invoke)
+does the same with a library that also reaches hosts over SSH.
 
 ## Bigger plans
 
@@ -1209,14 +863,8 @@ change nothing. A group it skips is recorded as `skipped` with reason
 The skip is not the group passing, and the next attempt asks again.
 
 Only an `Observe` step, or a group of nothing but those, can have a
-condition: a step that changes the system would be left undone with nothing
-to say so. A failure handler on the group does not count, since a skipped
-group cannot fail, so the handler does not run. `NewPlan` refuses one anywhere else, and in a
-`DrainOnStop` group. A condition is code, not part of the plan's shape, so a
-fixed build can add one and resume a journal that is stuck on its checks.
-For an `Ensure` or `Effect` step that is wrong to run once a later step has
-started, a wrapper can leave its earlier work standing instead: see
-[A step left standing](docs/reference.md#a-step-left-standing).
+condition: [Conditions that skip a check](./docs/reference.md#conditions-that-skip-a-check)
+has the rules.
 
 ### When a group fails
 
@@ -1287,62 +935,13 @@ The value is stored before `Record` returns, so it is there even if the step
 that recorded it is killed a moment later. Record what an `Undo` will need
 before acting, not after.
 
-`Record` is for small values. Everything one step records in one attempt may
-come to `MaxRecordBytes`, 64 KiB: counted together and not for each key, over
-every try of the step, and a key recorded again is counted again. A `Record`
-that would go past it returns an error and stores nothing. Record where a
-large result is kept, not the result.
+`Record` is for small values, up to `MaxRecordBytes` in all for a step in
+an attempt: record where a large result is kept, not the result.
 
 A key and a path written out at every `Record` and `Recorded` are easy to
-mistype, and the type is said again at each. A `Record[T]` names the value
-once, with its type: the step at its `Step` path stores it, any step loads
-it, a `SkipWhen` condition reads it with `FromSkipContext`, and a status
-command reads it from the journal's state.
-
-```go
-// archive is where the backup step put its archive: declared once, with its
-// type, for every step and command that stores or reads it.
-var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
-
-func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	path := filepath.Join(b.dir, "upgrade.tar")
-	if err := archive.Store(sc, path); err != nil {
-		return err
-	}
-
-	return b.archive(ctx, path)
-}
-
-func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	path, found, err := archive.Load(sc)
-	if err != nil {
-		return err
-	}
-
-	if !found {
-		return errors.New("no backup was recorded")
-	}
-
-	return r.restore(ctx, path)
-}
-
-// lastArchive is a status command's: it reads the same Record from the
-// journal.
-func lastArchive(journal string) (string, error) {
-	st, err := pipeline.Inspect(journal)
-	if err != nil {
-		return "", err
-	}
-
-	path, _, err := archive.FromState(st)
-
-	return path, err
-}
-```
-
-`Store` from any other step is refused with `ErrNotOwner`. A `Record` with
-no `Step` is private to whichever step uses it, as `Load` is, for a value
-such as how far the step got.
+mistype. A `Record[T]` names the value once, with its type, for every step and
+status command that stores or reads it:
+[Typed recorded values and inputs](./docs/reference.md#typed-recorded-values-and-inputs).
 
 ### An order decided during the run
 
@@ -1373,17 +972,81 @@ wait on a terminal. `Timeout` is optional. When it passes, `TimeoutStop` stops
 the run, `TimeoutDecline` fails the gate, and `TimeoutContinue` releases it as
 if approved. A gate released in an earlier attempt doesn't wait again.
 
-A gate needs something that can release it. On a `MemoryJournal`, which
-`Approve` can't reach, a gate with no `Approvers` and no `Timeout` could only
-wait until the run is stopped, so `Run` refuses the plan with
-`ErrGateUnreleasable`, naming the gate, before anything runs.
+A gate needs something that can release it: on a `MemoryJournal`, which
+`Approve` can't reach, one that nothing could release is refused, or fails,
+with `ErrGateUnreleasable`. An approver that can no longer answer, such as
+`StdinApprover` with no terminal, withdraws, and the gate waits on for the
+others. [Resume rules](./docs/reference.md#resume-rules) has the cases.
 
-An approver that can no longer answer, such as `StdinApprover` with no
-terminal or at the end of its input, withdraws, and the gate waits on for the
-others. If they all withdraw from a gate with no `Timeout` on a
-`MemoryJournal`, nothing is left that could release it, so the gate fails
-then with `ErrGateUnreleasable` and the run fails. On a file journal, or with
-a `Timeout`, it waits on for `Approve` or the timeout.
+On a file journal, a tool gives its operator an `approve` command. Here the
+publish tool of [A tool around it](#a-tool-around-it) waits for an approval
+between the stylesheet and the page:
+
+```go
+	return pipeline.NewPlan("publish",
+		pipeline.Effect("style.css", file{"style.css", "h1 { color: teal }\n"}),
+		pipeline.Gate("go-live", pipeline.GateOptions{Prompt: "Publish index.html?"}),
+		pipeline.Effect("index.html", file{"index.html", "<h1>hello</h1>\n"}),
+	)
+```
+
+The run waits at `go-live` until `approve`, from another terminal, releases
+it with `Approve`. That needs the gate's path, which the operator shouldn't
+have to type when only one gate could be meant: `WaitingGates` lists the
+gates the latest attempt waits at, from the journal, so `approve` picks the
+only one, and names them all when a parallel group has several:
+
+```go
+func approve(ctx context.Context, gate string) error {
+	if gate == "" {
+		st, err := pipeline.Inspect(journal)
+
+		switch {
+		case errors.Is(err, pipeline.ErrNoJournal):
+			return fmt.Errorf("no journal at %s: nothing has been published from here", journal)
+		case err != nil:
+			return err
+		}
+
+		waiting := st.WaitingGates()
+
+		switch len(waiting) {
+		case 0:
+			return errors.New("no gate is waiting for approval")
+		case 1:
+			gate = waiting[0].Path
+		default:
+			paths := make([]string, len(waiting))
+			for i, g := range waiting {
+				paths[i] = g.Path
+			}
+
+			return fmt.Errorf("%d gates are waiting: name one of %s", len(waiting), strings.Join(paths, ", "))
+		}
+	}
+
+	err := pipeline.Approve(ctx, journal, gate, "publish approve")
+
+	switch {
+	case errors.Is(err, pipeline.ErrGateNotWaiting):
+		return fmt.Errorf("%s is not waiting for approval", gate)
+	case errors.Is(err, pipeline.ErrNotRunning):
+		return fmt.Errorf("no run is waiting at %s: start one with publish run", gate)
+	case err != nil:
+		return err
+	}
+
+	fmt.Println("approved " + gate)
+
+	return nil
+}
+```
+
+`Approve` returns once the journal shows the gate released. A gate that a run
+which has since died was waiting at is listed too, until a resume reaches it
+again, and `Approve` says `ErrNotRunning` for it. The whole program, with the
+`--stop-after` flag of [Stopping](#stopping), is
+[examples/internal/readme/staged](./examples/internal/readme/staged/main.go).
 
 ### Settings on a step
 
@@ -1394,6 +1057,12 @@ a `Timeout`, it waits on for `Approve` or the timeout.
 - **`Irreversible()`** marks a step that can't be undone, such as a schema
   change. Once it has run, `Rollback` refuses: see
   [Rollback rules](./docs/reference.md#rollback-rules).
+- **`NoUndo(reason)`** marks a step with nothing of its own to undo, because
+  another step's `Undo` takes its work back, so a rollback puts it back at
+  never started: see [Make it undoable](#make-it-undoable) and
+  [What a rollback does](./docs/model.md#what-a-rollback-does).
+- **`SkipWhen(fn)`** skips an `Observe` step, or a group of nothing but those,
+  when `fn` says so: see [Prechecks on a resume](#prechecks-on-a-resume).
 - **`Description(text)`** is a line for the views to show beside the name.
 - **`Labels(l)`** are for observers and viewers of your own, to group or filter
   by node, region or tenant. A group's labels pass down to everything in it.
@@ -1407,10 +1076,8 @@ A failure that another try can't fix, such as bad input, can be wrapped in
 `pipeline.Permanent(err)`. The step then fails at once with `err`, however many
 tries it has left. A later attempt runs it again as usual.
 
-An error with an `ErrorCode() string` method has its code, such as
-`SSH_AUTH_FAILED`, recorded with the failure, and one with an
-`ErrorDetails() any` method its details, as JSON, so an operator's tool can
-act on them without parsing the message: see
+An error can carry a code, such as `SSH_AUTH_FAILED`, and details for an
+operator's tool, recorded with the failure: see
 [What a step can do](./docs/reference.md#what-a-step-can-do).
 
 ### Laying out a plan
@@ -1462,7 +1129,7 @@ func newPlan(in inputs) (*pipeline.Plan, error) {
 
 // Run reads the inputs the run was given. Its Secret holds its value.
 func (activate) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	in, ok := sc.Inputs().(inputs)
+	in, ok := pipeline.InputsOf[inputs](sc)
 	if !ok {
 		return errors.New("the run was given no inputs")
 	}
@@ -1482,8 +1149,9 @@ _, err = pipeline.Run(ctx, plan, j, pipeline.WithInputs(in))
 - **`WithInputs`** encodes the inputs as JSON and stores them with the
   attempt. A step that needs one of them can be given it when the plan is
   built, as `deploy` is given its host.
-- **`sc.Inputs()`** returns the value given to `Run` itself, not a copy read
-  back from the journal, so its `Secret` holds its value.
+- **`InputsOf[T](sc)`** returns the value given to `Run` itself, as a `T`,
+  not a copy read back from the journal, so its `Secret` holds its value. It
+  reports false if the run was given no inputs, or inputs of another type.
 - **A `Secret` is never stored.** It is written as `null`, so it is supplied
   on every attempt, and its value is masked in messages, output, errors and
   event data. `WithRedactor` masks anything else.
@@ -1495,7 +1163,7 @@ _, err = pipeline.Run(ctx, plan, j, pipeline.WithInputs(in))
 
 A resume must be given the same inputs, or `Run` returns `ErrInputsChanged`.
 A tool doesn't have to ask for them again: `Inspect` reads the journal, and
-`State.DecodeInputs` returns what the latest attempt recorded.
+`DecodeInputsOf[T]` returns what the latest attempt recorded, as a `T`.
 
 ```go
 // Install is a tool's run command: a first run with the inputs it was given,
@@ -1525,9 +1193,7 @@ func load(journal string, password pipeline.Secret) (inputs, bool, error) {
 		return inputs{}, false, err
 	}
 
-	var in inputs
-
-	found, err := st.DecodeInputs(&in)
+	in, found, err := pipeline.DecodeInputsOf[inputs](st)
 	in.Password = password
 
 	return in, found, err
@@ -1545,37 +1211,11 @@ uses what it was given.
 ### Changing an input
 
 The usual fix after a failed run is to correct one input and run again.
-`WithNewInputs` accepts any change, but work already done under the old
-inputs is not done again for it. A change is safe if nothing has used the
-input yet, and `WithInputConsumers`, given to `Run` beside `WithInputs`, says
-what uses what:
-
-```go
-pipeline.WithInputConsumers(map[string][]string{
-	"/hosts/0": {"install/node1"},
-	"/hosts/1": {"install/node2"},
-	"/edition": {"install/activate"},
-})
-```
-
-A field is named by its JSON pointer into the encoded inputs: `/hosts/1` is
-the second of `Hosts`, by its `json` tag, and the step built from it is
-`install/node2`. A pointer covers everything beneath it, so `/hosts` would
-cover every host. On resume, a changed field is accepted if none of its
-consumers has started, and the attempt records which fields changed. If a
-consumer has started, or the field has no consumer declared, `Run` returns
-an `*InputChangeError`, which matches `ErrInputsChanged` and lists each
-field, its old and new value, and the step that used it. A group counts as
-started once anything in it has. For a rule that isn't a list of paths,
-`WithInputChange` takes a function that is given the change and the
-journal's state.
-
-A `Secret` is not compared, so a resume can be given a new password.
-
-A later build of a tool can keep every path and still read what an earlier
-one recorded differently.
-[Keeping an incompatible build out](./docs/reference.md#keeping-an-incompatible-build-out)
-shows how a tool refuses such a journal.
+`WithInputConsumers` says which steps use which fields of the inputs, so that
+a resume accepts a change to a field none of them has used yet, and
+`WithNewInputs` accepts any change:
+[Changing an input](./docs/reference.md#changing-an-input) shows how. A
+`Secret` is not compared, so a resume can be given a new password.
 
 ## Operating a run
 
@@ -1592,23 +1232,47 @@ shows how a tool refuses such a journal.
 
 A stopped, cancelled or crashed attempt leaves the operation unfinished, and
 the next `Run` resumes it. When `Run` returns after a stop or a cancel, its
-error matches `ErrStopped`, `res.Outcome` says which it was, and `res.Stop`
-who asked for it.
+error matches `ErrStopped`, joined with the errors of any steps that failed,
+`res.Outcome` says which it was, and `res.Stop` who asked for it.
+`StoppedCleanly(res, err)` tells a stop with nothing failed from one that
+found a failure too.
 
-`WithStopAfter` is for a run in stages, such as `upgrade --stop-after
-prechecks`, which leaves the operator to look at what the prechecks found
-before the next `Run` carries on. The run stops itself as the element
-finishes, so nothing after it starts, not even a sibling in a parallel group.
-`StoppedAfter` says that it stopped there and nothing failed, and not by a
-stop that something else made first, which `res.Stop` names:
+`WithStopAfter` runs an operation in stages, leaving the operator to look at
+what a step did before the next `Run` carries on. The run stops itself as the
+element finishes, so nothing after it starts, not even a sibling in a
+parallel group. The publish tool's `run` takes a `--stop-after` flag for it:
 
 ```go
-res, err := pipeline.Run(ctx, plan, j, pipeline.WithStopAfter("prechecks"))
-if pipeline.StoppedAfter(res, err) {
-	fmt.Println("the prechecks passed: look at what they found, then run again to carry on")
+	opts := []pipeline.Option{pipeline.WithObservers(view), pipeline.WithStopper(stopper)}
+	if stopAfter != "" {
+		opts = append(opts, pipeline.WithStopAfter(stopAfter))
+	}
 
-	return nil
-}
+	res, err := pipeline.Run(ctx, plan, j, opts...)
+```
+
+and two cases join its `switch`, after `err == nil`:
+
+```go
+	case pipeline.StoppedAfter(res, err): // not Ctrl-C, another process, or a gate's timeout
+		fmt.Println("stopped, and nothing failed: run again to carry on")
+
+		return nil
+	case errors.Is(err, pipeline.ErrBadStopAfter):
+		return fmt.Errorf("--stop-after %s: %w", stopAfter, err) // nothing ran
+```
+
+A run that stopped there with nothing failed, as `StoppedAfter` says, went as
+asked, and `run` returns nil for it. Any other stop, by Ctrl-C, by another
+process with `RequestStop` or by a gate's timeout, left the run short of the
+step, and `run` says to run again. A path the run can't stop after, such as a
+mistyped one or a gate, is refused with `ErrBadStopAfter` before anything
+runs. With the gate of [Gates](#gates), a run in stages goes:
+
+```bash
+publish run --stop-after style.css   # writes style.css, and stops
+publish run                          # carries on, and waits at go-live
+publish approve                      # in the second terminal: approves publish/go-live
 ```
 
 A test can stop a run after each element in turn, and resume it each time,
@@ -1633,55 +1297,27 @@ has the rules, and what `NewPlan` checks.
 Any process can read the journal while a run writes it:
 
 - **`Follow`** delivers its events to observers as they are written, like
-  `tail -f`. A viewer sees exactly what the runner's own observers saw. It
-  returns the `State` as it read it, so a viewer can exit with the run's
-  outcome. A viewer that joins late can skip the old output, and a launcher
-  that starts a run elsewhere can follow the attempt it starts, the next
-  after where the journal ended. A viewer can attach to the attempt that is
-  running, from its `run.started`, whose sequence number each of
-  `State.Attempts` has as `Seq`, without replaying the attempts before it:
-  see [Following a run](./docs/reference.md#following-a-run).
+  `tail -f`. A viewer sees exactly what the runner's own observers saw, and
+  `Follow` returns the `State` as it read it, so a viewer can exit with the
+  run's outcome. A viewer that joins late can skip the old output, or attach
+  to the running attempt alone: see
+  [Following a run](./docs/reference.md#following-a-run).
 - **`Inspect`** replays it into a `State`: every attempt, and where each
   element stands.
 
-When there is no journal file at the path, `Inspect`, `ReadEvents` and
-`Follow` return an error that matches `ErrNoJournal`, and `fs.ErrNotExist`
-too, while a journal that exists and is empty, as `OpenJournal` leaves one,
-is an empty `State` with no attempts. `OpenExistingJournal`, for a writer
-that has nothing to do without a journal, returns such an error too, and
-creates nothing. `Follow` with `KeepFollowing` or `Next` waits for the
-journal to appear instead. `Approve` and `RequestStop` return
-`ErrNotRunning` either way, matching `ErrNoJournal` too when there is no
-journal.
-
-A viewer often needs something the plan does not say before any step has
-reported, such as the layout of the cluster it is to draw. `WithRunData` records
-such data with the attempt, and each of `State.Attempts` has it as `Data`. It is
-the attempt's own: unlike the inputs it binds nothing, and a later attempt may
-be given other data, or none.
+A viewer can also show data the run was given for it with `WithRunData`,
+and must tell a journal that isn't there from one that has had no attempts:
+[Reading a journal from another process](./docs/reference.md#reading-a-journal-from-another-process).
 
 An observer of your own, or a viewer in another language, reads the events
 themselves. [JOURNAL.md](./JOURNAL.md) lists every kind of event and its fields.
 [examples/06-web](./examples/06-web) is such a viewer: a web page built on
 `Inspect`, `State.Next`, `Follow`, `Approve` and `RequestStop`.
 
-`Approve` and `RequestStop` leave their requests in a directory that `Run`
-makes beside the journal, named after it with `.control` added, and return
-once the journal shows the run acted on them. The run removes the directory as
-it ends, if nothing is left in it.
-
-The journal and that directory belong to the user who started the run, and
-only that user can read or write them. Viewers and approvers run as the same
-user. A journal has one writer at a time: a second `OpenJournal` fails with
-`ErrJournalBusy`, and the error names the process that last wrote to it.
-
-That lock is the journal's and no more. It is held while the journal is open,
-not between attempts, so it reserves nothing for whoever ran the operation
-last. It knows nothing of the system being worked on: two journals are two
-operations, and nothing here keeps them off the same nodes. And it is a lock
-on a file, between processes on one machine: whether it holds between machines
-that share the file depends on the filesystem, and is not to be relied on. A
-tool that needs any of these takes a lock of its own.
+`Approve` and `RequestStop` work through a directory beside the journal, as
+its owner, and a journal has one writer at a time, as [Limits](#limits) says:
+[Reading a journal from another process](./docs/reference.md#reading-a-journal-from-another-process)
+has the rules, and what the journal's lock does not do.
 
 ### Reading the status
 
@@ -1697,41 +1333,16 @@ tool that needs any of these takes a lock of its own.
 | `failed`      | Failed or was cancelled, with the error in `Error`                |
 | `stopped`     | Is a group or a gate that a stop cut short                        |
 
-Four of them are easy to misread:
+`skipped` usually means done, `started` is not always running, `stopped` is
+not always clean, and `not-reached` after a rollback means undone:
+[A status command](./docs/reference.md#a-status-command) says how to tell, and
+`ElementState.Done` gives the answer.
 
-- **`started` is not the same as running.** When `State.Live` is true, a
-  process has the journal open and is working on it. When it is false, the
-  process that started the element died part-way, and the next `Run` picks it
-  up. The same goes for an attempt whose `Outcome` is empty.
-- **`skipped` usually means done.** The reasons `done`, `earlier-attempt` and
-  `settled` say the work was already complete, and `condition` that a
-  `SkipWhen` condition skipped a check. Any other reason says the run or the
-  group ended before the element was reached. `ElementState.Done` gives the
-  answer either way.
-- **`stopped` is not always clean.** A group is `stopped` when a stop kept
-  some of its children from starting and none of those that ran failed, and
-  a gate when a stop ended its wait. The plan's root has the run's outcome
-  instead, which is `stopped` whenever the stop kept anything from starting,
-  even with a failed child beneath it. `StoppedCleanly` tells the two apart.
-- **`not-reached` after a rollback means undone.** A step that a rollback
-  undoes goes back to `not-reached`, ready to run again. A step whose `Undo`
-  failed keeps its status and has an `UndoError`, and a group around work that
-  could not be undone reads `started`.
-
-A run that passed may still have something to say. `State.Warnings()` lists
-what its steps recorded as wrong without failing, with `RecordWarning` or as
-items with the status `warned`, so a tool can exit differently for a run that
-passed with warnings. A step that an earlier attempt finished with a warning
-still has it after the attempts that skipped it, what a try that failed
-recorded goes once the next try calls `Run`, and what a step's `Undo`
-recorded still stands after the rollback that undid it. The plain and terminal
-observers list the warnings recorded in the attempt they show, after its
-outcome; `State.Warnings()` has those of earlier attempts as well.
-
-`Inspect` gives the state. A tool that wants the events too, for a report or to
-show the messages and output that the state does not keep, calls
-`ReadEvents(path)`: it returns every event with the state they replay to, from
-one reading of the journal, whether or not a run is still writing it.
+A run that passed may still have something to say: `State.Warnings()` lists
+what its steps recorded as wrong without failing, so a tool can exit
+differently for a run that passed with warnings. `ReadEvents(path)` returns
+the events with the state, for a report that shows messages and output.
+[A status command](./docs/reference.md#a-status-command) has both.
 
 `DescribeState(st)` puts all of this into text for a status command: the
 attempts, every element's status with its reason or error, the warnings, the
@@ -1750,11 +1361,8 @@ A run that called no step's `Run`, because `Check` found every step done or
 it failed before any ran, has nothing to roll back, and the status says so:
 `Rollback` would refuse it with `ErrNothingToRollBack`.
 
-A rollback that passed has undone each step that ran and has an `Undo`, and
-put each `NoUndo` step that ran back at never started. A step that ran with
-no `Undo`, and is not marked, keeps its outcome: `DescribeState`'s "it is
-undone" is not true of it, and `Run` skips it if it is an `Effect` that
-passed and has no `Check`.
+A rollback that passed has not undone a step with no `Undo`: see
+[A status command](./docs/reference.md#a-status-command).
 
 `State.Next()` gives the same decision as a value, for a status command that
 says which of its own commands to run: whether an attempt is running, waiting
@@ -1766,6 +1374,9 @@ at a gate or stopping, what to do if not, and whether a rollback would start.
 resume does with each step, what a rollback undoes, and what a step can do
 through its `StepContext`.
 [docs/model.md](./docs/model.md) has the run model in one place: states, tables and what may combine.
+[docs/recipes.md](./docs/recipes.md) has steps and wrappers built on the
+library: running a command, locally or over SSH with invoke, wrapping a
+step's `Check` and `Undo`, classifying errors, and leaving a step standing.
 
 ### Observers
 
@@ -1783,20 +1394,13 @@ that might, such as a socket or a pipe, in `NewAsyncObserver`. The exception is
 a terminal view beside a `StdinApprover`: call it directly, so a gate's line is
 printed before its question.
 
-An `AsyncObserver` can be passed inline, with nothing to close. `Run`,
-`Rollback` and `Follow` wait before they return for an observer that delivers
-later, a `Flusher` such as an `AsyncObserver`, to catch up: for up to
-`DefaultFlushTimeout`, 5s, in all, which `WithFlushTimeout` changes.
-
 During a run, a panic in an observer is recovered and that observer is dropped.
-
-`NewSlogObserver(logger, SlogOptions{})` writes each event as a record to a
-program's own logger, at the event's time, with stable attributes such as
-`run`, `path`, `outcome` and `error`: failures at Error, retries and warnings
-at Warn. Output, progress and recorded values are left out unless
-`SlogOptions` asks for them; recorded values are not redacted. [Logging a run
-through slog](./docs/reference.md#logging-a-run-through-slog) has the levels
-and attributes.
+`Run`, `Rollback` and `Follow` wait a while for an `AsyncObserver` to catch up
+before they return: see
+[Observers that deliver later](./docs/reference.md#observers-that-deliver-later).
+`NewSlogObserver(logger, SlogOptions{})` writes each event to a program's own
+logger: see
+[Logging a run through slog](./docs/reference.md#logging-a-run-through-slog).
 
 ### Testing
 
@@ -1832,72 +1436,15 @@ recorded nothing; see [Testing what a step reads](docs/reference.md#testing-what
 
 `CheckIdempotent` tests the [first rule of a step](#rules-for-a-step). It
 crashes the step after every event it writes, resumes it, and fails if the
-resumed run does not pass. Give it a function that makes a fresh system, and
-one that builds the step on it. The first registers a `t.Cleanup` that checks
-the system's final state, once for each crash:
-
-```go
-func TestFile_SurvivesACrash(t *testing.T) {
-	t.Parallel()
-
-	pipelinetest.CheckIdempotent(t, func(t *testing.T) string {
-		t.Helper()
-
-		dir := t.TempDir()
-
-		// Once the resumed run has passed, the file is as it should be.
-		t.Cleanup(func() {
-			if got, _ := os.ReadFile(filepath.Join(dir, "index.html")); string(got) != "<h1>hello</h1>\n" {
-				t.Errorf("index.html holds %q", got)
-			}
-		})
-
-		return dir
-	}, func(dir string) pipeline.StepNode {
-		return pipeline.Effect("index.html", file{filepath.Join(dir, "index.html"), "<h1>hello</h1>\n"})
-	})
-}
-```
+resumed run does not pass:
+[Testing a step against crashes](./docs/reference.md#testing-a-step-against-crashes)
+tests the `file` step with it.
 
 An observer or a status command is tested against journals recorded from
-real runs and checked in under `testdata`. `ReadJournal` reads one,
-`pipeline.SplitAttempts` splits its events by attempt, `Play` gives each
-attempt's events to an observer as the run did, and `Golden` compares the
-text with `testdata/<name>.golden`. Here a run of the tool and its rollback
-are held to what the plain view showed and what `status` says:
+real runs, checked in under `testdata`, and golden files of what it makes of
+them: see [Golden files of a journal](./docs/reference.md#golden-files-of-a-journal).
 
-```go
-func TestPublish_ShowsARecordedJournal(t *testing.T) {
-	t.Parallel()
-
-	events := pipelinetest.ReadJournal(t, "testdata/site.jsonl")
-
-	// What the plain view showed of each attempt: a run, then a rollback.
-	var view bytes.Buffer
-	for _, attempt := range pipeline.SplitAttempts(events) {
-		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&view))
-	}
-
-	pipelinetest.Golden(t, "view", view.Bytes())
-
-	// What the status command says of the journal.
-	st, err := pipeline.Replay(events)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	pipelinetest.Golden(t, "status", []byte(pipeline.DescribeState(st)))
-}
-```
-
-A golden file that differs fails the test with a line diff.
-`PIPELINETEST_UPDATE=1 go test ./...` writes what the tests got instead, for
-review before it is committed. It is an environment variable, not a flag, so
-it can't clash with a test's own `-update`. Reading a journal takes no lock,
-so these tests run on every platform; see [Golden files of a
-journal](docs/reference.md#golden-files-of-a-journal).
-
-The three tests are in
+These tests, and the golden one, are in
 [examples/internal/readme/tool](./examples/internal/readme/tool/main_test.go).
 [examples/05-migrate](./examples/05-migrate/steps_test.go) tests a whole
 tool's steps the same way. The package has more helpers:
@@ -1911,22 +1458,10 @@ tool's steps the same way. The package has more helpers:
 - **`Trace`** renders a run's events as short lines, such as
   `step.finished upgrade/backup passed`, so a test can compare the sequence.
 
-A simulated crash is a journal that refuses every write after a chosen event.
-That finds the hazard that matters most, a step that changed the system with
-nothing recorded. It is not a process dying:
-
-- **The crash points are the run's writes to the journal.** A step that
-  changes the system in several stages, with nothing written between them, is
-  crashed before the first and after the last, never between two. Have it
-  `Record` what it is about to do, or make the fake system fail at that stage.
-- **A resumed run that passes has only passed.** A step that does its work
-  twice without an error passes too. That is what the final-state check is
-  for: how many times, and what is there.
-- **Nothing is killed, and no disk is involved.** The step's code runs on to
-  its next write, which fails, and the journal is in memory. A test that kills
-  a child process working on a file journal covers what these can't: this
-  module's `TestResume_AProcessKilledAroundItsEffect` is one to copy. Even
-  that is not a power cut, which leaves only what was synced.
+A simulated crash finds a step that changed the system with nothing
+recorded, but it is not a process dying:
+[What a simulated crash finds](./docs/reference.md#what-a-simulated-crash-finds)
+says what it can't find.
 
 ## Examples
 

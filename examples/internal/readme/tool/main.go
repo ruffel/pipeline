@@ -1,15 +1,14 @@
 // Command tool is the README's "A tool around it": the undoable file step,
-// with run, rollback, status and approve commands around the journal.
+// with run, rollback and status commands around the journal. It is
+// examples/01-quickstart in the shape the README builds it.
 package main
 
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io/fs"
 	"os"
-	"strings"
 
 	"github.com/ruffel/pipeline"
 )
@@ -17,7 +16,6 @@ import (
 func newPlan() (*pipeline.Plan, error) {
 	return pipeline.NewPlan("publish",
 		pipeline.Effect("style.css", file{"style.css", "h1 { color: teal }\n"}),
-		pipeline.Gate("go-live", pipeline.GateOptions{Prompt: "Publish index.html?"}),
 		pipeline.Effect("index.html", file{"index.html", "<h1>hello</h1>\n"}),
 	)
 }
@@ -30,13 +28,9 @@ func main() {
 	}
 
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: publish run [--stop-after step] | rollback | status | approve [gate]")
+		fmt.Fprintln(os.Stderr, "usage: publish run | rollback | status")
 		os.Exit(2)
 	}
-
-	flags := flag.NewFlagSet("publish "+os.Args[1], flag.ExitOnError)
-	stopAfter := flags.String("stop-after", "", "stop once this step has finished; run again to carry on")
-	_ = flags.Parse(os.Args[2:])
 
 	ctx := context.Background()
 	view := pipeline.NewPlainObserver(os.Stdout)
@@ -46,10 +40,8 @@ func main() {
 		err = rollback(ctx, plan, view)
 	case "status":
 		err = status()
-	case "approve":
-		err = approve(ctx, flags.Arg(0))
 	default:
-		err = run(ctx, plan, view, *stopAfter)
+		err = run(ctx, plan, view)
 	}
 
 	if err != nil {
@@ -92,7 +84,7 @@ func (f file) Undo(_ context.Context, sc *pipeline.StepContext) error {
 
 const journal = "site.jsonl"
 
-func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopAfter string) error {
+func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error {
 	j, err := pipeline.OpenJournal(journal)
 	if err != nil {
 		return err // ErrJournalBusy: another process is running it
@@ -103,22 +95,11 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopA
 	stopper := pipeline.NewStopper()
 	defer pipeline.HandleSignals(stopper, pipeline.SignalOptions{})()
 
-	opts := []pipeline.Option{pipeline.WithObservers(view), pipeline.WithStopper(stopper)}
-	if stopAfter != "" {
-		opts = append(opts, pipeline.WithStopAfter(stopAfter))
-	}
-
-	res, err := pipeline.Run(ctx, plan, j, opts...)
+	res, err := pipeline.Run(ctx, plan, j, pipeline.WithObservers(view), pipeline.WithStopper(stopper))
 
 	switch {
 	case err == nil:
 		return nil
-	case pipeline.StoppedAfter(res, err): // not Ctrl-C, another process, or a gate's timeout
-		fmt.Println("stopped, and nothing failed: run again to carry on")
-
-		return nil
-	case errors.Is(err, pipeline.ErrBadStopAfter):
-		return fmt.Errorf("--stop-after %s: %w", stopAfter, err) // nothing ran
 	case errors.Is(err, pipeline.ErrAlreadyComplete):
 		return errors.New("already published: roll it back, or use a new journal to publish again")
 	case errors.Is(err, pipeline.ErrRollbackUnfinished):
@@ -163,50 +144,6 @@ func status() error {
 	}
 
 	fmt.Print(pipeline.DescribeState(st)) // "nothing has run yet" for an empty journal
-
-	return nil
-}
-
-func approve(ctx context.Context, gate string) error {
-	if gate == "" {
-		st, err := pipeline.Inspect(journal)
-
-		switch {
-		case errors.Is(err, pipeline.ErrNoJournal):
-			return fmt.Errorf("no journal at %s: nothing has been published from here", journal)
-		case err != nil:
-			return err
-		}
-
-		waiting := st.WaitingGates()
-
-		switch len(waiting) {
-		case 0:
-			return errors.New("no gate is waiting for approval")
-		case 1:
-			gate = waiting[0].Path
-		default:
-			paths := make([]string, len(waiting))
-			for i, g := range waiting {
-				paths[i] = g.Path
-			}
-
-			return fmt.Errorf("%d gates are waiting: name one of %s", len(waiting), strings.Join(paths, ", "))
-		}
-	}
-
-	err := pipeline.Approve(ctx, journal, gate, "publish approve")
-
-	switch {
-	case errors.Is(err, pipeline.ErrGateNotWaiting):
-		return fmt.Errorf("%s is not waiting for approval", gate)
-	case errors.Is(err, pipeline.ErrNotRunning):
-		return fmt.Errorf("no run is waiting at %s: start one with publish run", gate)
-	case err != nil:
-		return err
-	}
-
-	fmt.Println("approved " + gate)
 
 	return nil
 }

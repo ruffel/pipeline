@@ -3,7 +3,6 @@ attempt 2  rollback  passed
 
 not-reached  publish
 not-reached  ├── style.css
-not-reached  ├── go-live
 not-reached  └── index.html
 
 next: run does again what the rollback undid
