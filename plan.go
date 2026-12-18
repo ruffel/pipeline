@@ -79,7 +79,9 @@ type node struct {
 //
 // It reports every problem it finds, each prefixed with the path of the element
 // at fault: an invalid or duplicate name, a nil step or one from [StepFuncs]
-// with no Run, a negative limit, retry count or timeout, an Observe step that
+// with no Run, a negative limit, retry count or timeout, a group with both
+// [GroupNode.CancelOnError] and [GroupNode.ContinueOnError], or with
+// CancelOnError and not [GroupNode.Parallel], an Observe step that
 // has Check or Undo, an irreversible step that has Undo or is an Observe step,
 // a step marked [StepNode.NoUndo] with no reason, or that has an Undo, is
 // irreversible or is an Observe step, a gate with a nil approver or a timeout
@@ -444,7 +446,7 @@ func (b *builder) group(parent *node, g GroupNode) *node {
 	n := b.base(parent, g.name, g.description, KindGroup, g.labels)
 	n.parallel = g.parallel
 	n.limit = g.limit
-	n.failure = g.failure
+	n.failure = b.failure(n, g)
 
 	if g.limit < 0 {
 		b.failf(n.path, "parallel limit %d is negative", g.limit)
@@ -581,6 +583,27 @@ func sourceProblem(byPath map[string]*node, n *node) string {
 		return fmt.Sprintf("may not have run when it starts: %s takes its own order from a step", fork.path)
 	default:
 		return ""
+	}
+}
+
+// failure returns g's failure policy, and reports two that undo each other,
+// or a CancelOnError that changes nothing because g is sequential.
+func (b *builder) failure(n *node, g GroupNode) FailurePolicy {
+	switch {
+	case g.cancel && g.cont:
+		b.failf(n.path, "a group has one failure policy, CancelOnError or ContinueOnError")
+
+		return FailureStop
+	case g.cancel && !g.parallel:
+		b.failf(n.path, "CancelOnError is for a Parallel group: in a sequential one, nothing else is running when a child fails")
+
+		return FailureCancel
+	case g.cancel:
+		return FailureCancel
+	case g.cont:
+		return FailureContinue
+	default:
+		return FailureStop
 	}
 }
 

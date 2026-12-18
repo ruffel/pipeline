@@ -66,8 +66,11 @@ type GroupNode struct {
 	labels      L
 	parallel    bool
 	limit       int
-	failure     FailurePolicy
-	children    []Element
+	// cancel and cont say which of CancelOnError and ContinueOnError was
+	// called, so that NewPlan can refuse both: each would undo the other.
+	cancel   bool
+	cont     bool
+	children []Element
 	// drain makes the group one unit to a graceful stop.
 	drain bool
 	// order is where the order of the group's children is recorded, if a
@@ -86,7 +89,6 @@ type GroupNode struct {
 func Group(name string, children ...Element) GroupNode {
 	return GroupNode{
 		name:     name,
-		failure:  FailureStop,
 		children: slices.Clone(children),
 	}
 }
@@ -101,17 +103,22 @@ func (g GroupNode) Parallel(limit int) GroupNode {
 }
 
 // CancelOnError cancels running children when one fails, instead of letting
-// them finish.
+// them finish. It is for a [GroupNode.Parallel] group: in a sequential one
+// nothing else is running when a child fails, so [NewPlan] refuses it there,
+// as it would change nothing. NewPlan also refuses it with
+// [GroupNode.ContinueOnError], which asks for the opposite. It may come
+// before or after Parallel in the chain of calls.
 func (g GroupNode) CancelOnError() GroupNode {
-	g.failure = FailureCancel
+	g.cancel = true
 
 	return g
 }
 
 // ContinueOnError runs every child even when some fail. The group fails at the
-// end if any child failed.
+// end if any child failed. [NewPlan] refuses it with
+// [GroupNode.CancelOnError], which asks for the opposite.
 func (g GroupNode) ContinueOnError() GroupNode {
-	g.failure = FailureContinue
+	g.cont = true
 
 	return g
 }

@@ -1150,8 +1150,10 @@ failure handler for the whole run, build it with `Group` and pass it to
 `NewPlanFromGroup`.
 
 When a child fails, a group starts nothing new and lets running children
-finish. `CancelOnError` cancels them too, and `ContinueOnError` runs every
-child and fails at the end.
+finish. In a `Parallel` group `CancelOnError` cancels them too: `NewPlan`
+refuses it on a sequential group, where nothing else is running. With
+`ContinueOnError` the group runs every child and fails at the end. A group has
+one of the two, if any.
 
 On a resume, a group that passed is skipped whole, with one exception: a group
 that holds nothing but `Observe` steps, like `prechecks`, runs again, unless a

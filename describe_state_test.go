@@ -384,7 +384,7 @@ func TestDescribeSpec_AgreesWithDescribe(t *testing.T) {
 		).DrainOnStop(),
 		pipeline.Group("hosts",
 			pipeline.Effect("host1", pipeline.StepFunc(nothing)),
-		).CancelOnError().OnFailure(pipeline.Effect("cleanup", pipeline.StepFunc(nothing))),
+		).Parallel(0).CancelOnError().OnFailure(pipeline.Effect("cleanup", pipeline.StepFunc(nothing))),
 		pipeline.Group("swap",
 			pipeline.Effect("cutover", pipeline.StepFunc(nothing)).Irreversible(),
 		).RecoverOnFailure(pipeline.Effect("revert", pipeline.StepFunc(nothing))),

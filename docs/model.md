@@ -132,14 +132,16 @@ was removed with its `Undo`, and with `ErrNothingToRollBack`.
 | ------------------------ | ----------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------- |
 | As built                 | Starts no more children, and fails                          | Starts no more children; `stopped` if none failed         | Settled if it passed, else entered  |
 | `Parallel(n)`            | Running children finish; the rest don't start               | The same                                                  | The same                            |
-| `CancelOnError()`        | Running children are cancelled too, and fail                | —                                                         | —                                   |
+| `Parallel(n).CancelOnError()` | Running children are cancelled too, and fail           | —                                                         | —                                   |
 | `ContinueOnError()`      | Every child still runs; the group fails at the end          | Starts no more children                                   | —                                   |
 | `OnFailure(step)`        | The step runs once the children have ended; the group still fails | The step does not run, even if a child failed      | Carries on from where it failed     |
 | `RecoverOnFailure(step)` | Everything in it is reset to never started, then the step runs | The same as `OnFailure`                                   | Runs from its first step            |
 | `DrainOnStop()`          | Fails at once                                               | Once started, runs to its end; then the stop takes effect | As any group                        |
 
-- **`CancelOnError` only changes a `Parallel` group**, and the cancel is the
-  group's failure, not the run's. Called with `ContinueOnError`, the last wins.
+- **`CancelOnError` only changes a `Parallel` group**, so `NewPlan` refuses it
+  on a sequential one, where nothing else is running when a child fails. The
+  cancel is the group's failure, not the run's. `NewPlan` refuses it with
+  `ContinueOnError` too: a group has one failure policy.
 - **A reset forgets** what the group's steps recorded and that they ran, so a
   rollback leaves them to the handler. The reset is recorded as the handler
   starts, whatever becomes of it.
@@ -197,19 +199,21 @@ gate fails when the last of them withdraws (`ErrGateUnreleasable`).
 
 ## What may combine
 
-`NewPlan` refuses ✗, and ! works with the special case below. The rest combine
-freely.
+`NewPlan` refuses ✗, needs ●, and ! works with the special case below. The
+rest combine freely.
 
 |                    | `OrderFrom` | `CancelOnError` | `ContinueOnError` | `OnFailure` | `RecoverOnFailure` | `DrainOnStop` | `SkipWhen` |
 | ------------------ | :---------: | :-------------: | :---------------: | :---------: | :----------------: | :-----------: | :--------: |
-| `Parallel`         | ✗           |                 |                   |             |                    | ✗             |            |
+| `Parallel`         | ✗           | ●               |                   |             |                    | ✗             |            |
 | `OrderFrom`        |             |                 |                   | !           | !                  |               |            |
-| `CancelOnError`    |             |                 | !                 |             |                    | ✗             |            |
+| `CancelOnError`    |             |                 | ✗                 |             |                    | ✗             |            |
 | `ContinueOnError`  |             |                 |                   |             |                    | ✗             |            |
 | `OnFailure`        |             |                 |                   |             | ✗                  | ✗ !           |            |
 | `RecoverOnFailure` |             |                 |                   |             |                    | ✗ !           |            |
 | `DrainOnStop`      |             |                 |                   |             |                    |               | ✗          |
 
+- **`CancelOnError` needs `Parallel`**, before or after it in the chain of
+  calls, and excludes `ContinueOnError`: a group has one failure policy.
 - **`OrderFrom` with a handler:** a group with no usable order fails without
   starting, and its own handler does not run. A reset forgets the order.
 - **A handler and `DrainOnStop`:** refused on the group and inside it. On a
