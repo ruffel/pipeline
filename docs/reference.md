@@ -205,6 +205,15 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   marked steps done, and reads that way still; to have them done again,
   roll back once more: the rollback reaches only those steps, undoes
   nothing, and passes.
+- **`NoUndo` relies on the step whose `Undo` covers it having run.** A
+  rollback calls only the `Undo` of a step whose `Run` was called. If that
+  step's `Check` found it done when it was first reached, such as an archive
+  that was already there, its `Undo` is not called, yet the rollback passes
+  and puts the `NoUndo` step back at never started, with its changes still
+  in place. Give the covering step no `Check` that can skip it, and make its
+  `Run` safe to call again instead: an `Effect` with no `Check` that passed
+  is not run again when a later attempt resumes, so it runs once, on the
+  attempt that first reaches it, and its `Undo` is always there to call.
 - A step marked `Irreversible()` is a point of no return. Once any attempt has
   called its `Run`, whether it passed, failed or was interrupted, `Rollback`
   refuses with `ErrIrreversible`, naming the step, and undoes nothing: undoing
