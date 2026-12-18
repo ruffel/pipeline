@@ -78,3 +78,18 @@ func TestWaitHealthy_WaitsOnTheRunsClock(t *testing.T) {
 		t.Errorf("asked %d times, with messages %q", a.asked, r.Messages())
 	}
 }
+
+// An error from the app ends the wait, and fails the step.
+func TestWaitHealthy_StopsOnAnError(t *testing.T) {
+	t.Parallel()
+
+	refused := errors.New("connection refused")
+	a := &app{readyAfter: 1, err: refused}
+
+	r := pipelinetest.RunStep(t, pipeline.Observe("healthy", pipeline.StepFunc(
+		func(ctx context.Context, sc *pipeline.StepContext) error { return waitHealthy(ctx, sc, a) },
+	)))
+	if !errors.Is(r.Err, refused) || a.asked != 1 {
+		t.Errorf("asked %d times, and failed with %v", a.asked, r.Err)
+	}
+}

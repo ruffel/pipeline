@@ -978,9 +978,9 @@ with `ErrGateUnreleasable`. An approver that can no longer answer, such as
 `StdinApprover` with no terminal, withdraws, and the gate waits on for the
 others. [Resume rules](./docs/reference.md#resume-rules) has the cases.
 
-On a file journal, a tool gives its operator an `approve` command. Here the publish
-tool of [A tool around it](#a-tool-around-it) waits for an approval between
-the stylesheet and the page:
+On a file journal, a tool gives its operator an `approve` command. Here the
+publish tool of [A tool around it](#a-tool-around-it) waits for an approval
+between the stylesheet and the page:
 
 ```go
 	return pipeline.NewPlan("publish",

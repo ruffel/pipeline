@@ -28,15 +28,16 @@ func (f *fleet) restart(_ context.Context, nodes []string, answered func(node st
 }
 
 // app is a stub of the app's health endpoint: it is healthy once it has been
-// asked readyAfter times.
+// asked readyAfter times, and answers with err if that is set.
 type app struct {
 	asked, readyAfter int
+	err               error
 }
 
 func (a *app) healthy(context.Context) (bool, error) {
 	a.asked++
 
-	return a.asked >= a.readyAfter, nil
+	return a.err == nil && a.asked >= a.readyAfter, a.err
 }
 
 // restartAll restarts the app on every node with one call, which answers
