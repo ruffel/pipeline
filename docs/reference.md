@@ -226,7 +226,9 @@ A timeout is timed on the run's `Clock`. Under the system clock the context
 has the timeout's deadline. Under another, such as `pipelinetest.FakeClock`,
 it ends once the clock has moved past the timeout, with
 `context.DeadlineExceeded`, and has no deadline of its own, since the clock's
-time is not the real one.
+time is not the real one. A step that waits or tells the time does it with
+its `StepContext`'s `Sleep` and `Now`, on the same clock, so that its waits
+and its timeout agree on the time and a test's clock drives both.
 
 Returning is all a cancel asks of a step. Work it started somewhere else, such
 as a job on another machine, carries on unless the step stops it, and the
@@ -311,6 +313,14 @@ The `StepContext` is the step's way into the run:
   interval is timed on the run's clock, and zero or less is a minute. It
   returns `fn`'s error unchanged, and reports nothing once it has returned. A
   panic in `fn` goes on up to the step.
+- `Now` and `Sleep(ctx, d)` tell the time and wait on the run's clock, for a
+  step that polls or waits between tries of its own. `Sleep` returns nil once
+  `d` has passed, or the cause of `ctx`'s end if `ctx` ends first, such as
+  the step's timeout; a `ctx` that is done by the time `d` has passed wins,
+  so a wait as long as the timeout times out. A `d` of zero or less does not
+  wait. Waiting with `time.Sleep` or `time.After` instead is on the real
+  clock, which a test's clock does not move. There is no `Poll`: a loop
+  around `Sleep` says how often to look, for how long, and what to report.
 - `Logger` returns a `*slog.Logger` to give a library that logs. Its records
   are the step's messages, written as `Info` and `Warn` write theirs, and as
   best-effort: Debug is dropped, Info is an `info` message, and Warn and

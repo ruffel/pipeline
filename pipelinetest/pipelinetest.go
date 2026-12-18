@@ -225,8 +225,9 @@ func matches(e pipeline.Event, p Point) bool {
 }
 
 // FakeClock is a [pipeline.Clock] that only moves when told to. Waits
-// between tries, gate timeouts and step timeouts are timed on it, so a test
-// advances past them instead of sleeping.
+// between tries, gate timeouts, step timeouts and a step's own waits with
+// [pipeline.StepContext.Sleep] are timed on it, so a test advances past them
+// instead of sleeping. [pipeline.StepContext.Now] reads it.
 //
 // A step timed on a FakeClock finds its context ends, with
 // [context.DeadlineExceeded], once the clock has been advanced past its
@@ -298,8 +299,8 @@ func (c *FakeClock) Advance(d time.Duration) {
 }
 
 // Waiters returns how many waits have not fallen due, so a test can tell
-// when a step has started its backoff. A step with a timeout has a wait
-// for it while each try, or its Undo, runs.
+// when a step has started its backoff, or a Sleep. A step with a timeout has
+// a wait for it while each try, or its Undo, runs.
 func (c *FakeClock) Waiters() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()

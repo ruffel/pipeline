@@ -782,9 +782,9 @@ no others:
 // timed reports how long a step's Run takes.
 func timed(inner pipeline.Step) pipeline.Step {
 	return pipeline.Wrap(inner, func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
-		start := time.Now()
+		start := sc.Now()
 		err := next(ctx, sc)
-		sc.Info(fmt.Sprintf("took %s", time.Since(start).Round(time.Millisecond)))
+		sc.Info(fmt.Sprintf("took %s", sc.Now().Sub(start).Round(time.Millisecond)))
 
 		return err
 	})
@@ -792,7 +792,8 @@ func timed(inner pipeline.Step) pipeline.Step {
 ```
 
 `next` is the inner step's `Run`. The wrapper decides whether to call it, and
-what to return.
+what to return. It tells the time with `sc.Now`, on the run's clock, so a
+test's fake clock times it too.
 
 `WrapWith` does the same around `Check` and `Undo` too, with a hook for each
 in `StepHooks`. A hook is called only if the inner step has that method, and
@@ -1864,8 +1865,8 @@ tool's steps the same way. The package has more helpers:
   step is recorded as running, so a test can resume the plan from there.
 - **`RunUndo`** runs a step and rolls it back, and **`CheckUndoIdempotent`**
   is `CheckIdempotent` for its `Undo`.
-- **`FakeClock`** moves time on by hand, so retry backoffs, gate timeouts and
-  step timeouts don't sleep.
+- **`FakeClock`** moves time on by hand, so retry backoffs, gate timeouts,
+  step timeouts and a step's own `Sleep` don't sleep.
 - **`Trace`** renders a run's events as short lines, such as
   `step.finished upgrade/backup passed`, so a test can compare the sequence.
 

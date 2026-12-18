@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ruffel/pipeline/internal/clockhook"
 	"github.com/ruffel/pipeline/internal/linesplit"
 )
 
@@ -105,6 +107,70 @@ func (s *StepContext) Attempt() int {
 	}
 
 	return s.r.attempt
+}
+
+// Now returns the time on the run's [Clock]: the system clock's, unless the
+// run was given another with [WithClock]. A step that times something, such
+// as how long it has polled for, reads the time here, so that it agrees with
+// its [StepNode.Timeout] and its [StepContext.Heartbeat], and a test's clock
+// is the one it reads. It reads the run's clock after the step has returned
+// too. A zero StepContext reads the system clock.
+func (s *StepContext) Now() time.Time {
+	return s.clock().Now()
+}
+
+// Sleep waits d on the run's [Clock], or until ctx is done, whichever comes
+// first. It returns nil once d has passed, and ctx's cause,
+// [context.Cause], if ctx is done first: a cancel's or a timeout's error,
+// which matches [context.Canceled] or [context.DeadlineExceeded].
+//
+// A step that waits, such as between one look at something it polls and the
+// next, waits here rather than with [time.Sleep] or [time.After], so that the
+// wait and the step's [StepNode.Timeout] are timed on the same clock. Under a
+// test's clock, such as pipelinetest.FakeClock, the wait ends once the clock
+// has been moved on by d, and never before, so a test drives it without
+// sleeping; and a timeout that falls due first ends ctx, and so the wait,
+// first. Pass Sleep the context the step was given, or one made from it.
+//
+// A ctx that is done wins: one that is done when Sleep is called, or by the
+// time d has passed, gives its cause, even if d has passed too. So a wait that
+// ends with the step's timeout returns the timeout's error, never nil. A d of
+// zero or less does not wait, and returns nil unless ctx is done.
+//
+// There is no Poll to go with it: how often to look, for how long, and what
+// to report while waiting vary too much from one step to the next, and a loop
+// around Sleep says each plainly. Sleep waits on the run's clock after the
+// step has returned too, and on the system clock for a zero StepContext.
+func (s *StepContext) Sleep(ctx context.Context, d time.Duration) error {
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+
+	if d <= 0 {
+		return nil
+	}
+
+	clock := s.clock()
+	due := clock.After(d)
+
+	select {
+	case <-ctx.Done():
+		// Nothing will receive from due: a test's clock can forget it.
+		if release := clockhook.Release; release != nil {
+			release(clock, due)
+		}
+
+		return context.Cause(ctx)
+	case <-due:
+	}
+
+	// ctx may have ended as d passed, as a timeout of the same length does
+	// under a test's clock: it wins, whichever case select picked.
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+
+	return nil
 }
 
 // Info records an informational message. It is best-effort.
@@ -385,6 +451,15 @@ func (s *StepContext) Stdout() io.Writer {
 // Stderr is [StepContext.Stdout] for standard error.
 func (s *StepContext) Stderr() io.Writer {
 	return s.writer(&s.stderr, "stderr")
+}
+
+// clock is the run's clock, or the system clock for a zero StepContext.
+func (s *StepContext) clock() Clock {
+	if s.r == nil {
+		return systemClock{}
+	}
+
+	return s.r.clock
 }
 
 // item is ItemWith, recording failed, if not nil, as the item's error.
