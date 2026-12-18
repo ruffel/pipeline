@@ -9,7 +9,8 @@ import (
 )
 
 // The first attempt applies the states and fails after finalise. The resume
-// leaves the highstate standing, records it as passed, and finishes.
+// leaves the highstate standing, records it as done, without calling its
+// Run, and finishes.
 func TestStanding_AResumeLeavesTheHighstateStanding(t *testing.T) {
 	t.Parallel()
 
@@ -39,26 +40,18 @@ func TestStanding_AResumeLeavesTheHighstateStanding(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := st.Element("upgrade/highstate").Status; got != pipeline.StatusPassed {
-		t.Errorf("the highstate is %s on the resume, not passed", got)
+	if el := st.Element("upgrade/highstate"); el.Status != pipeline.StatusSkipped ||
+		el.Reason != pipeline.ReasonDone || !el.Done || !el.RunCalled {
+		t.Errorf("the highstate is %+v on the resume, not done, with the first attempt's Run called", el)
 	}
 
 	if got, _ := st.Value("upgrade/highstate", "standing-since"); string(got) != "2" {
 		t.Errorf("standing-since is %s, not attempt 2", got)
 	}
 
-	events, err := j.Events()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	said := false
-
-	for _, e := range events {
-		if e.Kind == pipeline.EventMessage && e.Path == "upgrade/highstate" &&
-			e.Message == "left standing: finalise has begun, and the states name the version it archives" {
-			said = true
-		}
+	said, ran := stand11Second(t, j, "upgrade/highstate")
+	if ran {
+		t.Error("the resume called the highstate's Run")
 	}
 
 	if !said {

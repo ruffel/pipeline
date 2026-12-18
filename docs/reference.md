@@ -663,26 +663,39 @@ and fails, or does harm, once it has. A resume after a failure past
 steps. A wrapper can do it for an `Ensure` or `Effect` step:
 
 ```go
-// standing wraps inner so that, once stands says so, it does not run:
-// its Check is not called, and its Run says why, records the attempt it
-// first stood in, and returns nil, so the step passes with its earlier work
-// left as it is. Until then, inner runs as it is. An error from stands fails
-// the step, which then does nothing.
+// standing wraps inner so that, once stands says so, it does not run. Its
+// Check says why, records the attempt it first stood in, and finds the work
+// done, so the step is recorded as done with its earlier work left as it
+// is: its Run is not called, and whether an earlier attempt called it stays
+// as that attempt left it. Until then, inner runs as it is. An error from
+// stands fails the step, which then does nothing.
+//
+// WrapWith adds no Check, so a step without one is left standing by its Run
+// instead, which does the same and returns nil: the step passes, and its
+// Run counts as called.
 func standing(inner pipeline.Step, stands func(sc *pipeline.StepContext) (why string, ok bool, err error)) pipeline.Step {
+	stand := func(sc *pipeline.StepContext, why string) error {
+		sc.Info("left standing: " + why)
+
+		_, err := sc.RecordOnce("standing-since", sc.Attempt())
+
+		return err
+	}
+
 	return pipeline.WrapWith(inner, pipeline.StepHooks{
 		Check: func(ctx context.Context, sc *pipeline.StepContext,
 			next func(context.Context, *pipeline.StepContext) (bool, error),
 		) (bool, error) {
-			_, ok, err := stands(sc)
+			why, ok, err := stands(sc)
 			if err != nil {
 				return false, err
 			}
 
-			if ok {
-				return false, nil // Not done, so Run is called, and says why.
+			if !ok {
+				return next(ctx, sc)
 			}
 
-			return next(ctx, sc)
+			return true, stand(sc, why) // Done, so Run is not called.
 		},
 		Run: func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
 			why, ok, err := stands(sc)
@@ -694,11 +707,7 @@ func standing(inner pipeline.Step, stands func(sc *pipeline.StepContext) (why st
 				return next(ctx, sc)
 			}
 
-			sc.Info("left standing: " + why)
-
-			_, err = sc.RecordOnce("standing-since", sc.Attempt())
-
-			return err
+			return stand(sc, why)
 		},
 	})
 }
@@ -726,8 +735,9 @@ func newPlan(n *node) (*pipeline.Plan, error) {
 
 The first attempt applies the states, finalises and fails to verify. The
 resume finds `finalise` reached, writes `left standing: finalise has begun,
-…` at `upgrade/highstate`, records `standing-since` as 2, and passes the step
-without calling its `Check` or `Run`.
+…` at `upgrade/highstate`, records `standing-since` as 2, and records the
+step as `skipped`, with reason `done`, without calling the highstate's
+`Check` or its `Run`.
 
 - **`Prior` reads nothing in a forced attempt**, so under `Force` the
   condition above lets the step run. Key it on a value the later step
@@ -751,26 +761,43 @@ without calling its `Check` or `Run`.
 
   A value is recorded when the step records it, not when it starts, so
   record it before the work it stands for.
-- **The step is `passed`, not `skipped`.** Its earlier work stands, and the
-  step says so: `Done` is set, as for any step that passed. The message is
+- **The step is done, not run.** The wrapper's `Check` finds it done, as a
+  `Check` that finds the work already in place does: the step is
+  `skipped`, with reason `done`, or `passed`, with reason `recovered`, when
+  an earlier attempt called its `Run` and did not finish it. `Done` is set,
+  and `Run` is not called, so the attempt writes no `step.running` and
+  `RunCalled` stays as the earlier attempts left it. A rollback calls the
+  step's `Undo` only if one of them called its `Run`, and an `Irreversible`
+  step passes its point of no return only then: a step whose `Check` found
+  its work in place, and that later stood, is left alone. The message is
   best-effort, as every message is; `standing-since` is durable, for a
   status command to read with `State.Value`.
+- **A step without a `Check` stands in its `Run`.** `WrapWith` adds no
+  method the inner step hasn't got, so the `Check` hook is never called for
+  it, and the `Run` hook leaves it standing instead: the step is `passed`,
+  and its `Run` counts as called. A rollback reaches it and calls its
+  `Undo`, and an `Irreversible` step passes its point of no return. That is
+  right when an earlier attempt ran it, which is the only way an earlier
+  attempt can have finished a step with no `Check`. Where the step might first be reached after the
+  later one has started, such as one a change of plan added, give it a
+  `Check`. On an `Ensure` step, which is run on every attempt anyway, one
+  that always returns false changes nothing but what `Describe` shows; on
+  an `Effect` step it must find the work done, as an `Effect` step with a
+  `Check` is checked again, not trusted, once an earlier attempt finished
+  it. Or have the condition also ask `sc.Prior(sc.Path()).RunCalled`.
 
 What it does not give, against `SkipWhen`:
 
-- **No reason.** The journal records the step as passed, with no reason
-  `condition`, and `DescribeState` shows it as passed. Only the message and
-  the recorded value say it stood.
+- **No reason of its own.** The journal records the step as done, with
+  reason `done`, not `condition`, as if its `Check` had found the work in
+  place, and `DescribeState` shows it so. Only the message and the recorded
+  value say it stood.
 - **No mark in `Describe`**, which shows no `conditional` against the step,
   and none in the journal's plan, which has no `skipWhen` for it. Nothing
   before the run says the step can stand.
-- **The step starts.** It has a `step.started`, its `Timeout` and `Tries`,
-  and its `Run` counts as called. A rollback reaches it and calls its
-  `Undo`, and an `Irreversible` step passes its point of no return. That is
-  right when an earlier attempt did the work, which is what the condition
-  usually means. Where the step might first be reached after the later one
-  has started, such as one a change of plan added, have the condition also
-  ask `sc.Prior(sc.Path()).RunCalled`.
+- **The step starts.** It has a `step.started`, and its `Timeout` and
+  `Tries` apply to the `Check` that asks the condition, which `SkipWhen`
+  asks before the step starts.
 
 Prefer `SkipWhen` wherever it is allowed: on an `Observe` step, and on a
 group of nothing but those. There, the journal, `Describe` and
@@ -778,7 +805,7 @@ group of nothing but those. There, the journal, `Describe` and
 `Done` left as it was. The wrapper is for an `Ensure` or `Effect` step, which
 `SkipWhen` refuses because a skipped change would be left undone with
 nothing to say so: the wrapper says so, in a message and a recorded value,
-and the step passes on the tool's word that its earlier work stands.
+and the step is done on the tool's word that its earlier work stands.
 
 The code is compiled and tested in
 [examples/internal/readme/standing](../examples/internal/readme/standing).
