@@ -210,6 +210,34 @@ func Replay(events []Event) (*State, error) {
 	return s, nil
 }
 
+// SplitAttempts splits events into one slice for each attempt, by their
+// [Event.Run], in the order the attempts first appear. A rollback is an
+// attempt of its own. The events keep their order within each.
+// [State.Attempts] says how each attempt ended; SplitAttempts gives what
+// each one wrote, for a status command that shows an attempt's events.
+//
+// A run gives its observers one attempt's events: give each attempt to a
+// fresh observer to see what that attempt showed.
+func SplitAttempts(events []Event) [][]Event {
+	var attempts [][]Event
+
+	index := map[string]int{}
+
+	for _, e := range events {
+		i, ok := index[e.Run]
+		if !ok {
+			i = len(attempts)
+			index[e.Run] = i
+
+			attempts = append(attempts, nil)
+		}
+
+		attempts[i] = append(attempts[i], e)
+	}
+
+	return attempts
+}
+
 func newState() *State {
 	return &State{
 		elements: map[string]ElementState{},

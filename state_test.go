@@ -52,6 +52,24 @@ func runFinished(run string, o pipeline.Outcome) pipeline.Event {
 	return pipeline.Event{Kind: pipeline.EventRunFinished, Run: run, Outcome: o}
 }
 
+func TestSplitAttempts_GroupsEventsByRunInTheOrderRunsAppear(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, pipeline.SplitAttempts(nil))
+
+	ev := func(seq int64, run string) pipeline.Event {
+		return pipeline.Event{Seq: seq, Run: run}
+	}
+
+	events := []pipeline.Event{ev(1, "b"), ev(2, "b"), ev(3, "a"), ev(4, "c"), ev(5, "a")}
+
+	assert.Equal(t, [][]pipeline.Event{
+		{ev(1, "b"), ev(2, "b")},
+		{ev(3, "a"), ev(5, "a")},
+		{ev(4, "c")},
+	}, pipeline.SplitAttempts(events))
+}
+
 func TestReplay_EmptyJournal(t *testing.T) {
 	t.Parallel()
 

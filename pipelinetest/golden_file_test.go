@@ -84,7 +84,7 @@ func TestGolden_ARecordedRunReplaysAsItRan(t *testing.T) {
 
 	var replayed bytes.Buffer
 
-	for _, attempt := range pipelinetest.Attempts(events) {
+	for _, attempt := range pipeline.SplitAttempts(events) {
 		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&replayed))
 	}
 

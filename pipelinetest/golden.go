@@ -43,32 +43,6 @@ func ReadJournal(tb testing.TB, path string) []pipeline.Event {
 	return events
 }
 
-// Attempts splits events into one slice for each attempt, by their
-// [pipeline.Event.Run], in the order the attempts first appear. A rollback
-// is an attempt of its own. The events keep their order within each.
-//
-// An observer is given one attempt's events by the run that writes them:
-// give each attempt to a fresh observer with [Play] to see what it showed.
-func Attempts(events []pipeline.Event) [][]pipeline.Event {
-	var attempts [][]pipeline.Event
-
-	index := map[string]int{}
-
-	for _, e := range events {
-		i, ok := index[e.Run]
-		if !ok {
-			i = len(attempts)
-			index[e.Run] = i
-
-			attempts = append(attempts, nil)
-		}
-
-		attempts[i] = append(attempts[i], e)
-	}
-
-	return attempts
-}
-
 // Play delivers events to the observers in order, each event to every
 // observer before the next, as a run delivers them, with the test's
 // context. It then waits for each observer that is a [pipeline.Flusher],

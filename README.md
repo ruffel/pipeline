@@ -1616,7 +1616,8 @@ Any process can read the journal while a run writes it:
 - **`Follow`** delivers its events to observers as they are written, like
   `tail -f`. A viewer sees exactly what the runner's own observers saw. It
   returns the `State` as it read it, so a viewer can exit with the run's
-  outcome. A viewer that joins late can skip the old output: see
+  outcome. A viewer that joins late can skip the old output, and a launcher
+  that starts a run elsewhere can follow that one attempt by its run ID: see
   [Following a run](./docs/reference.md#following-a-run).
 - **`Inspect`** replays it into a `State`: every attempt, and where each
   element stands.
@@ -1626,8 +1627,8 @@ When there is no journal file at the path, `Inspect`, `ReadEvents` and
 too, while a journal that exists and is empty, as `OpenJournal` leaves one,
 is an empty `State` with no attempts. `OpenExistingJournal`, for a writer
 that has nothing to do without a journal, returns such an error too, and
-creates nothing. `Follow` with `KeepFollowing` waits
-for the journal to appear instead. `Approve` and `RequestStop` return
+creates nothing. `Follow` with `KeepFollowing` or `Run` waits for the
+journal to appear instead. `Approve` and `RequestStop` return
 `ErrNotRunning` either way, matching `ErrNoJournal` too when there is no
 journal.
 
@@ -1820,11 +1821,11 @@ func TestFile_SurvivesACrash(t *testing.T) {
 ```
 
 An observer or a status command is tested against journals recorded from
-real runs and checked in under `testdata`. `ReadJournal` reads one, `Attempts`
-splits its events by attempt, `Play` gives each attempt's events to an
-observer as the run did, and `Golden` compares the text with
-`testdata/<name>.golden`. Here a run of the tool and its rollback are held to
-what the plain view showed and what `status` says:
+real runs and checked in under `testdata`. `ReadJournal` reads one,
+`pipeline.SplitAttempts` splits its events by attempt, `Play` gives each
+attempt's events to an observer as the run did, and `Golden` compares the
+text with `testdata/<name>.golden`. Here a run of the tool and its rollback
+are held to what the plain view showed and what `status` says:
 
 ```go
 func TestPublish_ShowsARecordedJournal(t *testing.T) {
@@ -1834,7 +1835,7 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 
 	// What the plain view showed of each attempt: a run, then a rollback.
 	var view bytes.Buffer
-	for _, attempt := range pipelinetest.Attempts(events) {
+	for _, attempt := range pipeline.SplitAttempts(events) {
 		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&view))
 	}
 

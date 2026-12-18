@@ -60,7 +60,7 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 
 	// What the plain view showed of each attempt: a run, then a rollback.
 	var view bytes.Buffer
-	for _, attempt := range pipelinetest.Attempts(events) {
+	for _, attempt := range pipeline.SplitAttempts(events) {
 		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&view))
 	}
 

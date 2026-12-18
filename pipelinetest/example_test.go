@@ -73,7 +73,7 @@ func ExamplePlay() {
 	var t exampleT // In a test, the test's *testing.T.
 
 	events := pipelinetest.ReadJournal(t, "testdata/deploy.jsonl")
-	attempts := pipelinetest.Attempts(events)
+	attempts := pipeline.SplitAttempts(events)
 	fmt.Println(len(attempts), "attempts")
 
 	pipelinetest.Play(t, attempts[1], pipeline.NewPlainObserver(os.Stdout))
