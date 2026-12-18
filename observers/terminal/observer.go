@@ -209,6 +209,10 @@ func (o *Observer) OnEvent(_ context.Context, e pipeline.Event) {
 	o.warned(e)
 	o.track(e)
 
+	// This module builds against the released core, so a kind that a newer
+	// core adds is drawn only once it requires that core: until then, the
+	// view passes over it.
+	//exhaustive:ignore
 	switch e.Kind {
 	case pipeline.EventRunStarted, pipeline.EventPlanChanged:
 		o.runStarted(e)
@@ -696,6 +700,9 @@ func (o *Observer) item(e pipeline.Event) {
 
 	var icon string
 
+	// An item event carries a result. A status that a newer core adds, such
+	// as one for a target named before its result, gets the default.
+	//exhaustive:ignore
 	switch e.ItemStatus {
 	case pipeline.ItemPassed:
 		icon = o.color(o.p.SuccessIcon, o.p.Success)
