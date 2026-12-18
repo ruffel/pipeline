@@ -210,7 +210,7 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, stopAf
 		budget:        cfg.outputBudget,
 	}
 
-	res, err := r.run(runCtx, cfg.labels, cfg.data)
+	res, err := r.run(runCtx, cfg.data)
 
 	// Every error leaves redacted, not only step failures: a cancel's cause
 	// or a journal failure can carry a secret too.
@@ -300,7 +300,7 @@ type runner struct {
 	recorded recorded
 }
 
-func (r *runner) run(ctx context.Context, labels L, given any) (*Result, error) {
+func (r *runner) run(ctx context.Context, given any) (*Result, error) {
 	// Data that can't be recorded is refused before the attempt starts.
 	data, err := runData(given)
 	if err != nil {
@@ -319,7 +319,7 @@ func (r *runner) run(ctx context.Context, labels L, given any) (*Result, error) 
 
 	err = r.emit(Event{
 		Kind: EventRunStarted, Path: r.plan.root.path, Attempt: r.attempt,
-		Plan: &spec, Fingerprint: r.plan.Fingerprint(), Labels: labels,
+		Plan: &spec, Fingerprint: r.plan.Fingerprint(),
 		Inputs: r.inputs.encoded, InputsDigest: r.inputs.digest, InputsChanged: r.inputsChanged,
 		Forced: r.forced, Rollback: r.rollingBack, Resumes: resumeInfo(r.prev, r.forced),
 		PID: os.Getpid(), Host: hostname(), Data: data,

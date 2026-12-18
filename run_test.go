@@ -167,7 +167,7 @@ func TestRun_SequentialStepsInOrder(t *testing.T) {
 	}
 
 	plan := mustPlan(t, step("a"), pipeline.Group("g", step("b"), step("c")), step("d"))
-	out := runPlan(t, t.Context(), plan, pipeline.WithRunLabels(pipeline.L{"operation": "u-42"}))
+	out := runPlan(t, t.Context(), plan)
 
 	require.NoError(t, out.err)
 	assert.Equal(t, []string{"a", "b", "c", "d"}, order)
@@ -187,7 +187,6 @@ func TestRun_SequentialStepsInOrder(t *testing.T) {
 	first, last := out.events[0], out.events[len(out.events)-1]
 	assert.Equal(t, pipeline.EventRunStarted, first.Kind)
 	assert.Equal(t, plan.Fingerprint(), first.Fingerprint)
-	assert.Equal(t, pipeline.L{"operation": "u-42"}, first.Labels)
 	require.NotNil(t, first.Plan)
 	assert.Equal(t, plan.Spec(), *first.Plan)
 	assert.Equal(t, pipeline.EventRunFinished, last.Kind)

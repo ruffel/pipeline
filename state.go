@@ -34,11 +34,6 @@ type State struct {
 	// Plan is the plan of the latest attempt.
 	Plan        *NodeSpec
 	Fingerprint string
-	// Labels are the run labels of the latest attempt.
-	//
-	// Deprecated: Use [WithRunData] in place of [WithRunLabels], and read
-	// each attempt's data from [AttemptState.Data].
-	Labels L
 	// Inputs is what the latest attempt was given with WithInputs, encoded,
 	// with every Secret left out. InputsDigest identifies it.
 	Inputs       json.RawMessage
@@ -695,7 +690,6 @@ func (s *State) applyAttempt(e Event) {
 		}
 
 		s.replan(e.Plan, e.Fingerprint)
-		s.Labels = e.Labels
 		s.Inputs, s.InputsDigest = e.Inputs, e.InputsDigest
 		s.Attempts = append(s.Attempts, AttemptState{
 			Run: e.Run, Attempt: e.Attempt, Started: e.TS, Rollback: e.Rollback, Forced: e.Forced,

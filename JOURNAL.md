@@ -38,7 +38,7 @@ one can't be written. The rest are best-effort: a crash can lose the last few.
 
 | `kind`           | Durable | About        | Its fields                                                                                                                         |
 | ---------------- | ------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `run.started`    | yes     | the root     | `attempt`, `plan`, `fingerprint`, `labels`, `inputs`, `inputsDigest`, `inputsChanged`, `forced`, `rollback`, `resumes`, `pid`, `host`, `data` |
+| `run.started`    | yes     | the root     | `attempt`, `plan`, `fingerprint`, `inputs`, `inputsDigest`, `inputsChanged`, `forced`, `rollback`, `resumes`, `pid`, `host`, `data` |
 | `run.finished`   | yes     | the root     | `outcome`, `error`, `ms`                                                                                                           |
 | `group.started`  | yes     | a group      | `order`                                                                                                                            |
 | `group.finished` | yes     | a group      | `outcome`, `reason`, `error`, `ms`                                                                                                 |
@@ -72,7 +72,9 @@ What each one means:
   JSON of the tool's own about this attempt, for a viewer to use before any
   step has reported. It is each attempt's own, and a later one need not
   repeat it. `resumes` is the attempt before, when that one did not pass: see
-  [Resuming](#resuming).
+  [Resuming](#resuming). A `run.started` may also have `labels`, the run's
+  labels: written by releases before v0.10.0, which had `WithRunLabels`;
+  ignored.
 - **`run.finished`** closes it. An attempt with no `run.finished` is still
   running, or its process died.
 - **`group.started`** has an `order` for a group whose node has `orderFrom`:
