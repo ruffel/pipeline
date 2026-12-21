@@ -1489,10 +1489,10 @@ its own directory, and says at the top of its `main.go` what to try.
 
 ## Stability
 
-pipeline is pre-1.0: until v1.0.0, a minor release can change the API, and
-[UPGRADING.md](./UPGRADING.md) says what to do about each change. From v1.0.0
-it follows [semantic versioning](https://semver.org), and makes the promises
-below. Those about the journal hold already.
+pipeline follows [semantic versioning](https://semver.org) from v1.0.0, and
+makes the promises below. [UPGRADING.md](./UPGRADING.md) says what to do
+about each change a release makes that a working tool can see, and what
+changed before v1.0.0, when a minor release could change the API.
 
 ### The API
 

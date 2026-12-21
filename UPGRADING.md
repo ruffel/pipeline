@@ -3,6 +3,15 @@
 What each release changes for a tool built on the one before, newest first.
 [Stability](./README.md#stability) says what is kept between releases.
 
+## Upgrading from v0.11.0
+
+v1.0.0 is v0.11.0 with the promises of the README's
+[Stability](./README.md#stability) section in force. It changes no API and
+no behaviour, and the journal is the same: a tool built on v0.11.0 needs
+only the new version, of both modules. From here a release keeps code built
+on any v1 release compiling and meaning the same, and CI fails a change to
+the API that would not.
+
 ## Upgrading from v0.10.0
 
 v0.11.0 is the candidate for v1.0. It removes and renames nothing, so code
