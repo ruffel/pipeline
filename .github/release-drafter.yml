@@ -22,11 +22,14 @@ categories:
     when:
       labels: ['skip-changelog']
 
-  # A breaking change raises the minor, not the major. Before v1.0 a minor
-  # release is where a change callers have to act on goes, as the README's
-  # Stability section says, so no category says "major". semver-increment
-  # is left out wherever it would say "patch", which is its default, so the
-  # two that raise the version stand out.
+  # A change a working tool has to act on raises the minor, not the major.
+  # From v1.0.0 an incompatible API change fails CI's API Compatibility
+  # check, so what the `breaking` label marks is a change the README's
+  # Stability section allows in a minor release, such as a fix that changes
+  # behaviour; UPGRADING.md says what to do about it. A new major version
+  # needs a new module path, which no tag can give, so no category says
+  # "major". semver-increment is left out wherever it would say "patch",
+  # which is its default, so the two that raise the version stand out.
   - title: 'Breaking changes'
     when:
       labels: ['breaking']

@@ -27,10 +27,10 @@ fi
 
 title=${1?usage: pr-label.sh <pull request title> | pr-label.sh --all}
 
-# The breaking marker raises the minor: before v1.0 a minor release is
-# where a change callers have to act on goes, as the README's Stability
-# section says. Any type may carry it: "fix(core)!:" as readily as
-# "feat!:".
+# The breaking marker, for a change a working tool has to act on, raises
+# the minor. From v1.0.0 such a change is one the README's Stability
+# section allows in a minor release, as an incompatible API change fails
+# CI. Any type may carry it: "fix(core)!:" as readily as "feat!:".
 if [[ $title =~ ^[[:alnum:]]+(\(.+\))?!: ]]; then
 	echo breaking
 fi

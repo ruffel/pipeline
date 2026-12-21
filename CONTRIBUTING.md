@@ -79,19 +79,21 @@ a released core with `just terminal-require vX.Y.Z`.
     `chore`.
   - Scopes in use: `core`, `terminal`, `examples`, `ci`, `deps`, `release`,
     or none for a change across the repo.
-  - Add `!` after the scope, as in `feat(core)!:`, for a change a working
-    tool has to act on.
+  - Add `!` after the scope, as in `fix(core)!:`, for a change a working
+    tool has to act on, such as a fix that changes what a tool sees. It
+    needs a note in UPGRADING.md.
     The API Compatibility check lists what a pull request changes in each
-    module's exported API in its job summary, and flags an incompatible
-    change, which needs the `!` too. Once a module's latest release is
-    v1.0.0 or later, an incompatible change fails the check instead: keep
-    the old API working, or make the change under a new major version's
-    module path, such as `/v2`.
+    module's exported API in its job summary. From v1.0.0 an incompatible
+    change fails it: keep the old API working beside the new, or make the
+    change under a new major version's module path, such as `/v2`. So a
+    `!` marks only the changes the README's Stability section allows in a
+    minor release.
 - Add tests for behaviour changes; event-sequence assertions preferred.
 - The title is the changelog entry. A workflow labels each pull request
   from its title (`.github/pr-label.sh`), and the labels decide its section
   in the draft release and whether the next release is a minor or a patch:
-  `feat`, or `!` after the scope, raises the minor. Retitling a pull
+  `feat`, or `!` after the scope, raises the minor; anything else, the
+  patch. Retitling a pull
   request relabels it. A title with no Conventional Commit type gets no
   label, and falls outside every section.
 

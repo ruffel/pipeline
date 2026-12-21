@@ -9,7 +9,7 @@ This repository holds two modules:
 They are released together and share a version number. What a release may
 change is in the README, under Stability. From v1.0.0 the API Compatibility
 check in CI fails a pull request that changes either module's API
-incompatibly; before it, the check only flags the change.
+incompatibly; before it, the check only flagged the change.
 
 ## Cutting a release
 
@@ -22,7 +22,8 @@ gh workflow run release.yaml --ref main -f version=v0.7.0
 ```
 
 The draft release, which Release Drafter keeps current as pull requests
-merge, names the version to use: `gh release list` shows it. When the dry
+merge, names the version to use: `gh release list` shows it. It never
+names a new major version, so v1.0.0 was chosen by hand. When the dry
 run passes, cut the release:
 
 ```bash
