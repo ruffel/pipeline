@@ -27,8 +27,8 @@ github.com/pkg/sftp v1.13.13/go.mod h1:uNkH9roSXglNJqM+glJJi+TQXQUm0fXFWqCFmT8hs
 github.com/rivo/uniseg v0.2.0/go.mod h1:J6wj4VEh+S6ZtnVlnTBMWIodfgj8LQOQFoIToxlJtxc=
 github.com/rivo/uniseg v0.4.7 h1:WUdvkW8uEhrYfLC4ZzdpI2ztxP1I582+49Oc5Mq64VQ=
 github.com/rivo/uniseg v0.4.7/go.mod h1:FN3SvrM+Zdj16jyLfmOkMNblXMcoc8DfTHruCPUcx88=
-github.com/ruffel/invoke v1.6.0 h1:Hq0/coNcMoTCrYS9aHCnq0NpPSxlytRl0eHNX2fpoP4=
-github.com/ruffel/invoke v1.6.0/go.mod h1:/L8dO9vFIyWipCv3zHGNxt2N0L1UGns9jjoIEitTV8Q=
+github.com/ruffel/invoke v1.8.0 h1:cldw/48mwMhgF+rxwZuPgTyYoP3i+eecMokSYHnPyPY=
+github.com/ruffel/invoke v1.8.0/go.mod h1:/L8dO9vFIyWipCv3zHGNxt2N0L1UGns9jjoIEitTV8Q=
 github.com/skeema/knownhosts v1.3.3 h1:tiFvsjIW+xqP5cqVsod7atn/xm57OY6v9KwxB1xWUyA=
 github.com/skeema/knownhosts v1.3.3/go.mod h1:2y0ntYxeqSNxOw5pfqSVDcRyBt2FqfxhzNDPoKz/ifQ=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
