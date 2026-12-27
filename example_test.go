@@ -166,48 +166,6 @@ func ExampleRollback() {
 	// files left: 1
 }
 
-// Record stores a value in the journal, and Recorded reads it by the path of
-// the step that stored it.
-func ExampleStepContext_Record() {
-	backup := func(_ context.Context, sc *pipeline.StepContext) error {
-		return sc.Record("archive", "/var/backups/upgrade.tar")
-	}
-
-	restore := func(_ context.Context, sc *pipeline.StepContext) error {
-		var archive string
-
-		found, err := sc.Recorded("upgrade/backup", "archive", &archive)
-		if err != nil || !found {
-			return fmt.Errorf("no backup was recorded: %w", err)
-		}
-
-		sc.Info("restoring from " + archive)
-
-		return nil
-	}
-
-	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.Effect("backup", pipeline.StepFunc(backup)),
-		pipeline.Effect("restore", pipeline.StepFunc(restore)),
-	)
-	if err != nil {
-		fmt.Println(err)
-
-		return
-	}
-
-	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(), shown()...)
-	fmt.Println("error:", err)
-
-	// Output:
-	// ▶ upgrade
-	//   ✓ backup
-	//     │ restore: [INFO] restoring from /var/backups/upgrade.tar
-	//   ✓ restore
-	// ✓ upgrade passed
-	// error: <nil>
-}
-
 // Describe prints a plan before anything runs: its groups, each step's kind,
 // and what each step can check and undo.
 func ExampleDescribe() {
@@ -494,63 +452,5 @@ func ExampleStepFunc() {
 	//   ✓ migrate
 	//   ✓ health
 	// ✓ deploy passed
-	// error: <nil>
-}
-
-// Load reads what the step itself recorded, here on the attempt after one
-// that failed part-way, so the step carries on from where it got to.
-func ExampleStepContext_Load() {
-	failOnce := true
-
-	copyFiles := func(_ context.Context, sc *pipeline.StepContext) error {
-		var done int
-
-		if _, err := sc.Load("copied", &done); err != nil {
-			return err
-		}
-
-		for i := done; i < 3; i++ {
-			sc.Info(fmt.Sprintf("copying file %d", i))
-
-			if err := sc.Record("copied", i+1); err != nil {
-				return err
-			}
-
-			if failOnce && i == 1 {
-				failOnce = false
-
-				return errors.New("disk full")
-			}
-		}
-
-		return nil
-	}
-
-	plan, err := pipeline.NewPlan("sync", pipeline.Effect("copy", pipeline.StepFunc(copyFiles)))
-	if err != nil {
-		fmt.Println(err)
-
-		return
-	}
-
-	j := pipeline.MemoryJournal()
-
-	for range 2 {
-		_, err = pipeline.Run(context.Background(), plan, j, shown()...)
-		fmt.Println("error:", err)
-	}
-
-	// Output:
-	// ▶ sync
-	//     │ copy: [INFO] copying file 0
-	//     │ copy: [INFO] copying file 1
-	//   ✗ copy — disk full
-	// ✗ sync failed — sync/copy: disk full
-	// error: sync/copy: disk full
-	// ▶ sync
-	//   ↻ resuming after attempt 1, which failed
-	//     │ copy: [INFO] copying file 2
-	//   ✓ copy
-	// ✓ sync passed
 	// error: <nil>
 }

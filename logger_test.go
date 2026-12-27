@@ -200,7 +200,7 @@ func TestLogger_RedactsInputSecretsInMessagesKeysAndValues(t *testing.T) {
 	}
 
 	out, got := logged(t, func(sc *pipeline.StepContext) {
-		s, ok := sc.Inputs().(loggerSecrets)
+		s, ok := pipeline.InputsOf[loggerSecrets](sc)
 		if !ok {
 			return
 		}

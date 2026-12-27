@@ -67,7 +67,7 @@ func ExampleRecord() {
 		return
 	}
 
-	path, found, err := archive.FromState(state)
+	path, found, err := archive.Load(state)
 	fmt.Println(path, found, err)
 	fmt.Println(refused)
 

@@ -501,6 +501,10 @@ and fails, or does harm, once it has. A resume after a failure past
 steps. A wrapper can do it for an `Ensure` or `Effect` step:
 
 ```go
+// standingSince is the attempt a step was first left standing in. It has no
+// Step, so each step that stands has its own.
+var standingSince = pipeline.Record[int]{Key: "standing-since"}
+
 // standing wraps inner so that, once stands says so, it does not run. Its
 // Check says why, records the attempt it first stood in, and finds the work
 // done, so the step is recorded as done with its earlier work left as it
@@ -515,7 +519,7 @@ func standing(inner pipeline.Step, stands func(sc *pipeline.StepContext) (why st
 	stand := func(sc *pipeline.StepContext, why string) error {
 		sc.Info("left standing: " + why)
 
-		_, err := sc.RecordOnce("standing-since", sc.Attempt())
+		_, err := standingSince.StoreOnce(sc, sc.Attempt())
 
 		return err
 	}
@@ -583,12 +587,13 @@ step as `skipped`, with reason `done`, without calling the highstate's
   undoes the later step forgets with it:
 
   ```go
+  // archived is the version that finalise archived.
+  var archived = pipeline.Record[string]{Step: "upgrade/finalise", Key: "archived"}
+
   // archivedBefore leaves a step standing once finalise has recorded the
   // version it archived, in any attempt, a forced one included.
   func archivedBefore(sc *pipeline.StepContext) (string, bool, error) {
-  	var version string
-
-  	ok, err := sc.Recorded("upgrade/finalise", "archived", &version)
+  	version, ok, err := archived.Load(sc)
   	if err != nil || !ok {
   		return "", false, err
   	}

@@ -255,9 +255,8 @@ type OrderSource struct {
 // last.
 //
 // The children are the plan's, as for any group: which they are does not
-// change. path names a step, and key the value it records with
-// [StepContext.Record]: a list of the children's names, each of them once.
-// The group runs them in that order.
+// change. order is a list of the children's names, each of them once, that
+// the step it names records. The group runs them in that order.
 //
 // The step has to have run by the time the group starts. So it comes before
 // the group in the plan, and the group that holds them both runs its side
@@ -293,8 +292,8 @@ type OrderSource struct {
 // in an order one has settled, is written as schema version 3, so that a
 // program built before the option existed refuses the journal, and does not
 // resume it in the plan's own order.
-func (g GroupNode) OrderFrom(path, key string) GroupNode {
-	g.order = &OrderSource{Path: path, Key: key}
+func (g GroupNode) OrderFrom(order Record[[]string]) GroupNode {
+	g.order = &OrderSource{Path: order.Step, Key: order.Key}
 
 	return g
 }

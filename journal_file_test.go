@@ -60,7 +60,7 @@ func TestOpenJournal_WhatIsWrittenIsWhatIsReadBack(t *testing.T) {
 		pipeline.Effect("a", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 			s.Info(big) // far longer than any fixed-size line reader would take
 
-			return s.Record("dir", "/var/backups/42")
+			return putValue(s, "dir", "/var/backups/42")
 		})),
 		pipeline.Effect("b", fail("boom")),
 	))
@@ -296,7 +296,7 @@ func TestOpenJournal_KilledWriterChild(t *testing.T) {
 	_, _ = pipeline.Run(context.Background(), mustPlan(t,
 		pipeline.Effect("done", ok()),
 		pipeline.Effect("interrupted", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
-			if err := s.Record("previous-version", "8.1.2"); err != nil {
+			if err := putValue(s, "previous-version", "8.1.2"); err != nil {
 				return err
 			}
 
@@ -383,13 +383,13 @@ func TestOpenJournal_ResumeAcrossAReopen(t *testing.T) {
 			pipeline.Effect("a", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 				c.add("a")
 
-				return s.Record("dir", "/var/backups/42")
+				return putValue(s, "dir", "/var/backups/42")
 			})),
 			pipeline.Effect("b", counted(c, "b", &failing)),
 			pipeline.Effect("c", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 				var dir string
 
-				if found, err := s.Recorded("p/a", "dir", &dir); err != nil || !found || dir != "/var/backups/42" {
+				if found, err := getValue(s, "p/a", "dir", &dir); err != nil || !found || dir != "/var/backups/42" {
 					return fmt.Errorf("recorded dir: found=%v dir=%q: %w", found, dir, err)
 				}
 
@@ -451,7 +451,7 @@ func TestInspect_FastReplayMatchesAFullDecode(t *testing.T) {
 					return err
 				}
 
-				return s.Record("dir", "/var/backups/42")
+				return putValue(s, "dir", "/var/backups/42")
 			})),
 			pipeline.Effect("flaky", counted(&calls{}, "flaky", &failing)).Tries(2, time.Millisecond),
 		),

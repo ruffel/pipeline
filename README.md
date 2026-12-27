@@ -857,9 +857,8 @@ func upgradeBegun(sc *pipeline.SkipContext) (string, bool) {
 ```
 
 The condition is asked each time an attempt reaches the group, before it
-starts. It reads what `StepContext` reads of the run, `Prior`, `Recorded`,
-`Inputs` and `Attempt`, and a `Record[T]` with `FromSkipContext`, and can
-change nothing. A group it skips is recorded as `skipped` with reason
+starts. It can read what a step can, `Prior`, `Attempt`, a `Record[T]` and
+`InputsOf[T]`, and change nothing. A group it skips is recorded as `skipped` with reason
 `condition`, after a message with the reason it gave, and nothing in it runs.
 The skip is not the group passing, and the next attempt asks again.
 
@@ -890,36 +889,35 @@ it a `Check`.
 
 ### Passing values between steps
 
-`Record` stores a small value in the journal, and `Recorded` reads it by the
-path of the step that stored it: from a later step, a later attempt, or an
-`Undo`. `Load` reads the step's own, and a path that is no step of the plan is
-an error, `ErrUnknownPath`, not a value never recorded.
+A `Record[T]` names a small value that a step stores in the journal, with its
+type. `Load` reads it from a later step, a later attempt, an `Undo`, a
+`SkipWhen` condition, or a status command that has the journal's `State`:
 
 ```go
+// archive is where the backup step put its archive: declared once, with its
+// type, for every step and command that stores or reads it.
+var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
+
 func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	archive := filepath.Join(b.c.backups, "upgrade.tar")
-	if err := sc.Record("archive", archive); err != nil {
+	path := filepath.Join(b.c.backups, "upgrade.tar")
+	if err := archive.Store(sc, path); err != nil {
 		return err
 	}
 
-	return b.c.archive(ctx, archive)
+	return b.c.archive(ctx, path)
 }
 
-// Undo loads what its own Run recorded.
 func (b backup) Undo(_ context.Context, sc *pipeline.StepContext) error {
-	var archive string
-	if found, err := sc.Load("archive", &archive); err != nil || !found {
+	path, found, err := archive.Load(sc)
+	if err != nil || !found {
 		return err
 	}
 
-	return os.RemoveAll(archive)
+	return os.RemoveAll(path)
 }
 
-// restore reads it from another step, by that step's path.
 func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	var archive string
-
-	found, err := sc.Recorded("upgrade/backup", "archive", &archive)
+	path, found, err := archive.Load(sc)
 	if err != nil {
 		return err
 	}
@@ -928,21 +926,19 @@ func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
 		return errors.New("no backup was recorded")
 	}
 
-	return r.c.restore(ctx, r.node, archive)
+	return r.c.restore(ctx, r.node, path)
 }
 ```
 
-The value is stored before `Record` returns, so it is there even if the step
-that recorded it is killed a moment later. Record what an `Undo` will need
-before acting, not after.
+The value is stored before `Store` returns, so it is there even if the step
+that stored it is killed a moment later. Record what an `Undo` will need
+before acting, not after. Only the step the `Record` names may store it, and
+one with no `Step` is private to each step that uses it.
 
-`Record` is for small values, up to `MaxRecordBytes` in all for a step in
-an attempt: record where a large result is kept, not the result.
-
-A key and a path written out at every `Record` and `Recorded` are easy to
-mistype. A `Record[T]` names the value once, with its type, for every step and
-status command that stores or reads it:
-[Typed recorded values and inputs](./docs/reference.md#typed-recorded-values-and-inputs).
+It is for small values, up to `MaxRecordBytes` in all for a step in an
+attempt: record where a large result is kept, not the result.
+[Recorded values and inputs](./docs/reference.md#recorded-values-and-inputs)
+has the rules.
 
 ### An order decided during the run
 

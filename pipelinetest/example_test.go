@@ -30,7 +30,7 @@ func ExampleRan() {
 	restore := pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		var archive string
 
-		found, err := sc.Recorded("upgrade/backup", "archive", &archive)
+		found, err := getValue(sc, "upgrade/backup", "archive", &archive)
 		if err != nil {
 			return err
 		}

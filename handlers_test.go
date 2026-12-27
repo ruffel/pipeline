@@ -20,7 +20,7 @@ func recording(c *calls, name string, failing *bool) pipeline.Step {
 	return pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		c.add(name)
 
-		if err := sc.Record("ran", true); err != nil {
+		if err := putValue(sc, "ran", true); err != nil {
 			return err
 		}
 

@@ -11,6 +11,10 @@ import (
 	"github.com/ruffel/pipeline"
 )
 
+// standingSince is the attempt a step was first left standing in. It has no
+// Step, so each step that stands has its own.
+var standingSince = pipeline.Record[int]{Key: "standing-since"}
+
 // standing wraps inner so that, once stands says so, it does not run. Its
 // Check says why, records the attempt it first stood in, and finds the work
 // done, so the step is recorded as done with its earlier work left as it
@@ -25,7 +29,7 @@ func standing(inner pipeline.Step, stands func(sc *pipeline.StepContext) (why st
 	stand := func(sc *pipeline.StepContext, why string) error {
 		sc.Info("left standing: " + why)
 
-		_, err := sc.RecordOnce("standing-since", sc.Attempt())
+		_, err := standingSince.StoreOnce(sc, sc.Attempt())
 
 		return err
 	}
@@ -80,12 +84,13 @@ func newPlan(n *node) (*pipeline.Plan, error) {
 	)
 }
 
+// archived is the version that finalise archived.
+var archived = pipeline.Record[string]{Step: "upgrade/finalise", Key: "archived"}
+
 // archivedBefore leaves a step standing once finalise has recorded the
 // version it archived, in any attempt, a forced one included.
 func archivedBefore(sc *pipeline.StepContext) (string, bool, error) {
-	var version string
-
-	ok, err := sc.Recorded("upgrade/finalise", "archived", &version)
+	version, ok, err := archived.Load(sc)
 	if err != nil || !ok {
 		return "", false, err
 	}
@@ -126,7 +131,7 @@ func (n *node) highstate() pipeline.Step {
 }
 
 func (n *node) finalise(_ context.Context, sc *pipeline.StepContext) error {
-	if err := sc.Record("archived", "v1.4.2"); err != nil {
+	if err := archived.Store(sc, "v1.4.2"); err != nil {
 		return err
 	}
 

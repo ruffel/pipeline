@@ -98,7 +98,7 @@ func TestInputs_AreRecordedWithoutSecrets(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
-			seen = s.Inputs()
+			seen = liveInputs(s)
 
 			return nil
 		}))), pipeline.WithInputs(in))
@@ -138,7 +138,7 @@ func TestInputs_ARunWithoutAny(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
-			if s.Inputs() != nil {
+			if liveInputs(s) != nil {
 				return errors.New("no inputs were given")
 			}
 
@@ -224,7 +224,7 @@ func TestInputs_SecretsAreMaskedInWhatStepsWrite(t *testing.T) {
 
 	plan := mustPlan(t, pipeline.Effect("login", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
-			in, _ := s.Inputs().(upgradeInputs)
+			in, _ := liveInputs(s).(upgradeInputs)
 			password := in.AdminPassword.Reveal()
 
 			s.Info("logging in with " + password)

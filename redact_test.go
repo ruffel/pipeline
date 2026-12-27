@@ -50,7 +50,7 @@ func TestRedactor_NothingASecretStepWritesReachesTheJournalOrObservers(t *testin
 				return err
 			}
 
-			if err := s.Record("note", "recorded values are not redacted: "+secret); err != nil {
+			if err := putValue(s, "note", "recorded values are not redacted: "+secret); err != nil {
 				return err
 			}
 

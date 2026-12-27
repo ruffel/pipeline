@@ -784,11 +784,11 @@ func TestRun_B5_StepContextIsInertAfterTheStepReturns(t *testing.T) {
 			s := <-leaked
 			s.Info("late")
 
-			if err := s.Record("k", 1); !errors.Is(err, pipeline.ErrStepReturned) {
+			if err := putValue(s, "k", 1); !errors.Is(err, pipeline.ErrStepReturned) {
 				return fmt.Errorf("Record after return: %w", err)
 			}
 
-			if _, err := s.Recorded("p/a", "k", new(int)); !errors.Is(err, pipeline.ErrStepReturned) {
+			if _, err := getValue(s, "p/a", "k", new(int)); !errors.Is(err, pipeline.ErrStepReturned) {
 				return fmt.Errorf("Recorded after return: %w", err)
 			}
 
@@ -848,9 +848,9 @@ func TestStepContext_ZeroValueIsInert(t *testing.T) {
 
 	s.Info("nothing happens")
 	assert.Empty(t, s.Path())
-	require.ErrorIs(t, s.Record("k", 1), pipeline.ErrStepReturned)
+	require.ErrorIs(t, putValue(&s, "k", 1), pipeline.ErrStepReturned)
 
-	_, err := s.Recorded("p/a", "k", new(int))
+	_, err := getValue(&s, "p/a", "k", new(int))
 	require.ErrorIs(t, err, pipeline.ErrStepReturned)
 	require.ErrorIs(t, s.Item("n1", pipeline.ItemPassed, ""), pipeline.ErrStepReturned)
 	assert.Empty(t, s.PreviousItems())
@@ -869,17 +869,17 @@ func TestRun_RecordedValuesAreReadableByLaterSteps(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t,
 		pipeline.Effect("backup", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
-			return s.Record("dir", "/var/backups/42")
+			return putValue(s, "dir", "/var/backups/42")
 		})),
 		pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 			var err error
 
-			found, err = s.Recorded("p/backup", "dir", &got)
+			found, err = getValue(s, "p/backup", "dir", &got)
 			if err != nil {
 				return err
 			}
 
-			missing, err := s.Recorded("p/backup", "nope", &got)
+			missing, err := getValue(s, "p/backup", "nope", &got)
 			if missing || err != nil {
 				return errors.New("a missing value should report not found")
 			}
@@ -905,11 +905,11 @@ func TestRun_RecordRejectsWhatItCannotStore(t *testing.T) {
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
 			errs = append(errs,
-				s.Record("", 1),
-				s.Record("nan", math.NaN()),
-				s.Record("big", strings.Repeat("x", pipeline.MaxRecordBytes)),
-				s.Record("fits", strings.Repeat("x", pipeline.MaxRecordBytes/2)),
-				s.Record("over", strings.Repeat("x", pipeline.MaxRecordBytes/2)),
+				putValue(s, "", 1),
+				putValue(s, "nan", math.NaN()),
+				putValue(s, "big", strings.Repeat("x", pipeline.MaxRecordBytes)),
+				putValue(s, "fits", strings.Repeat("x", pipeline.MaxRecordBytes/2)),
+				putValue(s, "over", strings.Repeat("x", pipeline.MaxRecordBytes/2)),
 			)
 
 			return nil

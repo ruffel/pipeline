@@ -1,5 +1,4 @@
-// Package typed is the README's typed recorded value, in "Passing values
-// between steps": a Record declared once, which one step stores, another
+// Package typed is the reference's "Recorded values and inputs": a Record declared once, which one step stores, another
 // loads and a status command reads from the journal. Making and restoring
 // the archive are stubs.
 package typed
@@ -50,15 +49,15 @@ func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	return r.restore(ctx, path)
 }
 
-// lastArchive is a status command's: it reads the same Record from the
-// journal.
+// lastArchive is from "Recorded values and inputs": a status command reads
+// the same Record from the journal.
 func lastArchive(journal string) (string, error) {
 	st, err := pipeline.Inspect(journal)
 	if err != nil {
 		return "", err
 	}
 
-	path, _, err := archive.FromState(st)
+	path, _, err := archive.Load(st)
 
 	return path, err
 }

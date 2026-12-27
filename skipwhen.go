@@ -1,7 +1,6 @@
 package pipeline
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -72,16 +71,17 @@ func (g GroupNode) SkipWhen(fn func(c *SkipContext) (why string, skip bool)) Gro
 // SkipContext is what a SkipWhen condition reads to decide whether to skip
 // its element: where earlier attempts got to, what steps have recorded, and
 // the run's inputs. It writes nothing: a condition decides, and the step
-// does the work. A condition reads a [Record] with [Record.FromSkipContext].
+// does the work. It reads a value a step recorded with [Record.Load], and
+// the inputs with [InputsOf].
 //
-// A zero SkipContext belongs to no run: it reads nothing, and Recorded
-// returns an error.
+// A zero SkipContext belongs to no run: it reads nothing, and Load returns an
+// error.
 type SkipContext struct {
 	r *runner
 	n *node
 }
 
-// errNoRun is what a zero SkipContext's Recorded returns.
+// errNoRun is what loading a Record from a zero SkipContext returns.
 var errNoRun = errors.New("pipeline: the SkipContext belongs to no run")
 
 // Path returns the path of the element the condition is for.
@@ -111,16 +111,6 @@ func (c *SkipContext) Attempt() int {
 	return c.r.attempt
 }
 
-// Inputs returns the value the run was given with [WithInputs], or nil, as
-// [StepContext.Inputs] does.
-func (c *SkipContext) Inputs() any {
-	if c.r == nil {
-		return nil
-	}
-
-	return c.r.inputs.live
-}
-
 // Prior returns where the group or step at path stood when this attempt
 // started, as [StepContext.Prior] does. In a forced run, and on a first
 // attempt, nothing has been reached.
@@ -130,32 +120,6 @@ func (c *SkipContext) Prior(path string) ElementState {
 	}
 
 	return c.r.prior.Element(path)
-}
-
-// Recorded decodes into v, as JSON, the latest value recorded under path and
-// key, by the step at path, in this attempt or an earlier one, as
-// [StepContext.Recorded] does. It reports whether there was one, and returns
-// an error if v can't hold it. A path that is not a step of the plan is an
-// error matching [ErrUnknownPath].
-func (c *SkipContext) Recorded(path, key string, v any) (bool, error) {
-	if c.r == nil {
-		return false, errNoRun
-	}
-
-	if !c.r.plan.steps[path] {
-		return false, fmt.Errorf("%w: %s", ErrUnknownPath, path)
-	}
-
-	raw, ok := c.r.recorded.recalled(path, key)
-	if !ok {
-		return false, nil
-	}
-
-	if err := json.Unmarshal(raw, v); err != nil {
-		return true, fmt.Errorf("pipeline: decode recorded %s %q: %w", path, key, err)
-	}
-
-	return true, nil
 }
 
 // skipWhen asks n's condition whether to skip n, and records the skip if it

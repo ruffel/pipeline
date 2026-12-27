@@ -29,7 +29,7 @@ func TestJSONObserver_WritesTheJournalFormat(t *testing.T) {
 			pipeline.Effect("a", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 				s.Info("hello")
 
-				return s.Record("k", map[string]int{"n": 1})
+				return putValue(s, "k", map[string]int{"n": 1})
 			})),
 			pipeline.Effect("b", fail("boom")),
 		),

@@ -23,7 +23,7 @@ import (
 // rollback passes.
 //
 // An Undo can read what the step's Run recorded, with
-// [StepContext.Recorded], even if that Run was interrupted. A step undone
+// [Record.Load], even if that Run was interrupted. A step undone
 // goes back to never started, its recorded values, items and warnings are
 // forgotten, and the groups around it are no longer settled: [ElementState]
 // says where they then stand. The warnings its Undo recorded, and its warned

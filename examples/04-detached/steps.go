@@ -128,19 +128,22 @@ func diskSpace(ctx context.Context, sc *pipeline.StepContext) error {
 	return nil
 }
 
+// archive is where the backup step put its archive.
+var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
+
 func backup(state string) func(context.Context, *pipeline.StepContext) error {
 	return func(ctx context.Context, sc *pipeline.StepContext) error {
 		if err := sleep(ctx, time.Second); err != nil {
 			return err
 		}
 
-		archive := filepath.Join(state, "config-backup.tar")
-		if err := os.WriteFile(archive, []byte("mock backup\n"), 0o600); err != nil {
+		path := filepath.Join(state, "config-backup.tar")
+		if err := os.WriteFile(path, []byte("mock backup\n"), 0o600); err != nil {
 			return err
 		}
 
 		// A later step, or an operator reading the journal, can find it.
-		return sc.Record("archive", archive)
+		return archive.Store(sc, path)
 	}
 }
 
@@ -176,9 +179,7 @@ func finalise(ctx context.Context, sc *pipeline.StepContext) error {
 	// The backup recorded where it put the archive. If this journal never
 	// ran the backup (its marker came from another journal's run), there
 	// is nothing to keep, and the upgrade has no backup: fail loudly.
-	var archive string
-
-	found, err := sc.Recorded("upgrade/backup", "archive", &archive)
+	kept, found, err := archive.Load(sc)
 	if err != nil {
 		return err
 	}
@@ -187,7 +188,7 @@ func finalise(ctx context.Context, sc *pipeline.StepContext) error {
 		return errors.New("no backup recorded in this journal; remove the state directory and run again")
 	}
 
-	sc.Info("keeping the backup at " + archive)
+	sc.Info("keeping the backup at " + kept)
 
 	return sleep(ctx, 500*time.Millisecond)
 }

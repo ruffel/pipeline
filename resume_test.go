@@ -401,7 +401,7 @@ func TestResume_PriorAndPreviousItems(t *testing.T) {
 		pipeline.Ensure("reconcile", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 			var dir string
 
-			_, err := s.Recorded("p/nodes/node1/work", "dir", &dir)
+			_, err := getValue(s, "p/nodes/node1/work", "dir", &dir)
 
 			got = append(got, seen{node1: s.Prior("p/nodes/node1"), node2: s.Prior("p/nodes/node2"), dir: dir})
 
@@ -409,7 +409,7 @@ func TestResume_PriorAndPreviousItems(t *testing.T) {
 		})),
 		pipeline.Group("nodes",
 			pipeline.Group("node1", pipeline.Effect("work", pipeline.StepFunc(
-				func(_ context.Context, s *pipeline.StepContext) error { return s.Record("dir", "/backups/1") }))),
+				func(_ context.Context, s *pipeline.StepContext) error { return putValue(s, "dir", "/backups/1") }))),
 			pipeline.Group("node2", pipeline.Effect("work", pipeline.StepFunc(
 				func(_ context.Context, s *pipeline.StepContext) error {
 					got[len(got)-1].items = s.PreviousItems()
@@ -473,7 +473,7 @@ func TestResume_AfterAForcedAttemptThatFailed(t *testing.T) {
 				return errors.New("first failed")
 			}
 
-			return s.Record("dir", "/backups/1")
+			return putValue(s, "dir", "/backups/1")
 		})),
 		pipeline.Group("g",
 			pipeline.Effect("work", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {

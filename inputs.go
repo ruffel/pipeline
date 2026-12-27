@@ -59,7 +59,7 @@ const minMaskedSecret = 4
 // reach, in an object's key or a number, is refused with an error matching
 // [ErrSecretRecorded].
 //
-// A value given to [StepContext.Record], an item's ID, a label and a path
+// A value given to [Record.Store], an item's ID, a label and a path
 // are stored as they are, never masked, so none of them may be secret.
 // Record and Item refuse a key, value or ID that holds the value of an
 // input Secret, one long enough to be masked, and Record refuses a value

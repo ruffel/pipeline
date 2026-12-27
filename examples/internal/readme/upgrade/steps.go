@@ -54,30 +54,30 @@ func (restart) Run(context.Context, *pipeline.StepContext) error     { return ni
 
 // Passing values between steps.
 
+// archive is where the backup step put its archive: declared once, with its
+// type, for every step and command that stores or reads it.
+var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
+
 func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	archive := filepath.Join(b.c.backups, "upgrade.tar")
-	if err := sc.Record("archive", archive); err != nil {
+	path := filepath.Join(b.c.backups, "upgrade.tar")
+	if err := archive.Store(sc, path); err != nil {
 		return err
 	}
 
-	return b.c.archive(ctx, archive)
+	return b.c.archive(ctx, path)
 }
 
-// Undo loads what its own Run recorded.
 func (b backup) Undo(_ context.Context, sc *pipeline.StepContext) error {
-	var archive string
-	if found, err := sc.Load("archive", &archive); err != nil || !found {
+	path, found, err := archive.Load(sc)
+	if err != nil || !found {
 		return err
 	}
 
-	return os.RemoveAll(archive)
+	return os.RemoveAll(path)
 }
 
-// restore reads it from another step, by that step's path.
 func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	var archive string
-
-	found, err := sc.Recorded("upgrade/backup", "archive", &archive)
+	path, found, err := archive.Load(sc)
 	if err != nil {
 		return err
 	}
@@ -86,5 +86,5 @@ func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
 		return errors.New("no backup was recorded")
 	}
 
-	return r.c.restore(ctx, r.node, archive)
+	return r.c.restore(ctx, r.node, path)
 }

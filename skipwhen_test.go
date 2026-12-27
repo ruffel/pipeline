@@ -255,20 +255,20 @@ func TestSkipWhen_TheConditionReadsTheRun(t *testing.T) {
 
 	plan := mustPlan(t,
 		pipeline.Effect("prepare", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
-			return sc.Record("agent", "stopped")
+			return putValue(sc, "agent", "stopped")
 		})),
 
 		pipeline.Group("checks",
 			pipeline.Observe("ring", ok()).SkipWhen(func(c *pipeline.SkipContext) (string, bool) {
 				seen = true
-				path, labels, attempt, in = c.Path(), c.Labels(), c.Attempt(), c.Inputs()
+				path, labels, attempt, in = c.Path(), c.Labels(), c.Attempt(), liveInputs(c)
 				prior = c.Prior("p/prepare")
-				found, _ = c.Recorded("p/prepare", "agent", &value)
-				_, unknown = c.Recorded("p/nothing", "agent", &value)
+				found, _ = getValue(c, "p/prepare", "agent", &value)
+				_, unknown = getValue(c, "p/nothing", "agent", &value)
 
 				var number int
 
-				_, undecodable = c.Recorded("p/prepare", "agent", &number)
+				_, undecodable = getValue(c, "p/prepare", "agent", &number)
 
 				return "", false
 			}).Labels(pipeline.Labels{"check": "ring"}),
@@ -298,12 +298,12 @@ func TestSkipWhen_AZeroSkipContextReadsNothing(t *testing.T) {
 	assert.Empty(t, c.Path())
 	assert.Nil(t, c.Labels())
 	assert.Zero(t, c.Attempt())
-	assert.Nil(t, c.Inputs())
+	assert.Nil(t, liveInputs(&c))
 	assert.Equal(t, pipeline.StatusNotReached, c.Prior("p/a").Status)
 
 	var v string
 
-	found, err := c.Recorded("p/a", "k", &v)
+	found, err := getValue(&c, "p/a", "k", &v)
 	require.Error(t, err)
 	assert.False(t, found)
 }
@@ -337,7 +337,7 @@ func (c *skipWhenCluster) plan(t *testing.T, skip func(*pipeline.SkipContext) (s
 			pipeline.Effect("stop", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 				c.down.Store(true)
 
-				return sc.Record("stopped", true)
+				return putValue(sc, "stopped", true)
 			})),
 
 			pipeline.Effect("upgrade", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
@@ -410,7 +410,7 @@ func TestSkipWhen_LetsAResumeReachTheWorkPastAPrecheck(t *testing.T) {
 		stopped := func(c *pipeline.SkipContext) (string, bool) {
 			var was bool
 
-			found, err := c.Recorded("p/node7/stop", "stopped", &was)
+			found, err := getValue(c, "p/node7/stop", "stopped", &was)
 
 			return "node7 was stopped", err == nil && found && was
 		}

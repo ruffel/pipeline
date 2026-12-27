@@ -434,7 +434,7 @@ And things worth adopting, for writing steps:
   `ErrNotOwner`, `Load` reads it from any step, and `FromState` from a
   `State`, for a status command. With no `Step` it is private to the step
   that uses it, as `sc.Load` is: the
-  [reference](./docs/reference.md#typed-recorded-values-and-inputs) uses a
+  [reference](./docs/reference.md#recorded-values-and-inputs) uses a
   `Record[bool]` as a latch, so a step does an irreversible part of its work
   only once. `InputsOf[T](sc)` is `sc.Inputs().(T)` that also accepts inputs
   given as a `*T`, and `DecodeInputsOf[T](st)` is `State.DecodeInputs` into a

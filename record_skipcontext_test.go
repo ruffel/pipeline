@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// recordSkipRead is what a condition read of a Record with FromSkipContext.
+// recordSkipRead is what a condition read of a Record.
 type recordSkipRead[T any] struct {
 	value T
 	found bool
@@ -21,7 +21,7 @@ type recordSkipRead[T any] struct {
 // attempt, and never skips.
 func recordSkipReader[T any](rec pipeline.Record[T], got *[]recordSkipRead[T]) func(*pipeline.SkipContext) (string, bool) {
 	return func(c *pipeline.SkipContext) (string, bool) {
-		v, found, err := rec.FromSkipContext(c)
+		v, found, err := rec.Load(c)
 		*got = append(*got, recordSkipRead[T]{value: v, found: found, err: err})
 
 		return "", false
@@ -46,7 +46,7 @@ func recordSkipFailOnce() pipeline.StepFunc {
 
 // A condition reads a Record that an earlier step stored in the same
 // attempt, typed.
-func TestRecordFromSkipContext_ReadsWhatThisAttemptRecorded(t *testing.T) {
+func TestRecord_LoadFromSkipContext_ReadsWhatThisAttemptRecorded(t *testing.T) {
 	t.Parallel()
 
 	prior := pipeline.Record[version]{Step: "p/prepare", Key: "prior"}
@@ -73,7 +73,7 @@ func TestRecordFromSkipContext_ReadsWhatThisAttemptRecorded(t *testing.T) {
 // On a resume, a condition reads what an earlier attempt recorded, and can
 // skip on it: before the step that records it has run, the condition finds
 // nothing.
-func TestRecordFromSkipContext_ReadsWhatAnEarlierAttemptRecorded(t *testing.T) {
+func TestRecord_LoadFromSkipContext_ReadsWhatAnEarlierAttemptRecorded(t *testing.T) {
 	t.Parallel()
 
 	stopped := pipeline.Record[bool]{Step: "p/node7/stop", Key: "stopped"}
@@ -121,7 +121,7 @@ func TestRecordFromSkipContext_ReadsWhatAnEarlierAttemptRecorded(t *testing.T) {
 
 // A Step that is no step of the plan is an error matching ErrUnknownPath,
 // as it is for Load, and not a value never recorded.
-func TestRecordFromSkipContext_RefusesAnUnknownStep(t *testing.T) {
+func TestRecord_LoadFromSkipContext_RefusesAnUnknownStep(t *testing.T) {
 	t.Parallel()
 
 	stopped := pipeline.Record[bool]{Step: "p/node7/halt", Key: "stopped"}
@@ -141,7 +141,7 @@ func TestRecordFromSkipContext_RefusesAnUnknownStep(t *testing.T) {
 
 // A value that does not decode into a T is an error, and comes back as T's
 // zero value.
-func TestRecordFromSkipContext_ReportsAValueOfAnotherType(t *testing.T) {
+func TestRecord_LoadFromSkipContext_ReportsAValueOfAnotherType(t *testing.T) {
 	t.Parallel()
 
 	asText := pipeline.Record[string]{Step: "p/prepare", Key: "prior"}
@@ -165,7 +165,7 @@ func TestRecordFromSkipContext_ReportsAValueOfAnotherType(t *testing.T) {
 }
 
 // An empty Key is an error, as it is from every other method.
-func TestRecordFromSkipContext_RefusesAnEmptyKey(t *testing.T) {
+func TestRecord_LoadFromSkipContext_RefusesAnEmptyKey(t *testing.T) {
 	t.Parallel()
 
 	var got []recordSkipRead[bool]
@@ -182,7 +182,7 @@ func TestRecordFromSkipContext_RefusesAnEmptyKey(t *testing.T) {
 
 // A private Record read by a step's condition is that step's own value, as
 // earlier attempts left it: the condition is asked before the step starts.
-func TestRecordFromSkipContext_PrivateIsTheStepsOwn(t *testing.T) {
+func TestRecord_LoadFromSkipContext_PrivateIsTheStepsOwn(t *testing.T) {
 	t.Parallel()
 
 	baseline := pipeline.Record[int]{Key: "baseline"}
@@ -219,7 +219,7 @@ func TestRecordFromSkipContext_PrivateIsTheStepsOwn(t *testing.T) {
 
 // A group records nothing, so a private Record read by a group's condition
 // is an error matching ErrUnknownPath, which says why.
-func TestRecordFromSkipContext_PrivateRefusesAGroup(t *testing.T) {
+func TestRecord_LoadFromSkipContext_PrivateRefusesAGroup(t *testing.T) {
 	t.Parallel()
 
 	baseline := pipeline.Record[int]{Key: "baseline"}
@@ -238,7 +238,7 @@ func TestRecordFromSkipContext_PrivateRefusesAGroup(t *testing.T) {
 
 // A zero SkipContext belongs to no run, so it reads no Record, private or
 // not.
-func TestRecordFromSkipContext_AZeroSkipContextReadsNothing(t *testing.T) {
+func TestRecord_LoadFromSkipContext_AZeroSkipContextReadsNothing(t *testing.T) {
 	t.Parallel()
 
 	var c pipeline.SkipContext
@@ -247,7 +247,7 @@ func TestRecordFromSkipContext_AZeroSkipContextReadsNothing(t *testing.T) {
 		{Step: "p/backup", Key: "archive"},
 		{Key: "archive"},
 	} {
-		v, found, err := rec.FromSkipContext(&c)
+		v, found, err := rec.Load(&c)
 		require.Error(t, err)
 		assert.False(t, found)
 		assert.Empty(t, v)

@@ -29,7 +29,7 @@ type undoable struct {
 func (u undoable) Run(_ context.Context, sc *pipeline.StepContext) error {
 	u.c.add(u.name)
 
-	if err := sc.Record("previous", u.name+"-old"); err != nil {
+	if err := putValue(sc, "previous", u.name+"-old"); err != nil {
 		return err
 	}
 
@@ -46,7 +46,7 @@ func (u undoable) Undo(ctx context.Context, sc *pipeline.StepContext) error {
 	if u.seen != nil {
 		var prev string
 
-		if ok, err := sc.Recorded(sc.Path(), "previous", &prev); err == nil && ok {
+		if ok, err := getValue(sc, sc.Path(), "previous", &prev); err == nil && ok {
 			u.seen.Store(u.name, prev)
 		}
 	}

@@ -376,7 +376,7 @@ func TestDescribeSpec_AgreesWithDescribe(t *testing.T) {
 		pipeline.Group("nodes",
 			pipeline.Effect("node1", pipeline.StepFunc(nothing)),
 			pipeline.Effect("node2", pipeline.StepFunc(nothing)),
-		).OrderFrom("upgrade/order", "nodes"),
+		).OrderFrom(orderAt("upgrade/order", "nodes")),
 		pipeline.Effect("backup", reversible{}).Description("Snapshot the data directory").Tries(3, time.Second),
 		pipeline.Group("batch",
 			pipeline.Ensure("maintenance", pipeline.StepFunc(nothing)).Timeout(time.Minute),
@@ -528,7 +528,7 @@ func TestDescribeState_RemovedStepsAndASettledOrder(t *testing.T) {
 	t.Parallel()
 
 	order := func(_ context.Context, sc *pipeline.StepContext) error {
-		return sc.Record("nodes", []string{"node2", "node1"})
+		return putValue(sc, "nodes", []string{"node2", "node1"})
 	}
 
 	plan := func(attempt int) *pipeline.Plan {
@@ -537,7 +537,7 @@ func TestDescribeState_RemovedStepsAndASettledOrder(t *testing.T) {
 			pipeline.Group("nodes",
 				pipeline.Effect("node1", shownStep{}),
 				pipeline.Effect("node2", shownStep{}),
-			).OrderFrom("site/order", "nodes"),
+			).OrderFrom(orderAt("site/order", "nodes")),
 		}
 
 		if attempt == 1 {
@@ -666,7 +666,7 @@ func TestDescribeState_AGroupWithNoOrderToRunIn(t *testing.T) {
 	t.Parallel()
 
 	order := func(_ context.Context, sc *pipeline.StepContext) error {
-		return sc.Record("nodes", []string{"node2", "node3"})
+		return putValue(sc, "nodes", []string{"node2", "node3"})
 	}
 
 	plan := func(int) *pipeline.Plan {
@@ -675,7 +675,7 @@ func TestDescribeState_AGroupWithNoOrderToRunIn(t *testing.T) {
 			pipeline.Group("nodes",
 				pipeline.Effect("node1", shownStep{}),
 				pipeline.Effect("node2", shownStep{}),
-			).OrderFrom("site/order", "nodes"),
+			).OrderFrom(orderAt("site/order", "nodes")),
 		)
 	}
 

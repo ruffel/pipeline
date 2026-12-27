@@ -97,7 +97,7 @@ func TestRecord_LoadsAnotherStepsValue(t *testing.T) {
 	assert.Equal(t, "/var/backups/upgrade.tar", got)
 }
 
-// A Step the plan does not have is an error, as it is for Recorded, and the
+// A Step the plan does not have is an error, and the
 // key is never read as not recorded yet.
 func TestRecord_LoadRefusesAnUnknownStep(t *testing.T) {
 	t.Parallel()
@@ -176,20 +176,20 @@ func TestRecord_PrivateIsEachStepsOwn(t *testing.T) {
 	state := stateOf(t, j)
 
 	for path, want := range map[string]int{"p/a": 1, "p/b": 2} {
-		got, found, err := pipeline.Record[int]{Step: path, Key: "done"}.FromState(state)
+		got, found, err := pipeline.Record[int]{Step: path, Key: "done"}.Load(state)
 		require.NoError(t, err)
 		assert.True(t, found)
 		assert.Equal(t, want, got, path)
 	}
 
-	_, _, err = done.FromState(state)
+	_, _, err = done.Load(state)
 	require.ErrorContains(t, err, "has no step", "a private Record has no one path in a state")
 }
 
-// FromState reads a Record from a replayed journal, as a status command
+// Load reads a Record from a replayed journal, as a status command
 // does: a value recorded, a step that recorded nothing, and a mistyped
 // path.
-func TestRecord_FromState(t *testing.T) {
+func TestRecord_LoadFromState(t *testing.T) {
 	t.Parallel()
 
 	archive := pipeline.Record[string]{Step: "p/backup", Key: "archive"}
@@ -206,36 +206,36 @@ func TestRecord_FromState(t *testing.T) {
 
 	state := stateOf(t, j)
 
-	got, found, err := archive.FromState(state)
+	got, found, err := archive.Load(state)
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "/var/backups/upgrade.tar", got)
 
-	got, found, err = pipeline.Record[string]{Step: "p/quiet", Key: "archive"}.FromState(state)
+	got, found, err = pipeline.Record[string]{Step: "p/quiet", Key: "archive"}.Load(state)
 	require.NoError(t, err)
 	assert.False(t, found, "a step of the plan that recorded nothing")
 	assert.Empty(t, got)
 
-	_, _, err = pipeline.Record[string]{Step: "p/bakcup", Key: "archive"}.FromState(state)
+	_, _, err = pipeline.Record[string]{Step: "p/bakcup", Key: "archive"}.Load(state)
 	require.ErrorIs(t, err, pipeline.ErrUnknownPath)
 
-	_, _, err = pipeline.Record[string]{Step: "p", Key: "archive"}.FromState(state)
+	_, _, err = pipeline.Record[string]{Step: "p", Key: "archive"}.Load(state)
 	require.ErrorIs(t, err, pipeline.ErrUnknownPath, "a group records nothing")
 }
 
-// A state with no attempt has no plan to hold a path to, so FromState finds
+// A state with no attempt has no plan to hold a path to, so Load finds
 // nothing there and no error.
-func TestRecord_FromStateOfAnEmptyJournal(t *testing.T) {
+func TestRecord_LoadFromStateOfAnEmptyJournal(t *testing.T) {
 	t.Parallel()
 
-	got, found, err := pipeline.Record[string]{Step: "p/backup", Key: "archive"}.FromState(stateOf(t, pipeline.MemoryJournal()))
+	got, found, err := pipeline.Record[string]{Step: "p/backup", Key: "archive"}.Load(stateOf(t, pipeline.MemoryJournal()))
 	require.NoError(t, err)
 	assert.False(t, found)
 	assert.Empty(t, got)
 }
 
 // A value that does not decode into the Record's type is an error, from
-// Load and from FromState, and comes back as the zero value.
+// a step and from a state, and comes back as the zero value.
 func TestRecord_DecodeMismatch(t *testing.T) {
 	t.Parallel()
 
@@ -263,7 +263,7 @@ func TestRecord_DecodeMismatch(t *testing.T) {
 	state, err := r.Journal.State()
 	require.NoError(t, err)
 
-	got, found, err := wrong.FromState(state)
+	got, found, err := wrong.Load(state)
 	require.ErrorContains(t, err, `decode recorded test/backup "archive"`)
 	assert.True(t, found)
 	assert.Zero(t, got)
@@ -306,7 +306,7 @@ func TestRecord_RefusesAnEmptyKey(t *testing.T) {
 
 	require.NoError(t, r.Err)
 
-	_, _, err := empty.FromState(stateOf(t, r.Journal))
+	_, _, err := empty.Load(stateOf(t, r.Journal))
 	errs = append(errs, err)
 
 	for _, err := range errs {
@@ -438,4 +438,67 @@ func TestDecodeInputsOf(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, found)
 	assert.Zero(t, none)
+}
+
+// toolContext is a tool's own step context, around the library's.
+type toolContext struct {
+	*pipeline.StepContext
+
+	host string
+}
+
+// One Record reads the same value wherever it is read from, and a tool's own
+// step context can be given to it as it is.
+func TestRecord_LoadIsTheSameFromEveryReader(t *testing.T) {
+	t.Parallel()
+
+	type inputs struct{ Version string }
+
+	var (
+		version = pipeline.Record[string]{Step: "p/detect", Key: "version"}
+		values  = map[string]string{}
+		given   = map[string]string{}
+	)
+
+	load := func(name string, from pipeline.RecordReader) {
+		v, found, err := version.Load(from)
+		require.NoError(t, err, name)
+		require.True(t, found, name)
+
+		values[name] = v
+	}
+
+	plan := mustPlan(t,
+		pipeline.Effect("detect", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
+			return version.Store(toolContext{StepContext: sc, host: "node1"}, "8.2")
+		})),
+		pipeline.Observe("verify", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
+			load("step", sc)
+			load("embedder", toolContext{StepContext: sc})
+
+			for name, from := range map[string]pipeline.InputsReader{"step": sc, "embedder": toolContext{StepContext: sc}} {
+				in, _ := pipeline.InputsOf[inputs](from)
+				given[name] = in.Version
+			}
+
+			return nil
+		})).SkipWhen(func(c *pipeline.SkipContext) (string, bool) {
+			load("condition", c)
+
+			in, _ := pipeline.InputsOf[inputs](c)
+			given["condition"] = in.Version
+
+			return "", false
+		}),
+	)
+
+	j := pipeline.MemoryJournal()
+	require.NoError(t, resumeOn(t, j, plan, pipeline.WithInputs(inputs{Version: "8.3"})).err)
+
+	st, err := j.State()
+	require.NoError(t, err)
+	load("state", st)
+
+	assert.Equal(t, map[string]string{"step": "8.2", "embedder": "8.2", "condition": "8.2", "state": "8.2"}, values)
+	assert.Equal(t, map[string]string{"step": "8.3", "embedder": "8.3", "condition": "8.3"}, given)
 }

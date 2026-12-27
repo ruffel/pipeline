@@ -31,7 +31,7 @@ func (s install) Check(context.Context, *pipeline.StepContext) (bool, error) {
 }
 
 func (s install) Run(_ context.Context, sc *pipeline.StepContext) error {
-	if err := sc.Record("started", true); err != nil {
+	if err := putValue(sc, "started", true); err != nil {
 		return err
 	}
 
@@ -43,7 +43,7 @@ func (s install) Run(_ context.Context, sc *pipeline.StepContext) error {
 		return err
 	}
 
-	return sc.Record("version", "8.2")
+	return putValue(sc, "version", "8.2")
 }
 
 func TestCheckIdempotent_AStepThatSurvivesEveryCrash(t *testing.T) {
@@ -86,7 +86,7 @@ func TestCheckIdempotent_CrashesAfterEveryOccurrence(t *testing.T) {
 	}, func(*node) pipeline.StepNode {
 		return pipeline.Effect("count", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			for i := range 3 {
-				if err := sc.Record("progress", i); err != nil {
+				if err := putValue(sc, "progress", i); err != nil {
 					return err
 				}
 			}
@@ -198,7 +198,7 @@ func (m *memory) Run(_ context.Context, sc *pipeline.StepContext) error {
 	m.n.created = true
 	m.done = true
 
-	return sc.Record("k", 1)
+	return putValue(sc, "k", 1)
 }
 
 // TestCheckIdempotent_HelperProcess is the helper process the tests above
@@ -218,7 +218,7 @@ func TestCheckIdempotent_HelperProcess(t *testing.T) {
 
 				n.created = true
 
-				return sc.Record("dir", "/srv/data")
+				return putValue(sc, "dir", "/srv/data")
 			}))
 		},
 		"memory": func(n *node) pipeline.StepNode {
@@ -255,7 +255,7 @@ func TestCheckIdempotent_HelperProcess(t *testing.T) {
 						n.created = true
 					}
 
-					if err := sc.Record("p", i); err != nil {
+					if err := putValue(sc, "p", i); err != nil {
 						return err
 					}
 				}
@@ -276,7 +276,7 @@ func TestCheckIdempotent_HelperProcess(t *testing.T) {
 
 			return pipeline.Effect("once", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 				if first {
-					return sc.Record("first", true)
+					return putValue(sc, "first", true)
 				}
 
 				return nil

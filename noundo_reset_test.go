@@ -319,7 +319,7 @@ func TestRollback_OnlyARollbackThatReachesANoUndoStepIsWrittenAsVersion4(t *test
 		pipeline.Group("dc1",
 			pipeline.Effect("n1", undoable{c: &c, name: "n1"}),
 			pipeline.Effect("n2", counted(&c, "n2", nil)).NoUndo("n1's Undo restores n2 too"),
-		).OrderFrom("p/decide", "dc1"),
+		).OrderFrom(orderAt("p/decide", "dc1")),
 	)
 	j = pipeline.MemoryJournal()
 	assert.Equal(t, 3, noundo10Version(t, resumeOn(t, j, ordered).events))

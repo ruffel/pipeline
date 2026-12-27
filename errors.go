@@ -82,10 +82,10 @@ var (
 	// or [ItemAnswered].
 	ErrNoResult = errors.New("pipeline: a target has no result")
 
-	// ErrUnknownPath is matched by the error [StepContext.Recorded] and
-	// [SkipContext.Recorded] return for a path that is not a step of the
-	// plan: a mistyped path, a group, or a step the plan no longer has. Only
-	// a step records, so a value could never be there to read.
+	// ErrUnknownPath is matched by the error [Record.Load] returns for a path
+	// that is not a step of the plan: a mistyped path, a group, or a step the
+	// plan no longer has. Only a step records, so a value could never be
+	// there to read.
 	ErrUnknownPath = errors.New("pipeline: no step in the plan has the path")
 
 	// ErrSkipGroup, returned by a step's Run, ends the step's group early.

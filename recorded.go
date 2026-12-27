@@ -11,9 +11,9 @@ import (
 // journal as the attempt found it, the values recorded since, and what the
 // journal still holds once a recovery step has reset a group.
 //
-// Two questions have different answers after a reset. [StepContext.Recorded]
+// Two questions have different answers after a reset. [Record.Load]
 // still reads what the reset forgot, so that the recovery step can, and
-// [StepContext.RecordOnce] goes by what the journal holds now. Between them,
+// [Record.StoreOnce] goes by what the journal holds now. Between them,
 // reset and standing say what prev and values alone do not.
 type recorded struct {
 	// prev is the journal as it stood when the attempt started.

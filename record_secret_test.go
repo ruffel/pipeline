@@ -108,7 +108,7 @@ func TestRecord_RefusesAnInputSecret(t *testing.T) {
 			t.Parallel()
 
 			out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
-				return s.Record("conn", value)
+				return putValue(s, "conn", value)
 			})
 
 			require.ErrorIs(t, err, pipeline.ErrSecretRecorded)
@@ -131,7 +131,7 @@ func TestRecord_FindsASecretHoweverJSONEscapesIt(t *testing.T) {
 	require.NotContains(t, string(raw), awkwardSecret, "the secret is escaped in JSON")
 
 	out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
-		return s.Record("v", json.RawMessage(raw))
+		return putValue(s, "v", json.RawMessage(raw))
 	})
 
 	require.ErrorIs(t, err, pipeline.ErrSecretRecorded)
@@ -145,7 +145,7 @@ func TestRecord_RefusesAKeyThatHoldsAnInputSecret(t *testing.T) {
 	t.Parallel()
 
 	out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
-		return s.Record("token-"+adminPassword, "fine")
+		return putValue(s, "token-"+adminPassword, "fine")
 	})
 
 	require.ErrorIs(t, err, pipeline.ErrSecretRecorded)
@@ -162,7 +162,7 @@ func TestRecordOnce_RefusesAnInputSecret(t *testing.T) {
 	out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
 		var err error
 
-		recorded, err = s.RecordOnce("before", "was "+adminPassword)
+		recorded, err = putValueOnce(s, "before", "was "+adminPassword)
 
 		return err
 	})
@@ -214,7 +214,7 @@ func TestRecord_RefusesASecret(t *testing.T) {
 				t.Parallel()
 
 				out, err := recordInStep(t, inputs, func(s *pipeline.StepContext) error {
-					return s.Record("cfg", value)
+					return putValue(s, "cfg", value)
 				})
 
 				require.ErrorIs(t, err, pipeline.ErrSecretRecorded)
@@ -276,12 +276,12 @@ func TestRecord_AcceptsWhatOnlySharesAShortSecret(t *testing.T) {
 	t.Parallel()
 
 	out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
-		if err := s.Record("fruit", map[string]string{"an": "banana"}); err != nil {
+		if err := putValue(s, "fruit", map[string]string{"an": "banana"}); err != nil {
 			return err
 		}
 
 		// Part of a longer secret is not the secret.
-		if err := s.Record("partial", "correct-horse"); err != nil {
+		if err := putValue(s, "partial", "correct-horse"); err != nil {
 			return err
 		}
 

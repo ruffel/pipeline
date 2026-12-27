@@ -126,7 +126,7 @@ func slogObsBusy(_ context.Context, sc *pipeline.StepContext) error {
 
 	_, _ = io.WriteString(sc.Stdout(), "copied a\n")
 
-	if err := sc.Record("archive", "/var/backups/a.tar"); err != nil {
+	if err := putValue(sc, "archive", "/var/backups/a.tar"); err != nil {
 		return err
 	}
 
@@ -578,11 +578,11 @@ func TestSlogObserver_LogsValuesOnlyWhenAsked(t *testing.T) {
 
 	long := strings.Repeat("é", 400) // 800 bytes, two to a character.
 	record := func(_ context.Context, sc *pipeline.StepContext) error {
-		if err := sc.Record("short", "plain-value"); err != nil {
+		if err := putValue(sc, "short", "plain-value"); err != nil {
 			return err
 		}
 
-		return sc.Record("long", long)
+		return putValue(sc, "long", long)
 	}
 	plan := slogObsPlan(t, "build", pipeline.Effect("tag", pipeline.StepFunc(record)))
 
@@ -657,10 +657,10 @@ func TestSlogObserver_LogsNothingRedactionPassesOver(t *testing.T) {
 	}
 
 	step := func(_ context.Context, sc *pipeline.StepContext) error {
-		sc.Info("logging in with " + sc.Inputs().(inputs).Password.Reveal())
+		sc.Info("logging in with " + liveInputs(sc).(inputs).Password.Reveal())
 		sc.Info("token tok-123 issued")
 
-		return sc.Record("note", "recorded-but-private")
+		return putValue(sc, "note", "recorded-but-private")
 	}
 	plan := slogObsPlan(t, "deploy", pipeline.Effect("login", pipeline.StepFunc(step)).Labels(pipeline.Labels{"team": "label-private"}))
 
@@ -862,7 +862,7 @@ func ExampleNewSlogObserver() {
 	migrate := func(_ context.Context, sc *pipeline.StepContext) error {
 		sc.Info("applying 3 migrations")
 
-		return sc.Record("version", 42)
+		return putValue(sc, "version", 42)
 	}
 
 	plan, err := pipeline.NewPlan("deploy",

@@ -292,7 +292,7 @@ func status(args []string) error {
 	// The backup recorded its archive's name in the journal: the status
 	// reads it back with the same Record the step stored it with.
 	if st != nil {
-		file, found, err := archive.FromState(st)
+		file, found, err := archive.Load(st)
 		if err != nil {
 			return err
 		}

@@ -12,7 +12,7 @@ a step that runs a command with invoke.
 - [Conditions that skip a check](#conditions-that-skip-a-check)
 - [Classifying errors](#classifying-errors)
 - [A step left standing](#a-step-left-standing)
-- [Typed recorded values and inputs](#typed-recorded-values-and-inputs)
+- [Recorded values and inputs](#recorded-values-and-inputs)
 - [An order decided during the run](#an-order-decided-during-the-run)
 - [A group that finishes before a stop](#a-group-that-finishes-before-a-stop)
 - [Stopping after an element](#stopping-after-an-element)
@@ -63,9 +63,8 @@ value an earlier attempt recorded, the condition lets the resume reach the
 work.
 
 - **The condition reads, and writes nothing.** Its `SkipContext` has `Prior`,
-  `Recorded` (as `StepContext.Recorded`, `ErrUnknownPath` and all), `Inputs`,
-  `Attempt`, `Labels` and `Path`, and it reads a `Record[T]` with
-  `FromSkipContext(c)`. A condition that panics fails the element,
+  `Attempt`, `Labels` and `Path`, and `Record[T].Load` and `InputsOf[T]` read
+  from it as they do from a `StepContext`. A condition that panics fails the element,
   with a `PanicError`, without starting it.
 - **A skipped group is skipped whole**, as a settled one is: nothing beneath
   it starts or is recorded, and its children keep what earlier attempts
@@ -388,21 +387,16 @@ The `StepContext` is the step's way into the run:
   its keys. Each key and value is redacted before it is quoted, so quoting
   cannot hide a secret from the redactor. The record's time is not used:
   the run's clock stamps the message.
-- `Record` stores a small value durably, and `Recorded` reads it from a later
-  step, a later attempt or an `Undo`, by the path of the step that stored it.
-  `Load` reads the step's own: it is `Recorded(sc.Path(), …)`. Both decode the
-  value as JSON, and report whether there was one. A path that is not a step
-  of the plan, such as a mistyped one or a group's, is an error matching
-  `ErrUnknownPath`, never a value not recorded yet. `RecordOnce` stores one
-  only if the step has none under that key yet, for a value that must be the
-  first one seen, such as what a setting was before the step changed it.
+- A `Record[T]` names a small value that a step stores durably, for a later
+  step, a later attempt or an `Undo`: see
+  [Recorded values and inputs](#recorded-values-and-inputs).
   Everything one step records in one attempt may come to `MaxRecordBytes`,
   64 KiB: counted together and not for each key, over every try of the step,
   and a key recorded again is counted again. A `Record` that would go past it
   returns an error and stores nothing. Record where a large result is kept,
   not the result.
   A `Record[T]` declares a key, its owner and its type once; see
-  [Typed recorded values and inputs](#typed-recorded-values-and-inputs).
+  [Recorded values and inputs](#recorded-values-and-inputs).
 - `Item` records a result for one target of a step that fans out, such as one
   host, and `PreviousItems` reads them back on a later attempt. It is a record
   and no more: the run doesn't know which targets a step has, a failed item
@@ -449,7 +443,7 @@ The `StepContext` is the step's way into the run:
   later attempt. When a rollback undoes
   the step, what its `Run` recorded goes with the work, but what its `Undo`
   recorded, warned items included, is about the undoing, and stands.
-- `Inputs` returns what the run was given with `WithInputs`, and
+- `InputsOf[T]` returns what the run was given with `WithInputs`, and
   `InputsOf[T](sc)` returns it as a `T`.
 - `Attempt`, `Path` and `Labels` say which attempt this is, and the step's own
   path and labels.
@@ -470,7 +464,7 @@ The journal is only ever added to, and a status command, a viewer or `Follow`
 reads it all back, so a secret written there stays there, even after a
 rollback forgets the value. Redaction masks the inputs' secrets in what a
 step writes, but a recorded value is stored as it is, so the run refuses
-what it knows to be secret instead. `Record` and `RecordOnce` return an
+what it knows to be secret instead. `Store` and `StoreOnce` return an
 error matching `ErrSecretRecorded`, and record nothing, if the key or the
 value holds the value of an input `Secret` of four bytes or more, however
 JSON escapes it, or if the value holds a
@@ -520,51 +514,21 @@ A wrapper can keep an `Ensure` or `Effect` step from running once a later
 step has started, where `SkipWhen` is not allowed. It is a recipe now: see
 [A step left standing](./recipes.md#a-step-left-standing).
 
-## Typed recorded values and inputs
+## Recorded values and inputs
 
-A recorded value is read and written by its key, and a value of another step
-by that step's path too, in every `Check`, `Run` and `Undo` that uses it, and
-in status commands and tests. A `Record[T]` says them once, with the value's
-type. Here the backup step of [Bigger plans](../README.md#bigger-plans) stores the
-archive's path, the restore step loads it, and a status command reads it from
-the journal:
+A `Record[T]` says once, with the value's type, which step records it and
+under which key. The upgrade in [Passing values between
+steps](../README.md#passing-values-between-steps) declares one for its
+backup's archive, and a status command reads it from the journal:
 
 ```go
-// archive is where the backup step put its archive: declared once, with its
-// type, for every step and command that stores or reads it.
-var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
-
-func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	path := filepath.Join(b.dir, "upgrade.tar")
-	if err := archive.Store(sc, path); err != nil {
-		return err
-	}
-
-	return b.archive(ctx, path)
-}
-
-func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	path, found, err := archive.Load(sc)
-	if err != nil {
-		return err
-	}
-
-	if !found {
-		return errors.New("no backup was recorded")
-	}
-
-	return r.restore(ctx, path)
-}
-
-// lastArchive is a status command's: it reads the same Record from the
-// journal.
 func lastArchive(journal string) (string, error) {
 	st, err := pipeline.Inspect(journal)
 	if err != nil {
 		return "", err
 	}
 
-	path, _, err := archive.FromState(st)
+	path, _, err := archive.Load(st)
 
 	return path, err
 }
@@ -572,29 +536,27 @@ func lastArchive(journal string) (string, error) {
 
 - **`Step` is the owner.** Only the step at that path stores the value:
   `Store` and `StoreOnce` from any other step return an error matching
-  `ErrNotOwner`, and record nothing. Every step may load it.
+  `ErrNotOwner`, and record nothing. Anything may load it.
 - **A `Record` with no `Step` is private** to whichever step uses it: each
-  stores and loads its own, at `sc.Path()`. It suits a value only its own step
-  reads, such as how far its `Run` got, and a step type that runs at several
-  paths.
-- **`Load(sc)`** returns the value, whether there was one, and an error. It
-  is `Recorded` at `Step`, or `Load` for a private `Record`, so a `Step` the
-  plan does not have is an error matching `ErrUnknownPath`. A value that does
-  not decode into a `T` is an error too, and comes back as `T`'s zero value.
-- **`Store(sc, v)` and `StoreOnce(sc, v)`** are `Record` and `RecordOnce`,
-  with the same rules: the value is stored before they return, counts towards
-  `MaxRecordBytes`, and is refused if it holds a secret.
-- **`FromSkipContext(c)`** reads the value for a `SkipWhen` condition, as
-  `Load` does for a step: it is `SkipContext.Recorded` at `Step`, with the
-  same errors. A private `Record` is the value of the step the condition is
-  for, as earlier attempts left it, since the condition is asked before the
-  step starts; read by a group's condition it is an error matching
-  `ErrUnknownPath`, as a group records nothing.
-- **`FromState(st)`** reads the value from a `State`, such as the one
-  `Inspect` returns, for a status command or a test. It needs a `Step`. A
-  `Step` that the latest attempt's plan does not have, and where nothing was
-  recorded, is an error matching `ErrUnknownPath`; a journal that has not run
-  yet has no plan, and reports no value.
+  stores and loads its own. It suits a value only its own step reads, such as
+  how far its `Run` got, and a step type that runs at several paths.
+- **`Load(from)`** returns the latest value, whether there was one, and an
+  error. It gives the same answer from a `*StepContext`, a `SkipWhen`
+  condition's `*SkipContext` and a `*State`. A `Step` that is not a step of
+  the plan, such as a mistyped path or a group's, is an error matching
+  `ErrUnknownPath`, never a value not recorded yet. A value that does not
+  decode into a `T` is an error too, and comes back as `T`'s zero value.
+- **A private `Record` is read from whoever asks.** A condition gets the value
+  of the step it is for, as earlier attempts left it, since it is asked
+  before the step starts. A group's condition and a `State` have no value of
+  their own, so they get an error.
+- **`Store(sc, v)`** stores the value before it returns, counts it towards
+  `MaxRecordBytes`, and refuses one that holds a secret.
+- **`StoreOnce(sc, v)`** stores it only if the step has no value for it yet,
+  and reports whether it did. It is for a value that must be the first one
+  seen, such as what a setting was before the step changed it.
+- **A tool's own step context works too.** A type that embeds a
+  `*StepContext` can be given to `Load`, `Store` and `InputsOf` as it is.
 - **An empty `Key`** is an error from every method.
 
 Declaring a `Record` checks nothing: it is two strings until a step or a
@@ -641,30 +603,35 @@ forgets the mark with the step's other values, and so does a recovery step
 that resets a group around it, so the step's next `Run` starts over. A forced
 attempt keeps it, as it keeps every recorded value.
 
-The inputs have two helpers of the same kind:
+The inputs are read by type as well:
 
-- **`InputsOf[T](sc)`** is `sc.Inputs().(T)`, but it also accepts inputs
-  given as a `*T`, as `WithInputs(&in)` gives them, and returns the `T` they
-  point to. So a step reads them the same way whichever the tool passed. Like
-  `Inputs`, it returns the inputs themselves, secrets and all. Ask for a `*T`
-  to get the pointer itself.
-- **`DecodeInputsOf[T](st)`** is `State.DecodeInputs` into a new `T`: what
-  the latest attempt recorded, with every `Secret` empty.
+- **`InputsOf[T](from)`** returns the inputs the run was given, from a
+  `*StepContext` or a `*SkipContext`, and whether they are a `T`. Inputs given
+  as a `*T`, as `WithInputs(&in)` gives them, come back as the `T` they point
+  to, so a step reads them the same way whichever the tool passed. They are
+  the inputs themselves, secrets and all. Ask for a `*T` to get the pointer
+  itself.
+- **`DecodeInputsOf[T](st)`** returns what the latest attempt recorded, with
+  every `Secret` empty.
 
 ## An order decided during the run
 
 A plan is fixed when it is built, and sometimes the order of part of it is not
 known until some of it has run: which node holds a service's master, and so
 goes last, can depend on what earlier steps did. `OrderFrom` runs a group's
-children in an order that a step records:
+children in an order that a step records in a `Record[[]string]`:
 
 ```go
-pipeline.Effect("order", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
-	// The node that holds the master goes last.
-	return sc.Record("dc1", []string{"node2", "node3", "node1"})
-})),
-pipeline.Group("dc1", node(c, "node1"), node(c, "node2"), node(c, "node3")).
-	OrderFrom("upgrade/order", "dc1"),
+dc1 := pipeline.Record[[]string]{Step: "upgrade/order", Key: "dc1"}
+
+return pipeline.NewPlan("upgrade",
+	pipeline.Effect("order", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
+		// The node that holds the master goes last.
+		return dc1.Store(sc, []string{"node2", "node3", "node1"})
+	})),
+	pipeline.Group("dc1", node(c, "node1"), node(c, "node2"), node(c, "node3")).
+		OrderFrom(dc1),
+)
 ```
 
 - **The children are the plan's.** The step decides only their order: a list
@@ -1278,13 +1245,13 @@ puts the step in its groups, and the plan has another step only at a path
 given to it:
 
 - **`Given(path, key, value)`** puts a step at `path` that records `value`
-  under `key`, so `Recorded` on it finds the value.
-- **`Ran(path)`** puts a step at `path` that records nothing, so `Recorded`
-  on it reports no value and no error, as for a step that ran without
+  under `key`, so loading a `Record` of it finds the value.
+- **`Ran(path)`** puts a step at `path` that records nothing, so loading a
+  `Record` of it reports no value and no error, as for a step that ran without
   recording the key. Use it to test what a step does when an earlier one
   left nothing behind.
-- **Any other path** is not in the plan, so `Recorded` on it fails with
-  `ErrUnknownPath`, as it would in a real plan.
+- **Any other path** is not in the plan, so loading a `Record` of it fails
+  with `ErrUnknownPath`, as it would in a real plan.
 
 The steps given with `Given` and `Ran` run, and pass, before the step under
 test.

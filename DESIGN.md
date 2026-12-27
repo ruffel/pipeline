@@ -145,7 +145,7 @@ every event it writes.
 
 ## Record Is Durable When It Returns
 
-**Decision:** `StepContext.Record` syncs its value before it returns.
+**Decision:** `Record.Store` syncs its value before it returns.
 
 That gives steps the idiom that removes most crash hazards: record the intent or
 the previous state before a change, and the result after it. `Undo` of an
@@ -426,8 +426,8 @@ simply never be secret.
 The journal is only ever added to, and every status command and viewer reads it
 back, so a secret recorded there stays there. Redaction masks the inputs'
 secrets in what a step writes, but a recorded value is stored as it is, and a
-redacted one would come back wrong. So the run refuses what it knows: `Record`
-and `RecordOnce` fail with `ErrSecretRecorded` on a key or value that holds an
+redacted one would come back wrong. So the run refuses what it knows: storing
+a `Record` fails with `ErrSecretRecorded` on a key or value that holds an
 input `Secret`'s value, or a `Secret` itself, and `Item` on an ID that holds
 one. Event data is masked string by string, so `Custom`, `ItemWith` and
 `WithRunData` refuse data with one in an object's key or a number, where

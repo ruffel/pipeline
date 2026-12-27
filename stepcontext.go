@@ -41,8 +41,8 @@ const (
 	MaxStepOutput = 16 << 20
 )
 
-// ErrSecretRecorded is matched by the error [StepContext.Record],
-// [StepContext.RecordOnce], [StepContext.Item] and [StepContext.ItemWith]
+// ErrSecretRecorded is matched by the error [Record.Store],
+// [Record.StoreOnce], [StepContext.Item] and [StepContext.ItemWith]
 // return when what they would store holds a secret: the value of an input
 // [Secret], or a Secret itself. Nothing was recorded. The error names the
 // key or item, with the secret masked.
@@ -341,17 +341,6 @@ func (s *StepContext) PreviousItems() map[string]ItemState {
 	return s.r.prior.Items(s.n.path)
 }
 
-// Inputs returns the value the run was given with [WithInputs], or nil. It
-// is the value itself, not a decoded copy, so its Secret fields hold their
-// values.
-func (s *StepContext) Inputs() any {
-	if s.r == nil {
-		return nil
-	}
-
-	return s.r.inputs.live
-}
-
 // Prior returns where the group or step at path stood when this attempt
 // started: whether an earlier attempt reached it, finished it, or called its
 // Run. It does not change during the attempt. It is for steps that bring the
@@ -366,94 +355,9 @@ func (s *StepContext) Prior(path string) ElementState {
 	return s.r.prior.Element(path)
 }
 
-// Record stores a small value, durably, before it returns: a later step, a
-// later attempt or a rollback can read it with Recorded, even if this step
-// never finishes. The value is encoded as JSON, and must not be secret: it
-// is stored as it is, not redacted.
-//
-// It returns an error, and records nothing, if the value can't be encoded or
-// would take the step past [MaxRecordBytes] in this attempt. Nothing is cut
-// short to fit: record where a large result is kept, not the result.
-//
-// It also refuses, with an error matching [ErrSecretRecorded], a key or
-// value that holds the value of an input [Secret], one that the run would
-// mask in a message, however JSON escapes it. And it refuses a value that
-// holds a Secret anywhere, set or not: a Secret encodes as null, so it would
-// come back empty. A secret the run does not know of, such as a password a
-// step generates, is not caught.
-func (s *StepContext) Record(key string, value any) error {
-	_, err := s.record(key, value, false)
-
-	return err
-}
-
-// RecordOnce records value under key, as Record does, unless the step
-// already has a value under it: one recorded earlier in this attempt, or by
-// an earlier attempt and not forgotten since. It reports whether it
-// recorded. The check and the record are one step, so if several goroutines
-// of a step call it with one key, exactly one of them records. It refuses
-// what Record refuses, even under a key that already has a value.
-//
-// It is for a value that has to be the first one seen, such as what a
-// setting was before the step changed it. A later attempt finds the setting
-// already changed, and must not record that as what was there before.
-//
-// A value that is not recorded takes nothing from the step's allowance. One
-// that is recorded lasts as every recorded value does: through a forced
-// attempt, and until a rollback undoes the step or a recovery step resets
-// its group, after which RecordOnce records again.
-//
-// It goes by what the journal holds now. A reset forgets every value
-// beneath its group, the recovery step's own from an earlier attempt among
-// them, so a recovery step that runs again records again, though Recorded
-// still reads it what the attempt started with.
-func (s *StepContext) RecordOnce(key string, value any) (bool, error) {
-	return s.record(key, value, true)
-}
-
-// Recorded decodes into v, as JSON, the latest value recorded under path and
-// key, by the step at path, in this attempt or an earlier one. It reports
-// whether there was one, and returns an error if v can't hold it. A path
-// that is not a step of the plan is an error matching [ErrUnknownPath], so a
-// mistyped path fails the step instead of reading as nothing recorded yet.
-// [StepContext.Load] reads the step's own values.
-func (s *StepContext) Recorded(path, key string, v any) (bool, error) {
-	s.mu.Lock()
-	returned := s.closed || s.r == nil
-	s.mu.Unlock()
-
-	if returned {
-		return false, ErrStepReturned
-	}
-
-	if !s.r.plan.steps[path] {
-		return false, fmt.Errorf("%w: %s", ErrUnknownPath, path)
-	}
-
-	raw, ok := s.r.recorded.recalled(path, key)
-	if !ok {
-		return false, nil
-	}
-
-	if err := json.Unmarshal(raw, v); err != nil {
-		return true, fmt.Errorf("pipeline: decode recorded %s %q: %w", path, key, err)
-	}
-
-	return true, nil
-}
-
-// Load decodes into v, as JSON, the latest value this step recorded under
-// key, in this attempt or an earlier one, and reports whether there was one.
-// It returns an error if v can't hold the value. It is
-// Recorded(s.Path(), key, v): a step that records how far it got loads that
-// on its next attempt, and its Undo loads what it has to undo.
-func (s *StepContext) Load(key string, v any) (bool, error) {
-	return s.Recorded(s.Path(), key, v)
-}
-
 // Custom records a domain-specific event of type typ, such as
 // "deploy.endpoint-ready", for observers that know how to render it. It is
-// best-effort: anything resume or rollback needs belongs in Record or Item.
+// best-effort: anything resume or rollback needs belongs in a [Record] or an item.
 //
 // The data is encoded as JSON when Custom is called, and observers receive it
 // as [json.RawMessage]. Custom returns an error, and records nothing, if the
@@ -586,29 +490,10 @@ func (s *StepContext) targets(status ItemStatus, ids []string) error {
 	return s.emit(Event{Kind: EventTargets, ItemStatus: status, Targets: ids})
 }
 
-// record stores value under key, and reports whether it did. If once is
-// set, it stores nothing when the step already has a value under key.
-func (s *StepContext) record(key string, value any, once bool) (bool, error) {
-	if key == "" {
-		return false, errors.New("pipeline: record key is empty")
-	}
-
-	if s.r != nil && s.r.redact.holds(key) {
-		return false, fmt.Errorf("%w: record key %q holds an input secret", ErrSecretRecorded, s.r.redact.text(key))
-	}
-
-	// A Secret encodes as null, so it would come back empty.
-	if holdsSecretType(value) {
-		return false, fmt.Errorf("%w: record %q holds a Secret, which is never stored", ErrSecretRecorded, key)
-	}
-
-	raw, err := encodeEmbeddable(value)
+func (s *StepContext) storeRecord(owner, key string, value any, once bool) (bool, error) {
+	raw, err := s.encodeRecord(owner, key, value)
 	if err != nil {
-		return false, fmt.Errorf("pipeline: record %q: %w", key, err)
-	}
-
-	if s.r != nil && s.r.redact.holdsJSON(raw) {
-		return false, fmt.Errorf("%w: record %q holds an input secret", ErrSecretRecorded, key)
+		return false, err
 	}
 
 	s.mu.Lock()
@@ -634,6 +519,39 @@ func (s *StepContext) record(key string, value any, once bool) (bool, error) {
 	s.r.recorded.remember(s.n.path, key, raw)
 
 	return true, nil
+}
+
+// encodeRecord encodes value, to record under key, or says why this step may
+// not record it.
+func (s *StepContext) encodeRecord(owner, key string, value any) (json.RawMessage, error) {
+	if key == "" {
+		return nil, errNoRecordKey
+	}
+
+	// A zero StepContext has no path: let it refuse as it refuses anything.
+	if owner != "" && s.n != nil && owner != s.n.path {
+		return nil, fmt.Errorf("%w: %q belongs to %s, not %s", ErrNotOwner, key, owner, s.n.path)
+	}
+
+	if s.r != nil && s.r.redact.holds(key) {
+		return nil, fmt.Errorf("%w: record key %q holds an input secret", ErrSecretRecorded, s.r.redact.text(key))
+	}
+
+	// A Secret encodes as null, so it would come back empty.
+	if holdsSecretType(value) {
+		return nil, fmt.Errorf("%w: record %q holds a Secret, which is never stored", ErrSecretRecorded, key)
+	}
+
+	raw, err := encodeEmbeddable(value)
+	if err != nil {
+		return nil, fmt.Errorf("pipeline: record %q: %w", key, err)
+	}
+
+	if s.r != nil && s.r.redact.holdsJSON(raw) {
+		return nil, fmt.Errorf("%w: record %q holds an input secret", ErrSecretRecorded, key)
+	}
+
+	return raw, nil
 }
 
 func (s *StepContext) writer(w **linesplit.Writer, stream string) io.Writer {

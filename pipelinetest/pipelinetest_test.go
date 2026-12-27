@@ -23,7 +23,7 @@ func (w work) Check(context.Context, *pipeline.StepContext) (bool, error) { retu
 func (w work) Run(_ context.Context, s *pipeline.StepContext) error {
 	*w.runs++
 
-	if err := s.Record("k", "v"); err != nil {
+	if err := putValue(s, "k", "v"); err != nil {
 		return err
 	}
 
@@ -285,7 +285,7 @@ func (w realWork) Run(_ context.Context, s *pipeline.StepContext) error {
 	w.sys.done[w.name]++
 	w.sys.mu.Unlock()
 
-	if err := s.Record("k", "v"); err != nil {
+	if err := putValue(s, "k", "v"); err != nil {
 		return err
 	}
 

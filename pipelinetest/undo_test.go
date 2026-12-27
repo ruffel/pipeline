@@ -27,7 +27,7 @@ func (d deploy) Check(context.Context, *pipeline.StepContext) (bool, error) {
 }
 
 func (d deploy) Run(_ context.Context, sc *pipeline.StepContext) error {
-	if err := sc.Record("file", "app"); err != nil {
+	if err := putValue(sc, "file", "app"); err != nil {
 		return err
 	}
 
@@ -39,7 +39,7 @@ func (d deploy) Run(_ context.Context, sc *pipeline.StepContext) error {
 func (d deploy) Undo(_ context.Context, sc *pipeline.StepContext) error {
 	var file string
 
-	found, err := sc.Recorded(sc.Path(), "file", &file)
+	found, err := getValue(sc, sc.Path(), "file", &file)
 	if err != nil || !found {
 		// The Run was cut off before it wrote anything.
 		return err

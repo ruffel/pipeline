@@ -57,16 +57,15 @@
 // A [Step] is a value with a Run method; [StepFunc] adapts a function. A step
 // may also be a [Checker], which says whether its work is already done, and
 // an [Undoer], which reverses it. Run must be idempotent: after a crash it
-// may be called again on a system it has already partly changed. [Wrap] and
-// [WrapWith] add something around another step, such as a lock or a metric.
+// may be called again on a system it has already partly changed. [WrapWith]
+// adds something around another step, such as a lock or a metric.
 //
 // A step reports and records through its [StepContext]:
 //
-//   - Values for later steps and attempts: [StepContext.Record] and
-//     [StepContext.Load] for its own, [StepContext.Recorded] for another
-//     step's. A [Record] names a value and its type once, for every step,
-//     condition and tool that reads it.
-//   - The run's inputs: [InputsOf], or [StepContext.Inputs].
+//   - Values for later steps and attempts: a [Record] names a value and its
+//     type once, for the step that stores it and for every step, condition
+//     and tool that loads it.
+//   - The run's inputs: [InputsOf].
 //   - Per-target results: [StepContext.NewItems], for a step that fails at
 //     the end if any target did, or [StepContext.Item].
 //   - Messages and progress: [StepContext.Info], [StepContext.Warn],
