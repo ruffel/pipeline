@@ -9,29 +9,27 @@ updates:
         patterns:
           - "*"
 
+  # One entry for the three Go modules. The root's go.work puts them in one
+  # workspace, so a job for "/" also edits examples and observers/terminal
+  # when they require what it bumps, and separate entries for those opened
+  # the same bump twice (#275 and #276). Grouped by dependency name across
+  # the directories, each bump is one pull request, whichever modules it
+  # touches.
   - package-ecosystem: "gomod"
-    directory: "/"
+    directories:
+      - "/"
+      - "/examples"
+      - "/observers/terminal"
     schedule:
       interval: "weekly"
     groups:
       go-dependencies:
+        group-by: dependency-name
         patterns:
           - "*"
-
-  - package-ecosystem: "gomod"
-    directory: "/examples"
-    schedule:
-      interval: "weekly"
-    groups:
-      go-dependencies:
-        patterns:
-          - "*"
-
-  - package-ecosystem: "gomod"
-    directory: "/observers/terminal"
-    schedule:
-      interval: "weekly"
-    groups:
-      go-dependencies:
-        patterns:
-          - "*"
+    ignore:
+      # The core's version in the other modules is not Dependabot's to move:
+      # observers/terminal follows main through `just sync-submodules`, and
+      # the release script pins its tag to the matching core. examples
+      # replaces the core with the local checkout.
+      - dependency-name: "github.com/ruffel/pipeline"
