@@ -3,6 +3,20 @@
 What each release changes for a tool built on the one before, newest first.
 [Stability](./README.md#stability) says what is kept between releases.
 
+## v1.0.0 is retracted
+
+v1.0.0 was published before its API was ready to be kept. v1.0.1 retracts
+it, and itself, and changes nothing else. The next release is v0.12.0,
+which will change the API, as a v0 release may, and the promises in the
+README's [Stability](./README.md#stability) section start again with the
+next v1 release, v1.1.0.
+
+- **A tool on v0.11.0** has nothing to do. Its next upgrade is v0.12.0.
+- **A tool on v1.0.0** keeps building: a retracted version stays available.
+  To leave it, require v0.11.0 of each module the tool uses. The Go code is
+  the same, and so is the journal, so an operation started under one
+  resumes under the other.
+
 ## Upgrading from v0.11.0
 
 v1.0.0 is v0.11.0 with the promises of the README's

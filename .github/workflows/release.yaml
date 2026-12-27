@@ -47,6 +47,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
       - name: Check the version can be released
         env:
           VERSION: ${{ inputs.version }}
