@@ -38,12 +38,13 @@ go get github.com/ruffel/pipeline/observers/terminal
 
 It needs Go 1.26, and is for Linux, macOS and the BSDs. It builds on Windows,
 but `OpenJournal` returns an error there, so a run can only use a
-`MemoryJournal`.
+`MemoryJournal()`.
 
 ## Quickstart: a command that resumes
 
 This imports a file of orders in two steps. Every outcome is written to
-`import.jsonl` before the run moves on, so the next run knows what is left:
+`import.jsonl`, the journal, before the run moves on, so the next run knows
+what is left. Put it in a module of its own:
 
 ```go
 package main
@@ -80,7 +81,8 @@ func run(ctx context.Context) error {
 	}
 	defer j.Close()
 
-	// Ctrl-C lets the running step finish, and the next run carries on.
+	// The first Ctrl-C lets the running step finish, and the second cancels it.
+	// Either way, the next run carries on.
 	stopper := pipeline.NewStopper()
 	defer cli.HandleSignals(stopper, cli.SignalOptions{})()
 
@@ -128,18 +130,24 @@ $ go run .
 ✓ import passed (1ms)
 ```
 
-It is the same after a crash, a `kill -9` or a reboot. A step that was running
-when the process died is run again, so **a step's `Run` must be safe to call
-again** on work it has already partly done, as these two are.
+Each run is an **attempt** at the same import. The second skipped `prepare`,
+marked `⊘`, because an earlier attempt had done it.
 
-A third run is refused, as this import is finished: use a new journal for the
-next one. The [guide](./docs/guide.md) goes on from here, with steps that check
+It is the same after the program crashes or is killed, or the machine reboots.
+A step that was running when the process died is run again, so **a step's `Run`
+must be safe to call again** on work it has already partly done, as these two
+are.
+
+A third run is refused, with "the journal's latest attempt already passed": this
+import is finished. A journal holds one operation, so a tool names it after
+the operation, such as `import-2026-12.jsonl`, and the next import gets a new
+one. The [guide](./docs/guide.md) goes on from here, with steps that check
 and undo their work, and `rollback` and `status` commands.
 
 ## Quickstart: a server
 
 This server runs a deploy in the background. Any number of clients can watch
-it, and one of them approves it half way:
+it, and one of them approves it half way. It needs a module of its own too:
 
 ```go
 package main
@@ -180,7 +188,7 @@ func handler(plan *pipeline.Plan, j *pipeline.Journal) http.Handler {
 		ctx := context.WithoutCancel(r.Context())
 
 		go func() {
-			// How it ended is in the journal. Without a result it never started.
+			// If it started, how it ended is in the journal. If not, res is nil.
 			if res, err := pipeline.Run(ctx, plan, j); res == nil {
 				log.Print("not started: ", err)
 			}
@@ -192,6 +200,7 @@ func handler(plan *pipeline.Plan, j *pipeline.Journal) http.Handler {
 	mux.HandleFunc("GET /watch", func(w http.ResponseWriter, r *http.Request) {
 		flush := func(context.Context, pipeline.Event) { _ = http.NewResponseController(w).Flush() }
 
+		// Every attempt so far, and then each event as it is written.
 		_, _ = j.Follow(r.Context(), pipeline.FollowOptions{KeepFollowing: true},
 			plain.New(w), pipeline.ObserverFunc(flush))
 	})
@@ -232,7 +241,7 @@ func say(lines ...string) pipeline.StepFunc {
 }
 ```
 
-With it running, watch from one terminal, before there is anything to see:
+With it running, watch from one terminal. Nothing shows until the deploy starts:
 
 ```bash
 curl -N localhost:8080/watch
@@ -248,26 +257,91 @@ curl -X POST localhost:8080/start
 curl -X POST localhost:8080/approve
 ```
 
-Before you approve it, try `/stop` and then `/start`, or kill the server, run
-it again and then `/start`: the deploy carries on from where it was.
+```text
+▶ deploy
+    │ build: [INFO] compiling
+    │ build: [INFO] testing
+    │ build: [INFO] pushing
+  ✓ build (3.002s)
+  ⏸ go-live — Send users to it?
+  ▶ go-live approved by web (control)
+  ✓ go-live (1.007s)
+    │ switch: [INFO] draining
+    │ switch: [INFO] switching
+  ✓ switch (2.002s)
+✓ deploy passed (6.015s)
+```
+
+Before you approve it, try `/stop`, and `/start` once the watcher shows that the
+deploy has stopped. Or kill the server, run it again, watch again and then
+`/start`. Either way the deploy carries on from where it was. A watcher is sent
+every attempt from the first, so it sees what happened before it came.
+
+`/start` answers before the run begins. If the run is refused, as it is while
+one is in progress or once the deploy has passed, the server's log says why.
 
 [examples/06-web](./examples/06-web) is this with pages for a browser, a
 journal for each deploy, and a graceful shutdown.
 [A run in your own process](./docs/reference.md#a-run-in-your-own-process) has
 the rules.
 
-## Three kinds of step
+## Steps
 
-The kind says what a later attempt does with a step that has already passed:
+A step is a function, as above, or any value with a `Run` method. It can also
+have a `Check`, which is asked before every `Run` whether the work is already
+done, and an `Undo`, which a rollback calls:
 
-| Kind      | For                                       | Once it has passed, a later attempt…                    |
-| --------- | ----------------------------------------- | ------------------------------------------------------- |
-| `Effect`  | Work that changes the system once         | Checks it again if it has a `Check`, otherwise skips it |
-| `Ensure`  | A setting that can drift between attempts | Applies it again, until its group has passed            |
-| `Observe` | Reading the system, such as health checks | Runs it again                                           |
+```go
+// folder is a step that makes a directory.
+type folder string
 
-A step is any value with a `Run` method. It can also have a `Check`, which
-says whether the work is already done, and an `Undo`, which `Rollback` calls.
+// The compiler checks that folder has a Check and an Undo a run will call.
+var (
+	_ pipeline.Checker = folder("")
+	_ pipeline.Undoer  = folder("")
+)
+
+func (f folder) Run(context.Context, *pipeline.StepContext) error {
+	return os.MkdirAll(string(f), 0o700)
+}
+
+// Check reports whether the work is already done.
+func (f folder) Check(context.Context, *pipeline.StepContext) (bool, error) {
+	_, err := os.Stat(string(f))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	return err == nil, err
+}
+
+// Undo takes the work back.
+func (f folder) Undo(context.Context, *pipeline.StepContext) error {
+	return os.RemoveAll(string(f))
+}
+```
+
+A `Check` or an `Undo` with another signature is not one, and nothing would call
+it, so have the compiler check them as here.
+
+`pipeline.Rollback(ctx, plan, j)` takes the same plan and journal as `Run`, and
+undoes what was done, last step first. Every step it reaches needs an `Undo`,
+or a mark that says why it has none, such as
+`pipeline.Effect("notify", notify).NoUndo("a message can't be unsent")`:
+otherwise it refuses before it undoes anything.
+
+A step has one of three kinds, which says what a resume does with it once it
+has passed:
+
+| Kind      | For                                       | Once it has passed, a resume…                                 |
+| --------- | ----------------------------------------- | ------------------------------------------------------------- |
+| `Effect`  | Work that changes the system once         | Asks its `Check`, if it has one, and otherwise skips it       |
+| `Ensure`  | A setting that can drift between attempts | Applies it again, until the group or plan it is in has passed |
+| `Observe` | Reading the system, such as a health check | Runs it again                                                |
+
+A plan can hold two more things. A `Gate`, as in the server above, waits for
+approval, and a `Group` holds steps, to run in order or in parallel. The
+[guide](./docs/guide.md#bigger-plans) shows both.
 
 ## Limits
 

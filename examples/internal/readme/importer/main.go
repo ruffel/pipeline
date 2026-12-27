@@ -34,7 +34,8 @@ func run(ctx context.Context) error {
 	}
 	defer j.Close()
 
-	// Ctrl-C lets the running step finish, and the next run carries on.
+	// The first Ctrl-C lets the running step finish, and the second cancels it.
+	// Either way, the next run carries on.
 	stopper := pipeline.NewStopper()
 	defer cli.HandleSignals(stopper, cli.SignalOptions{})()
 

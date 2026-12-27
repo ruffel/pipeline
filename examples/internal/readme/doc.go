@@ -8,6 +8,7 @@
 //
 //   - importer: "Quickstart: a command that resumes", whole.
 //   - server: "Quickstart: a server", whole.
+//   - step: "Steps": a step with a Check and an Undo.
 //
 // docs/guide.md, where each is a stage of the tool it builds, or a section:
 //
