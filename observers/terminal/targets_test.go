@@ -105,6 +105,22 @@ func TestObserver_TargetsMidRun(t *testing.T) {
 `, out[strings.LastIndex(out, "╯\n")+len("╯\n"):])
 }
 
+// A step of v0.11 or earlier could mark a target as having replied without
+// naming it first. It has no result until one comes.
+func TestObserver_TargetsThatOnlyReplied(t *testing.T) {
+	t.Parallel()
+
+	out := render(t,
+		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
+		pipeline.Event{Kind: pipeline.EventStepStarted, Path: "upgrade/backup"},
+		pipeline.Event{Kind: pipeline.EventTargets, Path: "upgrade/backup", ItemStatus: "answered", Targets: []string{"node1", "node2"}},
+		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/backup", Item: "node1", ItemStatus: pipeline.ItemPassed},
+		pipeline.Event{Kind: pipeline.EventStepFinished, Path: "upgrade/backup", Outcome: pipeline.OutcomeFailed},
+	)
+
+	assert.Contains(t, out, "1 passed, 1 pending")
+}
+
 // A target named again, as the next try names it, has no result: the
 // warning its last one gave no longer stands, and the step's line counts it
 // pending. A result it had before it was named counts as back.

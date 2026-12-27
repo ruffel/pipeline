@@ -535,7 +535,7 @@ func (o *Observer) warned(e pipeline.Event) {
 	case pipeline.EventTargets:
 		// A target that is pending again has no result, warned or not. A
 		// status this release doesn't know changes nothing, as in replay.
-		if e.ItemStatus != pipeline.ItemPending {
+		if !awaited(e.ItemStatus) {
 			return
 		}
 
@@ -813,6 +813,16 @@ func (o *Observer) item(e pipeline.Event) {
 // pendingIcon marks targets that have no result yet.
 const pendingIcon = "◌"
 
+// itemAnswered is what v0.11 and earlier could mark a target that had replied,
+// and had no result yet. It counts as pending, as in replay.
+const itemAnswered pipeline.ItemStatus = "answered"
+
+// awaited reports whether a targets event with status s leaves its targets
+// waiting for a result.
+func awaited(s pipeline.ItemStatus) bool {
+	return s == pipeline.ItemPending || s == itemAnswered
+}
+
 // namedShown is how many targets the line for a targets event names; past
 // it, the line only counts them.
 const namedShown = 5
@@ -825,7 +835,7 @@ const namedShown = 5
 // last line how many never got a result. A status this release doesn't know
 // changes nothing, as in replay.
 func (o *Observer) targets(e pipeline.Event) {
-	if e.ItemStatus != pipeline.ItemPending {
+	if !awaited(e.ItemStatus) {
 		return
 	}
 
@@ -844,10 +854,11 @@ func (o *Observer) targets(e pipeline.Event) {
 			}
 		}
 
-		st.set(id, e.ItemStatus)
+		st.set(id, pipeline.ItemPending)
 	}
 
-	if len(e.Targets) == 0 {
+	// A reply gets no line: its result follows.
+	if len(e.Targets) == 0 || e.ItemStatus == itemAnswered {
 		return
 	}
 
