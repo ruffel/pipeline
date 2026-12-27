@@ -1,4 +1,4 @@
-// Package funcs is the README's "Steps from functions": a step built from
+// Package funcs is the guide's "Steps from functions": a step built from
 // closures with StepFuncs, and wrappers built with Wrap and WrapWith.
 package funcs
 

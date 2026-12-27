@@ -1,22 +1,22 @@
-upgrade
+deploy
 ├── prechecks (parallel, limit 2)
 │   ├── disk-space (observe)
-│   └── ring-healthy (observe)
+│   └── healthy (observe)
 ├── backup (effect, undo)
 ├── canary (parallel, limit 2)
-│   └── node1
+│   └── web1
 │       ├── drain (effect)
 │       ├── packages (effect, 3 tries, 10s apart)
 │       ├── restart (effect, timeout 2m0s)
 │       └── collect-logs (effect, cleans up on failure)
 ├── continue (gate)
 ├── rest (parallel, limit 2)
-│   ├── node2
+│   ├── web2
 │   │   ├── drain (effect)
 │   │   ├── packages (effect, 3 tries, 10s apart)
 │   │   ├── restart (effect, timeout 2m0s)
 │   │   └── collect-logs (effect, cleans up on failure)
-│   └── node3
+│   └── web3
 │       ├── drain (effect)
 │       ├── packages (effect, 3 tries, 10s apart)
 │       ├── restart (effect, timeout 2m0s)

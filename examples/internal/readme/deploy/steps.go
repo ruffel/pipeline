@@ -1,4 +1,4 @@
-package upgrade
+package deploy
 
 import (
 	"context"
@@ -9,44 +9,44 @@ import (
 	"github.com/ruffel/pipeline"
 )
 
-// cluster is a stub of the system the plan upgrades.
-type cluster struct {
-	nodes   []string
+// fleet is a stub of what the plan deploys to.
+type fleet struct {
+	hosts   []string
 	backups string
 }
 
-func (c *cluster) archive(context.Context, string) error { return nil }
+func (f *fleet) archive(context.Context, string) error { return nil }
 
-func (c *cluster) compare(context.Context, string) error { return nil }
+func (f *fleet) compare(context.Context, string) error { return nil }
 
-// The steps the plan names. Those the README shows in full are below these
+// The steps the plan names. Those the guide shows in full are below these
 // stubs.
 
 type (
-	diskSpace   struct{ c *cluster }
-	ringHealthy struct{ c *cluster }
-	verify      struct{ c *cluster }
-	backup      struct{ c *cluster }
-	drain       struct {
-		c    *cluster
-		node string
+	diskSpace struct{ f *fleet }
+	healthy   struct{ f *fleet }
+	verify    struct{ f *fleet }
+	backup    struct{ f *fleet }
+	drain     struct {
+		f    *fleet
+		host string
 	}
 	packages struct {
-		c    *cluster
-		node string
+		f    *fleet
+		host string
 	}
 	restart struct {
-		c    *cluster
-		node string
+		f    *fleet
+		host string
 	}
 	collectLogs struct {
-		c    *cluster
-		node string
+		f    *fleet
+		host string
 	}
 )
 
 func (diskSpace) Run(context.Context, *pipeline.StepContext) error   { return nil }
-func (ringHealthy) Run(context.Context, *pipeline.StepContext) error { return nil }
+func (healthy) Run(context.Context, *pipeline.StepContext) error     { return nil }
 func (drain) Run(context.Context, *pipeline.StepContext) error       { return nil }
 func (packages) Run(context.Context, *pipeline.StepContext) error    { return nil }
 func (restart) Run(context.Context, *pipeline.StepContext) error     { return nil }
@@ -56,15 +56,15 @@ func (collectLogs) Run(context.Context, *pipeline.StepContext) error { return ni
 
 // archive is where the backup step put its archive: declared once, with its
 // type, for every step and command that stores or reads it.
-var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
+var archive = pipeline.Record[string]{Step: "deploy/backup", Key: "archive"}
 
 func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	path := filepath.Join(b.c.backups, "upgrade.tar")
+	path := filepath.Join(b.f.backups, "deploy.tar")
 	if err := archive.Store(sc, path); err != nil {
 		return err
 	}
 
-	return b.c.archive(ctx, path)
+	return b.f.archive(ctx, path)
 }
 
 func (b backup) Undo(_ context.Context, sc *pipeline.StepContext) error {
@@ -86,5 +86,5 @@ func (v verify) Run(ctx context.Context, sc *pipeline.StepContext) error {
 		return errors.New("no backup was recorded")
 	}
 
-	return v.c.compare(ctx, path)
+	return v.f.compare(ctx, path)
 }

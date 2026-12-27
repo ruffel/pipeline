@@ -20,15 +20,21 @@ as a module of its own, and the examples together as a third.
 | `examples/`          | Programs people copy, a module of their own, linted like the core  |
 | `testdata/`          | Journals written by earlier releases, which the tests read back    |
 
-The documentation has five parts, each with its own job:
+The documentation has these parts, each with its own job:
 
-- **README.md** teaches: a tutorial, then a tour of the features.
-- **docs/reference.md** has the rules in full.
+- **README.md** says what pipeline is, and gets a newcomer running with two
+  quickstarts. Keep it short: what else there is to say goes in the others.
+- **docs/guide.md** teaches: a tutorial, then a tour of the features.
+- **docs/recipes.md** has steps and wrappers to copy.
+- **docs/reference.md** has the rules in full, and **docs/model.md** has them
+  as tables.
+- **docs/stability.md** says what a release may change.
 - **DESIGN.md** says why it works the way it does, and what it leaves out.
 - **JOURNAL.md** documents the event format for readers outside Go.
   `journal_doc_test.go` fails if it misses an event kind or field.
 - **UPGRADING.md** says what each release changes for a tool built on the
-  one before.
+  one before. Notes for v0.11.0 and earlier are in
+  docs/upgrading-archive.md.
 
 ## Workflow
 
@@ -44,8 +50,12 @@ just example 1             # run an example by its number
 
 ## Changing behaviour
 
-- **Say it where people read it.** Update the godoc, and README.md or
-  docs/reference.md where they cover the behaviour.
+- **Say it where people read it.** Update the godoc, and docs/guide.md or
+  docs/reference.md where they cover the behaviour. Godoc says what a thing
+  does and when to use it. The reasoning, and the rules for rare cases, go in
+  docs/reference.md.
+- **Keep to two running cases** in examples: deploying a service, and
+  importing data. A recipe about something else may use its own words.
 - **Note what a tool has to act on.** A change that a working tool has to
   act on, such as a run that now fails where it passed, gets a note in
   UPGRADING.md under the release it ships in.
@@ -57,9 +67,9 @@ just example 1             # run an example by its number
   it: see `SchemaVersion`. Either way, add it to JOURNAL.md.
 - **Keep the examples working.** They are what people copy, so CI lints them
   with the same rules as the core.
-- **Change the README's code and its compiled copy together.** Every Go
-  block in README.md is compiled from `examples/internal/readme`, and
-  `readme_doc_test.go` fails when a block is not found there as written.
+- **Change a document's code and its compiled copy together.** Every Go
+  block in README.md and docs/ is compiled from `examples/internal/readme`,
+  and `doc_code_test.go` fails when a block is not found there as written.
 
 ### observers/terminal and a core change
 

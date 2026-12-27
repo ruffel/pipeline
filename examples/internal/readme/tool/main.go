@@ -1,6 +1,6 @@
-// Command tool is the README's "A tool around it": the undoable file step,
+// Command tool is the guide's "A tool around it": the undoable file step,
 // with run, rollback and status commands around the journal. It is
-// examples/01-quickstart in the shape the README builds it.
+// examples/01-quickstart in the shape the guide builds it.
 package main
 
 import (

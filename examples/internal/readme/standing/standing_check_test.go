@@ -111,7 +111,7 @@ func stand11Second(t *testing.T, j *pipeline.Journal, path string) (bool, bool) 
 		case e.Path != path:
 		case e.Kind == pipeline.EventMessage:
 			said = said ||
-				e.Message == "left standing: finalise has begun, and the states name the version it archives"
+				e.Message == "left standing: finalise has begun, and the settings name the version it archives"
 		case e.Kind == pipeline.EventStepRunning:
 			ran = true
 		}
@@ -140,12 +140,12 @@ func TestStanding_ARollbackLeavesWorkTheStepFound(t *testing.T) {
 			t.Parallel()
 
 			acct := &stand11Account{exists: true}
-			n := &node{verifyFails: 2}
+			h := &host{verifyFails: 2}
 
-			plan, err := pipeline.NewPlan("upgrade",
+			plan, err := pipeline.NewPlan("deploy",
 				pipeline.Ensure("account", tc.wrap(acct.step(true, true), finaliseBegun)),
-				pipeline.Effect("finalise", pipeline.StepFunc(n.finalise)).NoUndo("only an archive"),
-				pipeline.Observe("verify", pipeline.StepFunc(n.verify)),
+				pipeline.Effect("finalise", pipeline.StepFunc(h.finalise)).NoUndo("only an archive"),
+				pipeline.Observe("verify", pipeline.StepFunc(h.verify)),
 			)
 			if err != nil {
 				t.Fatal(err)
@@ -154,12 +154,12 @@ func TestStanding_ARollbackLeavesWorkTheStepFound(t *testing.T) {
 			j := pipeline.MemoryJournal()
 			st := stand11Run(t, plan, j)
 
-			if el := st.Element("upgrade/account"); el.RunCalled != tc.removed {
+			if el := st.Element("deploy/account"); el.RunCalled != tc.removed {
 				t.Errorf("the account step is %+v after the second attempt", el)
 			}
 
 			if tc.name == "standing" {
-				if el := st.Element("upgrade/account"); el.Status != pipeline.StatusSkipped || el.Reason != pipeline.ReasonDone {
+				if el := st.Element("deploy/account"); el.Status != pipeline.StatusSkipped || el.Reason != pipeline.ReasonDone {
 					t.Errorf("the standing step is %s (%s), not skipped as done", el.Status, el.Reason)
 				}
 			}
@@ -197,12 +197,12 @@ func TestStanding_AnIrreversibleStepStandsWithoutRunning(t *testing.T) {
 			t.Parallel()
 
 			acct := &stand11Account{exists: true}
-			n := &node{verifyFails: 2}
+			h := &host{verifyFails: 2}
 
-			plan, err := pipeline.NewPlan("upgrade",
+			plan, err := pipeline.NewPlan("deploy",
 				pipeline.Effect("account", tc.wrap(acct.step(true, false), finaliseBegun)).Irreversible(),
-				pipeline.Effect("finalise", pipeline.StepFunc(n.finalise)).NoUndo("only an archive"),
-				pipeline.Observe("verify", pipeline.StepFunc(n.verify)),
+				pipeline.Effect("finalise", pipeline.StepFunc(h.finalise)).NoUndo("only an archive"),
+				pipeline.Observe("verify", pipeline.StepFunc(h.verify)),
 			)
 			if err != nil {
 				t.Fatal(err)
@@ -211,7 +211,7 @@ func TestStanding_AnIrreversibleStepStandsWithoutRunning(t *testing.T) {
 			j := pipeline.MemoryJournal()
 			st := stand11Run(t, plan, j)
 
-			if got, want := st.Next().PointOfNoReturn, map[bool]string{true: "upgrade/account"}[tc.refused]; got != want {
+			if got, want := st.Next().PointOfNoReturn, map[bool]string{true: "deploy/account"}[tc.refused]; got != want {
 				t.Errorf("the point of no return is %q, not %q", got, want)
 			}
 
@@ -235,16 +235,16 @@ func TestStanding_AStepWithoutACheckStandsInItsRun(t *testing.T) {
 	t.Parallel()
 
 	acct := &stand11Account{}
-	n := &node{verifyFails: 2}
+	h := &host{verifyFails: 2}
 
 	if _, ok := standing(acct.step(false, true), finaliseBegun).(pipeline.Checker); ok {
 		t.Fatal("standing gave a step without a Check one")
 	}
 
-	plan, err := pipeline.NewPlan("upgrade",
+	plan, err := pipeline.NewPlan("deploy",
 		pipeline.Ensure("account", standing(acct.step(false, true), finaliseBegun)),
-		pipeline.Effect("finalise", pipeline.StepFunc(n.finalise)).NoUndo("only an archive"),
-		pipeline.Observe("verify", pipeline.StepFunc(n.verify)),
+		pipeline.Effect("finalise", pipeline.StepFunc(h.finalise)).NoUndo("only an archive"),
+		pipeline.Observe("verify", pipeline.StepFunc(h.verify)),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -257,15 +257,15 @@ func TestStanding_AStepWithoutACheckStandsInItsRun(t *testing.T) {
 		t.Errorf("the account step's inner Run was called %d times, not once", acct.runs)
 	}
 
-	if el := st.Element("upgrade/account"); el.Status != pipeline.StatusPassed || !el.RunCalled {
+	if el := st.Element("deploy/account"); el.Status != pipeline.StatusPassed || !el.RunCalled {
 		t.Errorf("the account step is %+v, not passed with its Run called", el)
 	}
 
-	if got, _ := st.Value("upgrade/account", "standing-since"); string(got) != "2" {
+	if got, _ := st.Value("deploy/account", "standing-since"); string(got) != "2" {
 		t.Errorf("standing-since is %s, not attempt 2", got)
 	}
 
-	said, _ := stand11Second(t, j, "upgrade/account")
+	said, _ := stand11Second(t, j, "deploy/account")
 
 	if !said {
 		t.Error("the second attempt did not say why it left the account step standing")
@@ -287,7 +287,7 @@ func TestStanding_AStepWithoutACheckFirstReachedStandingCountsAsRun(t *testing.T
 
 	acct := &stand11Account{exists: true}
 
-	plan, err := pipeline.NewPlan("upgrade",
+	plan, err := pipeline.NewPlan("deploy",
 		pipeline.Ensure("account", standing(acct.step(false, true), func(*pipeline.StepContext) (string, bool, error) {
 			return "it stands from the start", true, nil
 		})),
@@ -307,7 +307,7 @@ func TestStanding_AStepWithoutACheckFirstReachedStandingCountsAsRun(t *testing.T
 		t.Fatal(err)
 	}
 
-	if el := st.Element("upgrade/account"); acct.runs != 0 || !el.RunCalled {
+	if el := st.Element("deploy/account"); acct.runs != 0 || !el.RunCalled {
 		t.Errorf("the account step ran %d times and is %+v", acct.runs, el)
 	}
 

@@ -1,4 +1,4 @@
-// Command checked is the README's "Steps that check their own work": one
+// Command checked is the guide's "Steps that check their own work": one
 // step type, with a Check, in place of the two functions.
 package main
 

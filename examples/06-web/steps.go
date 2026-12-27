@@ -21,7 +21,7 @@ func (r release) name() string { return r.Service + "-" + r.Version }
 // shape a real one would.
 func newPlan(r release) (*pipeline.Plan, error) {
 	return pipeline.NewPlan("deploy",
-		pipeline.Observe("check", work("the cluster is healthy")),
+		pipeline.Observe("check", work("the service is healthy")),
 		pipeline.Effect("build", work("compiling", "testing", "pushing "+r.name())).
 			NoUndo("a build that is not used does no harm"),
 		pipeline.Gate("go-live", pipeline.GateOptions{Prompt: fmt.Sprintf("Send users to %s?", r.name())}),

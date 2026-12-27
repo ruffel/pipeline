@@ -1,7 +1,7 @@
-// Package inputs is the README's "Inputs": a plan built from a struct of
+// Package inputs is the guide's "Inputs": a plan built from a struct of
 // inputs with a Secret in it, a step that reads them, and a resume that reads
 // them back from the journal. The deploy step and the licence server are
-// stubs; the code the README shows is real.
+// stubs; the code the guide shows is real.
 package inputs
 
 import (
@@ -18,7 +18,7 @@ type deploy struct{ host string }
 
 func (deploy) Run(context.Context, *pipeline.StepContext) error { return nil }
 
-// activate is the step the README shows.
+// activate is the step the guide shows.
 type activate struct{}
 
 // activateLicense is a stub of a call to a licence server. It refuses the
@@ -45,7 +45,7 @@ func newPlan(in inputs) (*pipeline.Plan, error) {
 	for i, host := range in.Hosts {
 		// A host such as "10.0.0.7:22" is not a valid name, so the step is
 		// named by its place in the list, and the host goes in a label.
-		name := fmt.Sprintf("node%d", i+1)
+		name := fmt.Sprintf("host%d", i+1)
 		steps = append(steps, pipeline.Effect(name, deploy{host}).Labels(pipeline.Labels{"host": host}))
 	}
 

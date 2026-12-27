@@ -17,7 +17,7 @@ type (
 )
 
 func newPlan(dir string, restored *string) (*pipeline.Plan, error) {
-	return pipeline.NewPlan("upgrade",
+	return pipeline.NewPlan("deploy",
 		pipeline.Effect("backup", backup{dir}),
 		pipeline.Effect("restore", restore{restored}),
 	)
@@ -25,10 +25,10 @@ func newPlan(dir string, restored *string) (*pipeline.Plan, error) {
 
 // archive is where the backup step put its archive: declared once, with its
 // type, for every step and command that stores or reads it.
-var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
+var archive = pipeline.Record[string]{Step: "deploy/backup", Key: "archive"}
 
 func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	path := filepath.Join(b.dir, "upgrade.tar")
+	path := filepath.Join(b.dir, "deploy.tar")
 	if err := archive.Store(sc, path); err != nil {
 		return err
 	}

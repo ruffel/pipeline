@@ -12,10 +12,10 @@ import (
 	"github.com/ruffel/pipeline/pipelinetest"
 )
 
-// operation is an upgrade as a tool keeps it: the cluster, and the journals of
+// operation is a deploy as a tool keeps it: the fleet, and the journals of
 // the parent and the child.
 type operation struct {
-	cluster       *cluster
+	fleet         *fleet
 	parent, child string
 }
 
@@ -25,9 +25,9 @@ func newOperation(t *testing.T) operation {
 	dir := t.TempDir()
 
 	return operation{
-		cluster: newCluster("n1", "n2", "n3"),
-		parent:  filepath.Join(dir, "upgrade.jsonl"),
-		child:   filepath.Join(dir, "upgrade.nodes.jsonl"),
+		fleet:  newFleet("n1", "n2", "n3"),
+		parent: filepath.Join(dir, "deploy.jsonl"),
+		child:  filepath.Join(dir, "deploy.hosts.jsonl"),
 	}
 }
 
@@ -37,7 +37,7 @@ func (o operation) attempt(t *testing.T,
 ) error {
 	t.Helper()
 
-	plan, err := newPlan(o.cluster, o.child)
+	plan, err := newPlan(o.fleet, o.child)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,11 +53,11 @@ func (o operation) attempt(t *testing.T,
 	return err
 }
 
-func (o operation) wantUpgraded(t *testing.T, want ...string) {
+func (o operation) wantDeployed(t *testing.T, want ...string) {
 	t.Helper()
 
-	if !slices.Equal(o.cluster.upgraded, want) {
-		t.Errorf("upgraded %v, want %v", o.cluster.upgraded, want)
+	if !slices.Equal(o.fleet.deployed, want) {
+		t.Errorf("deployed %v, want %v", o.fleet.deployed, want)
 	}
 }
 
@@ -66,37 +66,37 @@ func TestChildPlan_ResumesWhereItFailed(t *testing.T) {
 	t.Parallel()
 
 	o := newOperation(t)
-	o.cluster.broken = "n2"
+	o.fleet.broken = "n2"
 
 	if err := o.attempt(t, pipeline.Run); err == nil {
 		t.Fatal("the first attempt passed, and n2 is broken")
 	}
 
-	o.wantUpgraded(t, "n1")
+	o.wantDeployed(t, "n1")
 
-	// By the time it is resumed, the cluster has another node.
-	o.cluster.broken = ""
-	o.cluster.names = append(o.cluster.names, "n4")
+	// By the time it is resumed, the fleet has another host.
+	o.fleet.broken = ""
+	o.fleet.names = append(o.fleet.names, "n4")
 
 	if err := o.attempt(t, pipeline.Run); err != nil {
 		t.Fatal(err)
 	}
 
-	o.wantUpgraded(t, "n1", "n2", "n3")
+	o.wantDeployed(t, "n1", "n2", "n3")
 
-	for name, times := range o.cluster.upgrades {
+	for name, times := range o.fleet.deploys {
 		if times != 1 {
-			t.Errorf("%s was upgraded %d times", name, times)
+			t.Errorf("%s was deployed %d times", name, times)
 		}
 	}
 
-	// Both journals say what happened: the child's names the nodes.
+	// Both journals say what happened: the child's names the hosts.
 	st, err := pipeline.Inspect(o.child)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if got := st.Element("nodes/n1"); len(st.Attempts) != 2 || !got.Done {
+	if got := st.Element("hosts/n1"); len(st.Attempts) != 2 || !got.Done {
 		t.Errorf("the child has %d attempts, and n1 is %+v", len(st.Attempts), got)
 	}
 }
@@ -105,41 +105,41 @@ func TestChildPlan_TheParentsRollbackRollsItBack(t *testing.T) {
 	t.Parallel()
 
 	o := newOperation(t)
-	o.cluster.broken = "n3"
+	o.fleet.broken = "n3"
 
 	if err := o.attempt(t, pipeline.Run); err == nil {
 		t.Fatal("the run passed, and n3 is broken")
 	}
 
-	o.wantUpgraded(t, "n1", "n2")
+	o.wantDeployed(t, "n1", "n2")
 
 	if err := o.attempt(t, pipeline.Rollback); err != nil {
 		t.Fatal(err)
 	}
 
-	o.wantUpgraded(t)
+	o.wantDeployed(t)
 
 	// Rolled back, the operation can be run again from the start.
-	o.cluster.broken = ""
+	o.fleet.broken = ""
 
 	if err := o.attempt(t, pipeline.Run); err != nil {
 		t.Fatal(err)
 	}
 
-	o.wantUpgraded(t, "n1", "n2", "n3")
+	o.wantDeployed(t, "n1", "n2", "n3")
 }
 
 // A crash of the parent at any point, just after the child has finished among
-// them, does no node twice, and undoes every one.
+// them, does no host twice, and undoes every one.
 func TestChildPlan_SurvivesACrash(t *testing.T) {
 	t.Parallel()
 
 	step := func(o operation) pipeline.StepNode {
-		return pipeline.Effect("nodes", childPlan{journal: o.child, build: o.cluster.nodePlan})
+		return pipeline.Effect("hosts", childPlan{journal: o.child, build: o.fleet.hostPlan})
 	}
 	opts := []pipelinetest.StepOption{
-		pipelinetest.Under("upgrade"),
-		pipelinetest.Given(nodes.Step, nodes.Key, []string{"n1", "n2", "n3"}),
+		pipelinetest.Under("deploy"),
+		pipelinetest.Given(hosts.Step, hosts.Key, []string{"n1", "n2", "n3"}),
 	}
 
 	t.Run("run", func(t *testing.T) {
@@ -151,11 +151,11 @@ func TestChildPlan_SurvivesACrash(t *testing.T) {
 			o := newOperation(t)
 
 			t.Cleanup(func() {
-				o.wantUpgraded(t, "n1", "n2", "n3")
+				o.wantDeployed(t, "n1", "n2", "n3")
 
-				for name, times := range o.cluster.upgrades {
+				for name, times := range o.fleet.deploys {
 					if times != 1 {
-						t.Errorf("%s was upgraded %d times", name, times)
+						t.Errorf("%s was deployed %d times", name, times)
 					}
 				}
 			})
@@ -172,7 +172,7 @@ func TestChildPlan_SurvivesACrash(t *testing.T) {
 
 			o := newOperation(t)
 
-			t.Cleanup(func() { o.wantUpgraded(t) })
+			t.Cleanup(func() { o.wantDeployed(t) })
 
 			return o
 		}, step, opts...)

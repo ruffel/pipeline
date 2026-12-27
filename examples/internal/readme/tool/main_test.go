@@ -13,7 +13,7 @@ import (
 	"github.com/ruffel/pipeline/pipelinetest"
 )
 
-// The README's "Testing" shows the first of these tests whole, and
+// The guide's "Testing" shows the first of these tests whole, and
 // docs/reference.md the other two.
 
 func TestFile_WritesTheFile(t *testing.T) {

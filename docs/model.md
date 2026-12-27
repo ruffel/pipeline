@@ -147,9 +147,9 @@ apply. It refuses before it writes anything: with `ErrIrreversible`, with
   cancel is the group's failure, not the run's. `NewPlan` refuses it with
   `ContinueOnError` too: a group has one failure policy.
 - **`DrainOnStop` is for work that a graceful stop must not leave half
-  done**, such as one node of a rolling upgrade: take the node out of
-  rotation, stop its services, upgrade it, start it, and put it back. A stop
-  asked for in the middle finishes that node, so none is left drained with its
+  done**, such as one host of a rolling deploy: take the host out of
+  rotation, stop the service, install it, start it, and put it back. A stop
+  asked for in the middle finishes that host, so none is left drained with its
   services down. Its rules below follow from that promise: every step needs a
   `Timeout`, so the stop can't wait forever, and nothing in it may wait at a
   gate, skip, or be handled by a handler of its own.

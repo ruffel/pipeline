@@ -8,9 +8,9 @@ import (
 	"github.com/ruffel/pipeline/examples/internal/readme/prechecks"
 )
 
-// The first attempt fails with node1 down. The resume skips the prechecks,
-// which would fail, and finishes the upgrade.
-func TestPrechecks_AResumeSkipsThemOnceTheUpgradeHasBegun(t *testing.T) {
+// The first attempt fails with web1 down. The resume skips the prechecks,
+// which would fail, and finishes the deploy.
+func TestPrechecks_AResumeSkipsThemOnceTheDeployHasBegun(t *testing.T) {
 	t.Parallel()
 
 	plan, err := prechecks.Plan(1)
@@ -21,7 +21,7 @@ func TestPrechecks_AResumeSkipsThemOnceTheUpgradeHasBegun(t *testing.T) {
 	j := pipeline.MemoryJournal()
 
 	if _, err := pipeline.Run(context.Background(), plan, j); err == nil {
-		t.Fatal("the first attempt passed; it should fail with node1 down")
+		t.Fatal("the first attempt passed; it should fail with web1 down")
 	}
 
 	if _, err := pipeline.Run(context.Background(), plan, j); err != nil {
@@ -33,7 +33,7 @@ func TestPrechecks_AResumeSkipsThemOnceTheUpgradeHasBegun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := st.Element("upgrade/prechecks").Reason; got != pipeline.ReasonCondition {
+	if got := st.Element("deploy/prechecks").Reason; got != pipeline.ReasonCondition {
 		t.Errorf("the prechecks were %q on the resume, not skipped on their condition", got)
 	}
 }

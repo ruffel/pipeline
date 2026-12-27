@@ -75,7 +75,7 @@ func TestInstall_ResumesAFailedAttempt(t *testing.T) {
 		}
 	}
 
-	want := map[string]int{"install/node1": 1, "install/node2": 1, "install/activate": 2}
+	want := map[string]int{"install/host1": 1, "install/host2": 1, "install/activate": 2}
 	if !maps.Equal(ran, want) {
 		t.Errorf("Run was called %v times, want %v", ran, want)
 	}
@@ -106,7 +106,7 @@ func TestResumeOptions_AcceptAChangeNothingHasUsed(t *testing.T) {
 	}
 
 	// The first attempt stops before activate.
-	if err := attempt(in, pipeline.WithStopAfter("install/node2")); !errors.Is(err, pipeline.ErrStopped) {
+	if err := attempt(in, pipeline.WithStopAfter("install/host2")); !errors.Is(err, pipeline.ErrStopped) {
 		t.Fatalf("first attempt: %v, want a stop", err)
 	}
 
@@ -138,7 +138,7 @@ func TestResumeOptions_AcceptAChangeNothingHasUsed(t *testing.T) {
 	}
 }
 
-// As the README warns, a host is not a valid name.
+// As the guide warns, a host is not a valid name.
 func TestNewPlan_RefusesAHostAsAName(t *testing.T) {
 	t.Parallel()
 

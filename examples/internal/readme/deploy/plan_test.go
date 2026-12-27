@@ -1,19 +1,19 @@
-package upgrade_test
+package deploy_test
 
 import (
 	"os"
 	"testing"
 
 	"github.com/ruffel/pipeline/cli"
-	"github.com/ruffel/pipeline/examples/internal/readme/upgrade"
+	"github.com/ruffel/pipeline/examples/internal/readme/deploy"
 )
 
-// The README shows this tree as what Describe prints for the plan, and the
-// root module's README test holds it to the README.
-func TestPlan_DescribesAsTheReadmeSays(t *testing.T) {
+// The guide shows this tree as what Describe prints for the plan, and the
+// root module's guide test holds it to the guide.
+func TestPlan_DescribesAsTheGuideSays(t *testing.T) {
 	t.Parallel()
 
-	plan, err := upgrade.Plan()
+	plan, err := deploy.Plan()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,7 @@
 // Command quickstart is the smallest tool that can be resumed and rolled
 // back: three steps that each write a file, one that reads each back, and
 // the run, rollback and status commands around them. It is the program the
-// README builds up, a step at a time.
+// guide in docs/guide.md builds up, a step at a time.
 //
 //	go run . plan
 //	go run . run

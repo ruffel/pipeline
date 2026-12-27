@@ -1,4 +1,4 @@
-// Command staged is the README's "Gates" and "Stopping": the publish tool of
+// Command staged is the guide's "Gates" and "Stopping": the publish tool of
 // "A tool around it" with a gate before it publishes the page, a run command
 // that takes --stop-after, and an approve command.
 package main

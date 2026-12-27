@@ -1,5 +1,5 @@
-// Command first is the README's "A first pipeline": a plan, two steps and a
-// run. The README shows this file whole, so a change to one needs the other.
+// Command first is the guide's "A first pipeline": a plan, two steps and a
+// run. The guide shows this file whole, so a change to one needs the other.
 package main
 
 import (

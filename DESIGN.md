@@ -40,7 +40,7 @@ same plan even if the system has changed since.
 ## Identity Is the Path
 
 **Decision:** An element's identity is the path of names from the root, such as
-`upgrade/node1/packages`. Renaming a step changes its identity.
+`deploy/web1/packages`. Renaming a step changes its identity.
 
 Names are unique among siblings and limited to letters, digits, `.`, `_` and
 `-`, because paths are used in file names and command arguments.
@@ -106,10 +106,10 @@ the plan is built.
   its group is entered, fails a resumed run exactly as it fails a first run, and
   may not have a `Check` or an `Undo`.
 
-A check that is true only before the work starts, such as that every node of a
-cluster is healthy, is the exception to running again: once an attempt has
-taken a node down and failed, the check fails every resume, before the resume
-reaches the work that would bring the node back. `SkipWhen` gives an `Observe`
+A check that is true only before the work starts, such as that every host of a
+fleet is healthy, is the exception to running again: once an attempt has
+taken a host down and failed, the check fails every resume, before the resume
+reaches the work that would bring the host back. `SkipWhen` gives an `Observe`
 step, or a group of nothing but those, a condition that skips it, asked on each
 attempt from what earlier attempts recorded. It is for those kinds alone: a
 condition on a step that changes the system would leave the change undone with
@@ -284,7 +284,7 @@ first, and if it ends in failure, that failure is handled first too. Nothing
 else about the group changes.
 
 A stop is for leaving the system somewhere safe, and between two steps is not
-always that: a node stopped for its upgrade and not yet started again. Making
+always that: a host stopped for a deploy and not yet started again. Making
 every group finish would be wrong the other way, since a group can be long,
 parallel, or waiting at a gate. So it is asked for, group by group, and
 `NewPlan` refuses one that could hold a stop for ever (a step with no timeout,
@@ -320,7 +320,7 @@ group's start and finish, so `State.Draining` reads "a stop is pending and
 this group has started" from them, and a resume treats the group like any
 other. The one new thing is for older programs: a build that predates the
 option has a plan without it, and would resume the journal and stop
-half-way through a node. The option therefore came
+half-way through a host. The option therefore came
 with schema version 2, which those builds refuse.
 
 ## A Group's Order Can Be Decided During the Run

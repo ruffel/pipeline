@@ -22,8 +22,8 @@ examples/03-runbook/runbook.jsonl
 examples/03-runbook/runbook.jsonl.control/
 examples/03-runbook/.runbook-state/
 examples/04-detached/04-detached
-examples/04-detached/upgrade.jsonl
-examples/04-detached/upgrade.jsonl.control/
+examples/04-detached/deploy.jsonl
+examples/04-detached/deploy.jsonl.control/
 examples/04-detached/.detached-state/
 examples/05-migrate/05-migrate
 examples/05-migrate/migrate.jsonl

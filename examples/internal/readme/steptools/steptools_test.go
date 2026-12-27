@@ -10,31 +10,31 @@ import (
 	"github.com/ruffel/pipeline/pipelinetest"
 )
 
-// Each node's answer is its item's result, and a node that never answered
+// Each host's answer is its item's result, and a host that never answered
 // fails the step with ErrNoResult.
 func TestRestartAll_RecordsEachNode(t *testing.T) {
 	t.Parallel()
 
 	step := restartAll{
-		fleet: &fleet{answers: map[string]error{"node1": nil, "node2": errors.New("refused")}},
-		nodes: []string{"node1", "node2", "node3"},
+		fleet: &fleet{answers: map[string]error{"web1": nil, "web2": errors.New("refused")}},
+		hosts: []string{"web1", "web2", "web3"},
 	}
 
 	r := pipelinetest.RunStep(t, pipeline.Effect("restart", step))
 	if r.Err == nil {
-		t.Fatal("the step passed with a node that failed and one that never answered")
+		t.Fatal("the step passed with a host that failed and one that never answered")
 	}
 
 	if !errors.Is(r.Err, pipeline.ErrNoResult) {
-		t.Errorf("the error %v does not name the node that never answered", r.Err)
+		t.Errorf("the error %v does not name the host that never answered", r.Err)
 	}
 
 	items := r.Items()
 
 	want := map[string]pipeline.ItemStatus{
-		"node1": pipeline.ItemPassed,
-		"node2": pipeline.ItemFailed,
-		"node3": pipeline.ItemPending,
+		"web1": pipeline.ItemPassed,
+		"web2": pipeline.ItemFailed,
+		"web3": pipeline.ItemPending,
 	}
 	for id, status := range want {
 		if items[id].Status != status {

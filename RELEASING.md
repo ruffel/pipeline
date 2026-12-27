@@ -7,7 +7,7 @@ This repository holds two modules:
   view, tagged `observers/terminal/vX.Y.Z`
 
 They are released together and share a version number. What a release may
-change is in the README, under Stability. The API Compatibility check in CI
+change is in [docs/stability.md](./docs/stability.md). The API Compatibility check in CI
 reports what a pull request changes in either module's API. It fails one that
 changes it incompatibly only when the latest release is v1 or later.
 

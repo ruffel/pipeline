@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,82 +14,98 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The README's code is compiled and linted in examples/internal/readme, with
-// what each block needs around it. These tests hold the README to that code.
+// The code in the documents is compiled and linted in examples/, most of it in
+// examples/internal/readme, with what each block needs around it. These tests
+// hold the documents to that code.
 //
 // They live in this module, not the examples one, because go test reuses a
 // passing result unless a file it read has changed, and it only looks again at
-// files inside the test's own module: README.md is outside the examples one.
+// files inside the test's own module: the documents are outside the examples
+// one.
 
-// readmeBlock is a fenced block of README.md, and the line its fence opens on.
-type readmeBlock struct {
+// docBlock is a fenced block of a document, and the line its fence opens on.
+type docBlock struct {
+	file  string
 	line  int
 	lang  string
 	lines []string
 }
 
-// Every ```go block in the README must appear, as written, in a .go file of
-// the examples module, where it is compiled and linted, or in a test of
+// docFiles returns the documents whose code is held to the examples: all of
+// them but the upgrade notes, which show code of earlier releases.
+func docFiles(t *testing.T) []string {
+	t.Helper()
+
+	files, err := filepath.Glob(filepath.Join("docs", "*.md"))
+	require.NoError(t, err)
+
+	files = slices.DeleteFunc(files, func(file string) bool {
+		return filepath.Base(file) == "upgrading-archive.md"
+	})
+
+	return append(files, "README.md", "DESIGN.md", "JOURNAL.md")
+}
+
+// Every ```go block in the documents must appear, as written, in a .go file
+// of the examples module, where it is compiled and linted, or in a test of
 // examples/internal/readme, where it is also run. There are no
 // exemptions: a block that can't be compiled as it stands goes in a package of
 // examples/internal/readme with what it needs around it.
-func TestReadme_GoBlocksAreCompiled(t *testing.T) {
+func TestDocs_GoBlocksAreCompiled(t *testing.T) {
 	t.Parallel()
 	needExamples(t)
 
 	sources := exampleSources(t)
-	checked := 0
 
-	for _, b := range readmeBlocks(t) {
-		if b.lang != "go" {
-			continue
+	for _, file := range docFiles(t) {
+		for _, b := range docBlocks(t, file) {
+			if b.lang != "go" {
+				continue
+			}
+
+			want := normaliseCode(b.lines)
+
+			assert.True(t, containsCode(sources, want),
+				"%s:%d: this ```go block is in no .go file of examples/, so nothing compiles it:\n\n%s\n\n"+
+					"Change the document and the code in examples/internal/readme together.",
+				b.file, b.line, strings.Join(want, "\n"))
 		}
-
-		checked++
-		want := normaliseCode(b.lines)
-
-		assert.True(t, containsCode(sources, want),
-			"README.md:%d: this ```go block is in no .go file of examples/, so nothing compiles it:\n\n%s\n\n"+
-				"Change the README and the code in examples/internal/readme together.",
-			b.line, strings.Join(want, "\n"))
 	}
-
-	require.NotZero(t, checked, "found no ```go blocks in README.md")
 }
 
-// The tree the README says Describe prints for the upgrade plan is the one the
+// The tree the guide says Describe prints for the deploy plan is the one the
 // examples module's test finds it prints.
-func TestReadme_DescribeTreeIsTheUpgradePlans(t *testing.T) {
+func TestDocs_DescribeTreeIsTheDeployPlans(t *testing.T) {
 	t.Parallel()
 	needExamples(t)
 
-	want, err := os.ReadFile("examples/internal/readme/upgrade/testdata/describe.txt")
+	want, err := os.ReadFile("examples/internal/readme/deploy/testdata/describe.txt")
 	require.NoError(t, err)
 
-	for _, b := range readmeBlocks(t) {
-		if b.lang == "text" && len(b.lines) > 0 && b.lines[0] == "upgrade" {
+	for _, b := range docBlocks(t, filepath.Join("docs", "guide.md")) {
+		if b.lang == "text" && len(b.lines) > 0 && b.lines[0] == "deploy" {
 			assert.Equal(t, string(want), strings.Join(b.lines, "\n")+"\n",
-				"README.md:%d: the Describe tree differs from the upgrade plan's", b.line)
+				"%s:%d: the Describe tree differs from the deploy plan's", b.file, b.line)
 
 			return
 		}
 	}
 
-	t.Fatal("found no ```text block starting with upgrade in README.md")
+	t.Fatal("found no ```text block starting with deploy in the guide")
 }
 
-// readmeBlocks returns README.md's fenced blocks, in order.
-func readmeBlocks(t *testing.T) []readmeBlock {
+// docBlocks returns a document's fenced blocks, in order.
+func docBlocks(t *testing.T, file string) []docBlock {
 	t.Helper()
 
-	f, err := os.Open("README.md")
+	f, err := os.Open(file) //nolint:gosec // A file of this repository.
 	require.NoError(t, err)
 
 	defer func() { _ = f.Close() }()
 
 	var (
-		blocks []readmeBlock
-		open   *readmeBlock
+		blocks []docBlock
+		open   *docBlock
 		n      int
 	)
 
@@ -99,7 +116,7 @@ func readmeBlocks(t *testing.T) []readmeBlock {
 
 		switch {
 		case open == nil && strings.HasPrefix(line, "```"):
-			open = &readmeBlock{line: n, lang: strings.TrimPrefix(line, "```")}
+			open = &docBlock{file: file, line: n, lang: strings.TrimPrefix(line, "```")}
 		case open != nil && line == "```":
 			blocks = append(blocks, *open)
 			open = nil
@@ -111,7 +128,7 @@ func readmeBlocks(t *testing.T) []readmeBlock {
 	require.NoError(t, sc.Err())
 
 	if open != nil {
-		t.Fatalf("README.md:%d: the block is never closed", open.line)
+		t.Fatalf("%s:%d: the block is never closed", file, open.line)
 	}
 
 	return blocks
@@ -128,7 +145,7 @@ func needExamples(t *testing.T) {
 	}
 }
 
-// exampleSources returns the .go files that the README's code may be in,
+// exampleSources returns the .go files that the documents' code may be in,
 // normalised.
 func exampleSources(t *testing.T) [][]string {
 	t.Helper()
@@ -154,9 +171,9 @@ func exampleSources(t *testing.T) [][]string {
 	return sources
 }
 
-// isExampleSource reports whether path is a .go file that the README's code
+// isExampleSource reports whether path is a .go file that the documents' code
 // may be in: any of the examples module's but its tests, and the tests of
-// examples/internal/readme, which hold the README's own tests.
+// examples/internal/readme, which hold the guide's own tests.
 func isExampleSource(path string) bool {
 	path = filepath.ToSlash(path)
 
@@ -374,7 +391,7 @@ func TestReadme_IsExampleSource(t *testing.T) {
 		{path: "examples/internal/readme/tool/main.go", want: true},
 		{path: "examples/internal/readme/tool/main_test.go", want: true},
 		{path: "examples/05-migrate/steps_test.go", want: false},
-		{path: "examples/internal/readme/upgrade/testdata/describe.txt", want: false},
+		{path: "examples/internal/readme/deploy/testdata/describe.txt", want: false},
 		{path: "examples/go.mod", want: false},
 	}
 

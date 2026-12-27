@@ -1,4 +1,4 @@
-// Command resumable is the README's "Make it resumable": the first pipeline
+// Command resumable is the guide's "Make it resumable": the first pipeline
 // with a file journal, and a step that fails on the first attempt.
 package main
 

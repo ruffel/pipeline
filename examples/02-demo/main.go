@@ -79,7 +79,7 @@ func observer(format string, w io.Writer) (pipeline.Observer, error) {
 
 func preflight() pipeline.GroupNode {
 	return pipeline.Group("preflight",
-		pipeline.Observe("check-cluster", pipeline.StepFunc(checkCluster)),
+		pipeline.Observe("check-service", pipeline.StepFunc(checkService)),
 		pipeline.Observe("validate-config", pipeline.StepFunc(validateConfig)),
 		pipeline.Observe("toolchain", command{"go", []string{"version"}}).
 			Timeout(10*time.Second),
@@ -127,10 +127,10 @@ func test() pipeline.GroupNode {
 
 // The steps.
 
-func checkCluster(_ context.Context, sc *pipeline.StepContext) error {
-	sc.Info("connecting to cluster...")
+func checkService(_ context.Context, sc *pipeline.StepContext) error {
+	sc.Info("connecting to the service...")
 	sleep()
-	sc.Info("cluster healthy ✓")
+	sc.Info("service healthy ✓")
 
 	return nil
 }
