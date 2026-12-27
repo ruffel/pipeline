@@ -13,12 +13,6 @@ import (
 // folder is a step that makes a directory.
 type folder string
 
-// The compiler checks that folder has a Check and an Undo a run will call.
-var (
-	_ pipeline.Checker = folder("")
-	_ pipeline.Undoer  = folder("")
-)
-
 func (f folder) Run(context.Context, *pipeline.StepContext) error {
 	return os.MkdirAll(string(f), 0o700)
 }

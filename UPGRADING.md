@@ -34,6 +34,13 @@ section even if your tool compiles.
   could read one that used none of the newer features.
 - **Journals are promised to be read from v0.11.0 on.** Nothing in the reader
   has changed, so an older one most likely still reads, but no test holds it.
+- **`NewPlan` refuses a `Check` or an `Undo` that nothing would call.** On an
+  `Effect` or `Ensure` step, a method of that name with another signature, or
+  one that only the type's pointer has where the step is given as a value, used
+  to be passed over in silence. The error gives the signature. Once it is
+  right, a resume asks the `Check` and a rollback calls the `Undo`, for the
+  first time: look at what they do. Rename a method that was never meant to be
+  one.
 - **`HandleSignals` leaves SIGPIPE alone.** A write to a standard output
   whose reader has gone ends the process, as in any Go program. Set
   `cli.SignalOptions{IgnorePipe: true}` for a run that should outlive the

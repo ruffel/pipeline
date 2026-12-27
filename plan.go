@@ -77,7 +77,9 @@ type node struct {
 //
 // It reports every problem it finds, each prefixed with the path of the element
 // at fault: an invalid or duplicate name, a nil step or one from [StepFuncs]
-// with no Run, a negative limit, retry count or timeout, a group with both
+// with no Run, an Effect or Ensure step with a Check or an Undo that nothing
+// would call, as its signature is not [Checker]'s or [Undoer]'s or it is only
+// on the type's pointer, a negative limit, retry count or timeout, a group with both
 // [GroupNode.CancelOnError] and [GroupNode.ContinueOnError], or with
 // CancelOnError and not [GroupNode.Parallel], an Observe step that
 // has Check or Undo, an irreversible step that has Undo or is an Observe step,
@@ -682,12 +684,7 @@ func (b *builder) step(parent *node, s StepNode) *node {
 		}
 	}
 
-	_, n.hasCheck = s.step.(Checker)
-	_, n.hasUndo = s.step.(Undoer)
-
-	if s.kind == KindObserve && (n.hasCheck || n.hasUndo) {
-		b.failf(n.path, "an observe step may not have Check or Undo")
-	}
+	b.methods(n, s)
 
 	n.irreversible = s.irreversible
 
@@ -711,6 +708,26 @@ func (b *builder) step(parent *node, s StepNode) *node {
 	}
 
 	return n
+}
+
+// methods notes whether a step has a Check and an Undo, and reports one that it
+// may not have, or that nothing would call.
+func (b *builder) methods(n *node, s StepNode) {
+	_, n.hasCheck = s.step.(Checker)
+	_, n.hasUndo = s.step.(Undoer)
+
+	if s.kind == KindObserve {
+		// It may have neither, so another method of that name is its own.
+		if n.hasCheck || n.hasUndo {
+			b.failf(n.path, "an observe step may not have Check or Undo")
+		}
+
+		return
+	}
+
+	if msg := uncalled(s.step); msg != "" {
+		b.failf(n.path, "%s", msg)
+	}
 }
 
 // noUndo notes why a step marked NoUndo has nothing of its own to undo, and

@@ -295,12 +295,6 @@ done, and an `Undo`, which a rollback calls:
 // folder is a step that makes a directory.
 type folder string
 
-// The compiler checks that folder has a Check and an Undo a run will call.
-var (
-	_ pipeline.Checker = folder("")
-	_ pipeline.Undoer  = folder("")
-)
-
 func (f folder) Run(context.Context, *pipeline.StepContext) error {
 	return os.MkdirAll(string(f), 0o700)
 }
@@ -321,8 +315,8 @@ func (f folder) Undo(context.Context, *pipeline.StepContext) error {
 }
 ```
 
-A `Check` or an `Undo` with another signature is not one, and nothing would call
-it, so have the compiler check them as here.
+Nothing would call a `Check` or an `Undo` with another signature, so `NewPlan`
+refuses a step that has one.
 
 `pipeline.Rollback(ctx, plan, j)` takes the same plan and journal as `Run`, and
 undoes what was done, last step first. Every step it reaches needs an `Undo`,

@@ -215,7 +215,8 @@ $ go run .
 
 Nothing was written, because each step asked the disk first. `Check` runs
 before every `Run`, on a first attempt too, and it must not change anything. A
-step whose file had gone would be run again, whatever a journal said.
+step whose file had gone would be run again, whatever a journal said. A `Check`
+with another signature would never be asked, so `NewPlan` refuses it.
 
 Two things `Check` is not:
 

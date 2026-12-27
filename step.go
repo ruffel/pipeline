@@ -1,6 +1,10 @@
 package pipeline
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"reflect"
+)
 
 // Step is the work of one element of a plan.
 //
@@ -36,12 +40,18 @@ type Step interface {
 // finds something Run should not be let loose on, such as work half done by
 // other means, it returns an error. The step then fails with nothing
 // changed.
+//
+// [NewPlan] refuses an Effect or Ensure step with a Check of another signature,
+// as nothing would call it.
 type Checker interface {
 	Check(ctx context.Context, s *StepContext) (bool, error)
 }
 
 // Undoer is implemented by steps whose work can be reversed. Undo must be
 // idempotent, and must cope with a Run that was interrupted part-way.
+//
+// [NewPlan] refuses an Effect or Ensure step with an Undo of another signature,
+// as nothing would call it.
 type Undoer interface {
 	Undo(ctx context.Context, s *StepContext) error
 }
@@ -78,7 +88,13 @@ type StepFuncs struct {
 // A step whose Run is nil is refused by [NewPlan], with the element's path,
 // rather than failing when it runs.
 func (f StepFuncs) Step() Step {
-	base := funcStep{f}
+	return f.step("")
+}
+
+// step is Step, for a step that wraps one with a method that nothing would
+// call: see uncalled.
+func (f StepFuncs) step(uncalled string) Step {
+	base := funcStep{f, uncalled}
 
 	switch {
 	case f.Check != nil && f.Undo != nil:
@@ -161,7 +177,52 @@ func WrapWith(inner Step, h StepHooks) Step {
 		}
 	}
 
-	return f.Step()
+	return f.step(uncalled(inner))
+}
+
+// uncalled returns what is wrong with a step that has a Check or an Undo that
+// is not [Checker]'s or [Undoer]'s, or "" if nothing is. Such a step compiles,
+// but nothing would ever call the method.
+//
+// The names are given to reflect as constants: with any other, the linker has
+// to keep every exported method of the whole program.
+func uncalled(step Step) string {
+	if f, ok := step.(interface{ uncalledInner() string }); ok {
+		return f.uncalledInner()
+	}
+
+	v := reflect.ValueOf(step)
+	ptr := reflect.PointerTo(v.Type())
+
+	if _, ok := step.(Checker); !ok {
+		if m := v.MethodByName("Check"); m.IsValid() {
+			return otherSignature("Check", m.Type(), reflect.TypeFor[func(context.Context, *StepContext) (bool, error)]())
+		}
+
+		if _, ok := ptr.MethodByName("Check"); ok {
+			return pointerMethod("Check", v.Type())
+		}
+	}
+
+	if _, ok := step.(Undoer); !ok {
+		if m := v.MethodByName("Undo"); m.IsValid() {
+			return otherSignature("Undo", m.Type(), reflect.TypeFor[func(context.Context, *StepContext) error]())
+		}
+
+		if _, ok := ptr.MethodByName("Undo"); ok {
+			return pointerMethod("Undo", v.Type())
+		}
+	}
+
+	return ""
+}
+
+func otherSignature(name string, got, want reflect.Type) string {
+	return fmt.Sprintf("nothing would call the step's %s, which is a %s: make it a %s, or give it another name", name, got, want)
+}
+
+func pointerMethod(name string, t reflect.Type) string {
+	return fmt.Sprintf("nothing would call the step's %s, which only a *%s has: give the step as a pointer", name, t)
 }
 
 // validator is implemented by steps that can tell, when the plan is built,
@@ -173,7 +234,12 @@ type validator interface {
 
 // funcStep is a [StepFuncs] step with neither Check nor Undo. The others
 // embed it for its Run.
-type funcStep struct{ f StepFuncs }
+type funcStep struct {
+	f StepFuncs
+	// uncalled is what is wrong with the step this one wraps, if it has a
+	// method that nothing would call.
+	uncalled string
+}
 
 func (s funcStep) Run(ctx context.Context, sc *StepContext) error {
 	return s.f.Run(ctx, sc)
@@ -186,6 +252,8 @@ func (s funcStep) invalid() string {
 
 	return ""
 }
+
+func (s funcStep) uncalledInner() string { return s.uncalled }
 
 // funcCheckStep is a [StepFuncs] step with a Check.
 type funcCheckStep struct{ funcStep }
