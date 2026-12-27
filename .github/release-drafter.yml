@@ -54,7 +54,10 @@ categories:
     when:
       labels: ['chore']
 
-change-template: '- $TITLE (#$NUMBER)'
+# v8 namespaced the change variables: $CHANGE_REFERENCE is "#123" for a
+# pull request, which is all that is drafted here, since include-commits is
+# left at its default of false.
+change-template: '- $CHANGE_TITLE ($CHANGE_REFERENCE)'
 
 # A title carrying markdown of its own would otherwise render as markdown.
 change-title-escapes: '\<*_&'
