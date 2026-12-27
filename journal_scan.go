@@ -58,6 +58,8 @@ type journalReader struct {
 	// have been read.
 	offset int64
 	line   int
+	// limit is where to stop reading, if it is not zero.
+	limit int64
 }
 
 // next calls fn with each complete line after the last one read. A
@@ -74,7 +76,12 @@ func (r *journalReader) next(fn func(line []byte) error) error {
 		return fmt.Errorf("pipeline: journal: read %s: %w", r.path, err)
 	}
 
-	br := bufio.NewReaderSize(f, scanBuffer)
+	var src io.Reader = f
+	if r.limit > 0 {
+		src = io.LimitReader(f, r.limit-r.offset)
+	}
+
+	br := bufio.NewReaderSize(src, scanBuffer)
 
 	for {
 		// The line is only valid until the next read: fn must not keep it.
@@ -93,21 +100,27 @@ func (r *journalReader) next(fn func(line []byte) error) error {
 		}
 
 		if err := fn(line[:len(line)-1]); err != nil {
-			if h, ok := errors.AsType[*haltError](err); ok {
-				return h.err
-			}
-
-			// A newer release's journal is not a damaged one.
-			if errors.Is(err, ErrJournalTooNew) {
-				return fmt.Errorf("%w: %s line %d: %w", ErrJournalTooNew, r.path, r.line+1, err)
-			}
-
-			return fmt.Errorf("%w: %s line %d: %w", ErrJournalCorrupt, r.path, r.line+1, err)
+			return lineError(err, r.path, r.line+1)
 		}
 
 		r.line++
 		r.offset += int64(len(line))
 	}
+}
+
+// lineError is the error for a line of a journal that a reader's callback
+// refused.
+func lineError(err error, journal string, line int) error {
+	if h, ok := errors.AsType[*haltError](err); ok {
+		return h.err
+	}
+
+	// A newer release's journal is not a damaged one.
+	if errors.Is(err, ErrJournalTooNew) {
+		return fmt.Errorf("%w: %s line %d: %w", ErrJournalTooNew, journal, line, err)
+	}
+
+	return fmt.Errorf("%w: %s line %d: %w", ErrJournalCorrupt, journal, line, err)
 }
 
 // openJournalToRead opens the journal file at path to read. A journal is a

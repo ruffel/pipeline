@@ -269,20 +269,12 @@ released it. Its timeout restarts after a crash or a stop.
 
 A run never goes on by itself sooner than its timeout after it starts waiting.
 `Approve` releases a gate from any process, so nothing has to wait on a
-terminal.
-
-A gate that nothing could release is refused before the run starts, not left
-to wait until someone stops it: on a memory journal, which `Approve` can't
-reach, a gate needs an approver or a timeout (`ErrGateUnreleasable`).
-
-For the same reason, a gate fails at the moment its last approver withdraws,
-if it is on a memory journal and has no timeout: it would otherwise wait,
-unreleasable, for a stop that an unattended run may never get. It is
-recorded failed and not released, so a later attempt waits at it again, as it
-does at a declined gate. On a file journal it keeps waiting, because `Approve` from another
-process can still release it, and an operator who has lost the terminal may
-mean to. With a timeout it keeps waiting too: the wait already has an end, and
-its policy, not the approvers' absence, says what happens then.
+terminal, and `Journal.Approve` releases one from the process running it, on
+any journal. So there is no gate that nothing can release, and none is refused
+for having no approver: it waits, as it was written to, until it is approved,
+its timeout passes, or the run is stopped. An approver that withdraws leaves
+it waiting, because an operator who has lost the terminal may mean to approve
+it another way.
 
 ## A Stop Can Be Made to Wait for a Group
 
@@ -410,6 +402,13 @@ Requests are scoped to the run in progress. The journal is how the requester
 knows it worked, with no socket or server between them. The journal and the
 directory are readable and writable only by the run's user, so that is who can
 watch, approve and stop.
+
+The process that runs the attempt needs no file to ask itself something.
+`Journal.RequestStop` and `Journal.Approve` hand the request to the attempt in
+memory, but they keep the promise: they return once the journal has it.
+`Journal.Follow` is woken by each write in place of polling, and reads only
+lines whose write has returned, so a viewer never sees an event that the
+journal could still lose. None of them makes the run wait for its viewers.
 
 ## Secrets Never Reach the Journal
 

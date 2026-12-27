@@ -30,7 +30,7 @@ stateDiagram-v2
     RU --> started: a try failed (error, panic or timeout), tries left
     RU --> failed: last try failed, a Permanent error, or a cancel
     WA --> passed: an approver, Approve or TimeoutContinue
-    WA --> failed: TimeoutDecline, cancel, no approver left
+    WA --> failed: TimeoutDecline, cancel
     WA --> stopped: stop, or TimeoutStop
     passed --> NR: Rollback, Undo passed, or NoUndo and the rollback passed
     failed --> NR: Rollback, Undo passed, or NoUndo and the rollback passed
@@ -182,7 +182,9 @@ A cancel outranks a stop. One that comes after the work has ended changes
 nothing: the run passed or failed. Both errors match `ErrStopped`, joined with
 any failures, and the next `Run` resumes. The sources differ in what they
 record and where they work: all but the context write a `stop.requested` with
-who asked; `RequestStop` needs a file journal; `WithStopAfter` is made by the
+who asked; the function `RequestStop` needs a file journal, and the
+`Journal`'s method of that name needs to be called in the run's own process;
+`WithStopAfter` is made by the
 run itself as its element finishes passed or skipped, and is refused for the
 root, a gate, a failure handler and a rollback. A third signal ends the
 process, which is a crash.
@@ -201,9 +203,7 @@ shows. Released, it is Done, and later attempts skip it; declined, stopped,
 cancelled or interrupted, it waits again. `Force` and a rollback that passed
 make every gate wait again. Because a gate can settle its group, it may not be
 under a `SkipWhen` group. Because it can wait for ever, it may not be in a
-`DrainOnStop` group, and where nothing but its approvers could release it, on
-a `MemoryJournal` with no `Timeout`, `Run` refuses one that has none and the
-gate fails when the last of them withdraws (`ErrGateUnreleasable`).
+`DrainOnStop` group.
 
 ## What may combine
 

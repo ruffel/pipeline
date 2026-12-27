@@ -153,18 +153,17 @@ type FollowOptions struct {
 // Follow waits for observers that are a [Flusher], such as an
 // [AsyncObserver], to deliver what they were given, even when ctx is done.
 func Follow(ctx context.Context, journal string, opts FollowOptions, observers ...Observer) (*State, error) {
+	return follow(ctx, &pathSource{journalReader: journalReader{path: journal}, poll: opts.Poll, locked: journalLocked}, opts, observers)
+}
+
+// follow is what [Follow] does with the journal that src reads.
+func follow(ctx context.Context, src followSource, opts FollowOptions, observers []Observer) (*State, error) {
 	if opts.Next && opts.KeepFollowing {
 		// One attempt has one end: there is nothing to keep following.
 		return newState(), errors.New("pipeline: follow: FollowOptions.Next and KeepFollowing can't be used together")
 	}
 
-	f := &follower{
-		reader:    journalReader{path: journal},
-		opts:      opts,
-		observers: observers,
-		locked:    journalLocked,
-		state:     newState(),
-	}
+	f := &follower{src: src, opts: opts, observers: observers, state: newState()}
 
 	err := f.run(ctx)
 	if errors.Is(err, errFollowDone) {
@@ -179,18 +178,98 @@ func Follow(ctx context.Context, journal string, opts FollowOptions, observers .
 	flushObservers(ctx, observers, timeout)
 
 	f.state.LastSeq = f.seq
-	f.state.Live = f.locked(journal)
+	f.state.Live = src.live()
 
 	return f.state, err
 }
 
-// follower is one Follow call's progress through the journal.
-type follower struct {
-	reader    journalReader
-	opts      FollowOptions
-	observers []Observer
+// followSource is a journal being followed: a file that any process may be
+// writing, or the journal of an attempt in this one.
+type followSource interface {
+	// next calls fn with each line after the last one read, as
+	// [journalReader.next] does. A journal that does not exist yet has none,
+	// and missing says why, until one does.
+	next(fn func(line []byte) error) error
+	missing() error
+	// position is where the line being read starts, and end where the journal
+	// ends now, on a scale of the source's own.
+	position() int64
+	end() int64
+	// live reports whether whoever writes the journal still may: the process
+	// that holds the file, or the attempt in progress in this one.
+	live() bool
+	// watch returns a function that waits until the journal may have
+	// something new since watch was called, and fails if it never will.
+	watch() (wait func(ctx context.Context) error)
+}
+
+// pathSource follows a journal file named by its path, by looking at it every
+// so often.
+type pathSource struct {
+	journalReader
+
+	poll time.Duration
 	// locked reports whether a process holds the journal at a path.
 	locked func(path string) bool
+	// absent is the error that found no journal file at the path, as long as
+	// none has been found there.
+	absent error
+}
+
+func (p *pathSource) next(fn func(line []byte) error) error {
+	err := p.journalReader.next(fn)
+
+	if errors.Is(err, os.ErrNotExist) {
+		if p.offset == 0 {
+			p.absent = err
+		}
+
+		return nil
+	}
+
+	if err == nil {
+		p.absent = nil
+	}
+
+	return err
+}
+
+func (p *pathSource) missing() error { return p.absent }
+
+func (p *pathSource) position() int64 { return p.offset }
+
+func (p *pathSource) end() int64 {
+	info, err := os.Stat(p.path)
+	if err != nil {
+		return 0
+	}
+
+	return info.Size()
+}
+
+func (p *pathSource) live() bool { return p.locked(p.path) }
+
+func (p *pathSource) watch() func(context.Context) error {
+	return func(ctx context.Context) error {
+		poll := p.poll
+		if poll <= 0 {
+			poll = DefaultFollowPoll
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(poll):
+			return nil
+		}
+	}
+}
+
+// follower is one Follow call's progress through the journal.
+type follower struct {
+	src       followSource
+	opts      FollowOptions
+	observers []Observer
 
 	// history is where the journal ended when Follow began. Events that
 	// start before it are history; the History option applies to those only.
@@ -203,24 +282,16 @@ type follower struct {
 	// and runID is its run ID once it has.
 	started bool
 	runID   string
-	// missing is the error that found no journal file at the path, as long
-	// as none has been found there.
-	missing error
 	// state is the journal replayed so far.
 	state *State
 }
 
 func (f *follower) run(ctx context.Context) error {
-	poll := f.opts.Poll
-	if poll <= 0 {
-		poll = DefaultFollowPoll
-	}
-
-	if info, err := os.Stat(f.reader.path); err == nil {
-		f.history = info.Size()
-	}
+	f.history = f.src.end()
 
 	for {
+		wait := f.src.watch()
+
 		if err := f.read(ctx); err != nil {
 			return err
 		}
@@ -234,16 +305,14 @@ func (f *follower) run(ctx context.Context) error {
 			continue
 		case next == followEnd && f.open:
 			return ErrRunnerGone
-		case next == followEnd && f.missing != nil:
-			return noJournal(f.missing)
+		case next == followEnd && f.src.missing() != nil:
+			return noJournal(f.src.missing())
 		case next == followEnd:
 			return nil
 		}
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(poll):
+		if err := wait(ctx); err != nil {
+			return err
 		}
 	}
 }
@@ -263,7 +332,7 @@ func (f *follower) afterRead(ctx context.Context) (int, error) {
 		return followWait, nil
 	}
 
-	if f.locked(f.reader.path) {
+	if f.src.live() {
 		return followWait, nil
 	}
 
@@ -288,29 +357,19 @@ func (f *follower) afterRead(ctx context.Context) (int, error) {
 	}
 }
 
-// read delivers the complete events written since the last read. A journal
-// that does not exist yet has none: missing says so, until one does. It
-// returns the context's error as soon as the context is done, leaving the
-// rest unread, and stops at the end of the attempt opts.Next follows.
+// read delivers the complete events written since the last read. It returns
+// the context's error as soon as the context is done, leaving the rest
+// unread, and stops at the end of the attempt opts.Next follows.
 func (f *follower) read(ctx context.Context) error {
-	err := f.reader.next(func(line []byte) error { return f.line(ctx, line) })
-
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		if f.seq == 0 {
-			f.missing = err
-		}
-	case err != nil:
+	if err := f.src.next(func(line []byte) error { return f.line(ctx, line) }); err != nil {
 		return err
-	default:
-		f.missing = nil
 	}
 
 	return ctx.Err()
 }
 
 // line takes in one line of the journal, unless it is old output passed
-// over. The reader's offset is still where the line starts.
+// over. The source's position is still where the line starts.
 func (f *follower) line(ctx context.Context, line []byte) error {
 	if err := ctx.Err(); err != nil {
 		return halt(err)
@@ -333,7 +392,7 @@ func (f *follower) line(ctx context.Context, line []byte) error {
 }
 
 // take counts an event towards the state, and delivers it if the options
-// say to. The reader's offset is still where the event's line starts.
+// say to. The source's position is still where the event's line starts.
 func (f *follower) take(ctx context.Context, e Event) error {
 	target := f.target(e)
 
@@ -356,7 +415,7 @@ func (f *follower) take(ctx context.Context, e Event) error {
 		f.open = false
 	}
 
-	old := f.reader.offset < f.history
+	old := f.src.position() < f.history
 	other := f.opts.Next && !target
 
 	if !other && e.Seq > f.opts.After && (!old || !f.skipsOld(e.Kind)) {
@@ -384,10 +443,10 @@ func (f *follower) target(e Event) bool {
 
 // passOver reports whether line is old output that the viewer asked to skip,
 // and if so takes its place in the sequence without decoding it. Anything
-// unusual about the line is left to the decoder to report. The reader's
-// offset is still where the line starts.
+// unusual about the line is left to the decoder to report. The source's
+// position is still where the line starts.
 func (f *follower) passOver(line []byte) bool {
-	if f.opts.History != HistoryLifecycle || f.reader.offset >= f.history {
+	if f.opts.History != HistoryLifecycle || f.src.position() >= f.history {
 		return false
 	}
 

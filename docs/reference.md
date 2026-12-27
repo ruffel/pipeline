@@ -20,6 +20,7 @@ a step that runs a command with invoke.
 - [Keeping an incompatible build out](#keeping-an-incompatible-build-out)
 - [A status command](#a-status-command)
 - [Following a run](#following-a-run)
+- [A run in your own process](#a-run-in-your-own-process)
 - [Reading a journal from another process](#reading-a-journal-from-another-process)
 - [Observers that deliver later](#observers-that-deliver-later)
 - [Logging a run through slog](#logging-a-run-through-slog)
@@ -121,15 +122,9 @@ The journal belongs to one operation and one plan:
   To re-apply the settings and repeat the checks of a finished operation
   without redoing its work, don't force it: build a plan of only those
   `Ensure` and `Observe` steps and run it on a new journal.
-- **A gate that nothing can release is refused** with `ErrGateUnreleasable`,
-  before anything runs: on a `MemoryJournal`, which `Approve` can't reach, a
-  gate with no `Approvers` and no `Timeout` could only wait until the run is
-  stopped. The error names every such gate.
-- **A gate whose approvers all withdraw fails**, with `ErrGateUnreleasable`
-  and the gate's path, if it is on a `MemoryJournal` and has no `Timeout`:
-  nothing else could release it. The journal records it failed and not
-  released, and the run fails; a later attempt waits at it again. On a file
-  journal, or with a `Timeout`, it waits on for `Approve` or the timeout.
+- **A gate waits until something releases it.** With no `Timeout`, and no
+  `Approvers` or none that has not withdrawn, that is `Approve`, on a file
+  journal, or the `Journal`'s own `Approve`.
 - **If the journal can't be written, the run stops.**
 
 An attempt that follows one that did not pass says so on its `run.started`,
@@ -1091,6 +1086,47 @@ st, err = pipeline.Follow(ctx, journal, pipeline.FollowOptions{
   for one that has finished.
 - **`Seq` is read from every journal,** those written before it was added
   among them: every event has always had its sequence number.
+
+A viewer that is given the events in some other way, such as over a network,
+keeps a `State` of its own: `Apply` replays one event onto it, as `Replay` does
+a slice, and the zero `State` is ready to use.
+
+## A run in your own process
+
+A server that runs operations in the background has the `*Journal` of each,
+and watches and controls it through that. The methods are named after the
+functions that do the same for a journal file, and take the same arguments but
+for its path:
+
+- **`j.Follow`** delivers the events to observers, on whichever goroutine
+  calls it. It does not poll: each write wakes it. A viewer that is slow holds
+  up neither the run nor another viewer.
+- **`j.State`** is where everything stands now.
+- **`j.Approve`** releases a waiting gate, and **`j.RequestStop`** stops or
+  cancels the run. Each returns once the journal has it, and the journal says
+  who asked. Its `By` is `control`, as for a request from another process, but
+  there is no `UID`.
+
+They work on a `MemoryJournal` too, and differ from the functions in what they
+ask: whether an attempt is in progress on `j`, where the functions ask whether
+any process holds the file.
+
+- **`ErrNotRunning`** comes when no attempt is in progress on `j`, even while
+  it is open.
+- **`j.Follow` returns when the attempt ends,** though `j` stays open, or at
+  once when there is none. Give it `Next`, with `After` the state's `LastSeq`,
+  to be sure of an attempt that another goroutine is about to start, or
+  `KeepFollowing` to stay for every attempt to come. It then returns
+  `ErrJournalClosed` if `j` is closed.
+- **`ErrRunnerGone`** comes when the latest attempt has not finished and
+  nothing is running it: the server was restarted since, say, and the
+  operation is waiting to be resumed.
+- **Don't call them from the run's own observers.** The run waits for its
+  observers, so it could never answer. Call them from another goroutine.
+
+A page that draws the operation needs no history: it takes `j.State()`, then
+follows on from its `LastSeq`, applying each event to that `State`.
+[examples/06-web](../examples/06-web) does this.
 
 ## Reading a journal from another process
 

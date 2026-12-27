@@ -134,7 +134,7 @@ func WithStopper(s *Stopper) Option {
 type StopRequest struct {
 	Mode StopMode
 	// By is how the request was made: "stopper" for a [Stopper], "control"
-	// for [RequestStop], "timeout" for a gate's [TimeoutStop], "stop-after"
+	// for [RequestStop] and [Journal.RequestStop], "timeout" for a gate's [TimeoutStop], "stop-after"
 	// for [WithStopAfter].
 	By string
 	// Who is who or what asked, as they said: for a gate's timeout, its
@@ -142,7 +142,7 @@ type StopRequest struct {
 	// stopped after.
 	Who string
 	// UID is the user that owned a [RequestStop] request's file. It is nil
-	// for a Stopper.
+	// for a request made in the run's own process.
 	UID *int
 }
 
@@ -155,16 +155,18 @@ const (
 	byStopAfter = "stop-after"
 )
 
-// stopSignal is a run's graceful stop: the first request wins, and is
-// readable once done is closed.
+// stopSignal is a run's graceful stop, or its cancel: the first request wins,
+// and is readable once done is closed.
 type stopSignal struct {
 	once sync.Once
 	done chan struct{}
 	req  StopRequest
+	// written is closed once the journal has a stop of the signal's mode.
+	written chan struct{}
 }
 
 func newStopSignal() *stopSignal {
-	return &stopSignal{done: make(chan struct{})}
+	return &stopSignal{done: make(chan struct{}), written: make(chan struct{})}
 }
 
 // fire asks for the stop. Only the first request counts.
@@ -196,10 +198,14 @@ func (r *runner) stopping() bool {
 	}
 }
 
-// cancelled reports whether ctx is done. It first acts on a Stopper's
-// cancel the watcher hasn't acted on yet, so a cancel asked at the same time
+// cancelled reports whether ctx is done. It first acts on a cancel, from a
+// Stopper or [Journal.RequestStop], that the watcher hasn't acted on yet, so a cancel asked at the same time
 // as a stop always outranks it: check this before [runner.stopping].
 func (r *runner) cancelled(ctx context.Context) bool {
+	if closed(r.cancelAsked.done) {
+		r.cancelRequested(r.cancelAsked.req)
+	}
+
 	if r.stopper != nil {
 		select {
 		case <-r.stopper.cancelDone():
@@ -243,7 +249,9 @@ func (r *runner) noteStopLocked() {
 
 	r.stopNoted = true
 
-	_ = r.emitLocked(stopEvent(r.plan.root.path, r.stop.req))
+	if err := r.emitLocked(stopEvent(r.plan.root.path, r.stop.req)); err == nil {
+		close(r.stop.written)
+	}
 }
 
 // noteRequested keeps the stop request e records, as [State] reads it: a
@@ -258,7 +266,9 @@ func (r *runner) noteRequested(e Event) {
 // cancelRequested records a request to cancel the run, once, and cancels it.
 func (r *runner) cancelRequested(req StopRequest) {
 	r.cancelNoted.Do(func() {
-		_ = r.emit(stopEvent(r.plan.root.path, req))
+		if err := r.emit(stopEvent(r.plan.root.path, req)); err == nil {
+			close(r.cancelAsked.written)
+		}
 
 		cause := "pipeline: cancel requested"
 		if req.Who != "" {
@@ -274,17 +284,17 @@ func stopEvent(path string, req StopRequest) Event {
 }
 
 // watchStop records a stop request as soon as it is made, so viewers learn
-// of it while steps are still running, and acts on a Stopper's cancel, until
-// done is closed.
+// of it while steps are still running, and acts on a cancel asked for in this
+// process, until done is closed.
 func (r *runner) watchStop(done <-chan struct{}) {
 	var stopper, cancelled <-chan struct{}
 	if r.stopper != nil {
 		stopper, cancelled = r.stopper.stopDone(), r.stopper.cancelDone()
 	}
 
-	stopped := r.stop.done
+	stopped, asked := r.stop.done, r.cancelAsked.done
 
-	for stopper != nil || stopped != nil || cancelled != nil {
+	for stopper != nil || stopped != nil || cancelled != nil || asked != nil {
 		select {
 		case <-stopper:
 			r.stop.fire(r.stopperRequest())
@@ -298,6 +308,10 @@ func (r *runner) watchStop(done <-chan struct{}) {
 			r.cancelRequested(r.stopperCancel())
 
 			cancelled = nil
+		case <-asked:
+			r.cancelRequested(r.cancelAsked.req)
+
+			asked = nil
 		case <-done:
 			return
 		}

@@ -66,7 +66,9 @@ type Result struct {
 // stop WithStopAfter asked for.
 //
 // Other processes stop or cancel a run on a file journal with
-// [RequestStop], and approve its gates with [Approve]. Run makes a
+// [RequestStop], and approve its gates with [Approve]. This process can do
+// both through j, whatever kind it is: see [Journal.RequestStop] and
+// [Journal.Approve]. For a file journal, Run makes a
 // directory for their requests beside the journal, named after it with
 // ".control" added, that only its owner can write to.
 //
@@ -95,9 +97,7 @@ type Result struct {
 // Run runs what it undid again.
 //
 // Run returns an error for a nil plan or journal, or one not made by this
-// package's constructors. Nil options are ignored. On a [MemoryJournal], it
-// refuses a plan with a gate that has no Approvers and no Timeout, as
-// nothing could release it ([ErrGateUnreleasable]).
+// package's constructors. Nil options are ignored.
 //
 // A journal has one attempt in progress at a time. Run refuses a journal
 // that has one already, from another Run or a [Rollback], with an error that
@@ -120,13 +120,6 @@ func Run(ctx context.Context, plan *Plan, j *Journal, opts ...Option) (*Result, 
 func attempt(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollback bool) (*Result, error) {
 	if err := errors.Join(plan.usable(), j.usable()); err != nil {
 		return nil, err
-	}
-
-	// A rollback undoes steps, and waits at no gate.
-	if !rollback {
-		if err := unreleasable(plan, j); err != nil {
-			return nil, err
-		}
 	}
 
 	cfg := newConfig(opts)
@@ -220,7 +213,9 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, stopAf
 		stopper:       cfg.stopper,
 		stopAfter:     stopAfter,
 		stop:          newStopSignal(),
-		gates:         map[string]chan controlRequest{},
+		cancelAsked:   newStopSignal(),
+		over:          make(chan struct{}),
+		gates:         map[string]*openGate{},
 		control:       control,
 		controlPoll:   cfg.controlPoll,
 		forced:        cfg.force && !rollback && len(prev.Attempts) > 0,
@@ -229,6 +224,8 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, stopAf
 		budget:        cfg.outputBudget,
 		workEnded:     cfg.workEnded,
 	}
+
+	defer r.takeRequests()()
 
 	res, err := r.run(runCtx, cfg.data)
 
@@ -284,6 +281,10 @@ type runner struct {
 	stopNoted   bool
 	halted      atomic.Bool
 	cancelNoted sync.Once
+	// cancelAsked is a request made with [Journal.RequestStop] to cancel the
+	// run. over is closed once the attempt has ended.
+	cancelAsked *stopSignal
+	over        chan struct{}
 	// requested, guarded by mu, is the stop the journal records for the
 	// attempt, as State reads it: the first written, or a cancel written
 	// after a graceful stop. It is what the Result says.
@@ -296,10 +297,10 @@ type runner struct {
 	draining    map[string]bool
 	drainFailed map[string]bool
 
-	// gates are the gates waiting for approval through the control
-	// directory, by path.
+	// gates are the gates waiting that [Approve] or [Journal.Approve] can
+	// release, by path.
 	gatesMu sync.Mutex
-	gates   map[string]chan controlRequest
+	gates   map[string]*openGate
 
 	// control is the directory other processes write requests to, if the
 	// journal is a file; controlPoll is how often it is read.

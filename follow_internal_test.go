@@ -44,16 +44,14 @@ func TestFollow_ARunnerThatStartsDuringTheLastCheckIsNotReportedGone(t *testing.
 	)
 
 	f := &follower{
-		reader: journalReader{path: path},
-		state:  newState(),
-		opts:   FollowOptions{Poll: time.Millisecond},
+		state: newState(),
 		observers: []Observer{ObserverFunc(func(_ context.Context, e Event) {
 			mu.Lock()
 			defer mu.Unlock()
 
 			seen = append(seen, e)
 		})},
-		locked: func(string) bool {
+		src: &pathSource{journalReader: journalReader{path: path}, poll: time.Millisecond, locked: func(string) bool {
 			checks++
 			if checks == 1 {
 				// The journal is free at this instant; the new runner takes
@@ -65,7 +63,7 @@ func TestFollow_ARunnerThatStartsDuringTheLastCheckIsNotReportedGone(t *testing.
 			}
 
 			return live.Load()
-		},
+		}},
 	}
 
 	done := make(chan error, 1)

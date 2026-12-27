@@ -119,14 +119,14 @@ func openJournal(journal string, create bool) (*Journal, error) {
 		return nil, fmt.Errorf("pipeline: open journal: %w", err)
 	}
 
-	seq, err := repairJournal(journal, f)
+	seq, size, err := repairJournal(journal, f)
 	if err != nil {
 		_ = f.Close()
 
 		return nil, err
 	}
 
-	return &Journal{store: &fileStore{path: journal, f: f, sync: f.Sync}, seq: seq, path: journal}, nil
+	return &Journal{store: &fileStore{path: journal, f: f, sync: f.Sync, size: size}, seq: seq, path: journal}, nil
 }
 
 // openJournalFile opens path for appending, creating it if need be and
@@ -215,8 +215,9 @@ func flock(f *os.File, how int) error {
 }
 
 // repairJournal validates the file, removes a half-written last line, and
-// returns the last sequence number. The caller holds the lock.
-func repairJournal(path string, f *os.File) (int64, error) {
+// returns the last sequence number and the file's size. The caller holds the
+// lock.
+func repairJournal(path string, f *os.File) (int64, int64, error) {
 	var seq int64
 
 	valid, err := scanJournal(path, func(line []byte) error {
@@ -238,27 +239,27 @@ func repairJournal(path string, f *os.File) (int64, error) {
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 
 	info, err := f.Stat()
 	if err != nil {
-		return 0, fmt.Errorf("pipeline: open journal: %w", err)
+		return 0, 0, fmt.Errorf("pipeline: open journal: %w", err)
 	}
 
 	if info.Size() == valid {
-		return seq, nil
+		return seq, valid, nil
 	}
 
 	if err := f.Truncate(valid); err != nil {
-		return 0, fmt.Errorf("pipeline: open journal: remove half-written line: %w", err)
+		return 0, 0, fmt.Errorf("pipeline: open journal: remove half-written line: %w", err)
 	}
 
 	if err := f.Sync(); err != nil {
-		return 0, fmt.Errorf("pipeline: open journal: %w", err)
+		return 0, 0, fmt.Errorf("pipeline: open journal: %w", err)
 	}
 
-	return seq, nil
+	return seq, valid, nil
 }
 
 // checkLine validates one journal line and returns its schema version and
@@ -320,6 +321,8 @@ type fileStore struct {
 	path string
 	f    *os.File
 	sync func() error
+	// size is where the last line whose append returned ends.
+	size int64
 
 	// broken is the first write or sync failure. After it the file may end
 	// in a half-written line, so nothing more is written until the journal is
@@ -351,8 +354,35 @@ func (s *fileStore) append(line []byte, durable bool) error {
 		}
 	}
 
+	s.size += int64(len(line))
+
 	return nil
 }
+
+func (s *fileStore) reader() storeReader {
+	return &fileReader{journalReader: journalReader{path: s.path}, store: s}
+}
+
+// fileReader is a storeReader. Its position counts bytes.
+type fileReader struct {
+	journalReader
+
+	store *fileStore
+}
+
+func (r *fileReader) catchUp() { r.limit = r.store.size }
+
+func (r *fileReader) next(fn func(line []byte) error) error {
+	if r.offset >= r.limit {
+		return nil
+	}
+
+	return r.journalReader.next(fn)
+}
+
+func (r *fileReader) position() int64 { return r.offset }
+
+func (r *fileReader) end() int64 { return r.limit }
 
 func (s *fileStore) scan(fn func(line []byte) error) error {
 	_, err := scanJournal(s.path, fn)

@@ -50,7 +50,8 @@
 // [GroupNode.CancelOnError]), what runs when one does
 // ([GroupNode.OnFailure]), and whether a stop waits for it to finish
 // ([GroupNode.DrainOnStop]). A [Gate] waits for an approval, from an
-// [Approver] such as [github.com/ruffel/pipeline/cli.StdinApprover] or from [Approve].
+// [Approver] such as [github.com/ruffel/pipeline/cli.StdinApprover], or from
+// [Approve] or [Journal.Approve].
 //
 // # Writing steps
 //
@@ -101,8 +102,10 @@
 // that went as asked from a failure.
 //
 // A [Stopper] stops a run gracefully, and
-// [github.com/ruffel/pipeline/cli.HandleSignals] wires one to Ctrl-C. From another process, [RequestStop] stops a run and [Approve]
-// releases a gate, through a directory beside the journal file.
+// [github.com/ruffel/pipeline/cli.HandleSignals] wires one to Ctrl-C.
+// From another process, [RequestStop] stops a run and [Approve] releases a
+// gate, through a directory beside the journal file. The program running the
+// attempt does the same with [Journal.RequestStop] and [Journal.Approve].
 //
 // # Watching and status
 //
@@ -117,7 +120,8 @@
 // [github.com/ruffel/pipeline/observers/slogobs] logs to a
 // [log/slog.Logger], and the observers/terminal module has a styled view.
 //
-// [Follow] delivers a journal's events to observers in another process.
+// [Follow] delivers a journal's events to observers in another process, and
+// [Journal.Follow] to more observers in this one.
 // [FollowOptions] chooses how much history to replay. With its Next field
 // set, Follow follows one attempt to its end: a launcher passes the
 // journal's LastSeq from before it started the run, and a viewer attaching

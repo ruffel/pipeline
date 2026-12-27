@@ -208,13 +208,15 @@ what it is, so it raises no `v`.
 
 `who` is whoever asked or approved, as they named themselves, or the full
 path of the element for `stop-after`, and `uid` the user that owned a request
-made from another process.
+made from another process. One made in the run's own process, through its
+`Journal`, has no `uid`.
 
 On a `gate.released`, `control` and `timeout` are the run's own words, but
 nothing stops an `Approver` from giving one of them as its name. Tell the
 releases apart by what else they carry: one by the gate's timeout has a
-`policy`, which no other has, and one by `Approve` has a `uid`. An approver
-whose name is empty leaves `by` out.
+`policy`, which no other has, and one by `Approve` from another process has a
+`uid`. One by `Journal.Approve` has neither, so give no approver of your own
+the name `control`. An approver whose name is empty leaves `by` out.
 
 An `error` is an object, never a string:
 

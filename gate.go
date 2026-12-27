@@ -7,7 +7,6 @@ import (
 	"maps"
 	"runtime/debug"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -15,22 +14,6 @@ import (
 // ErrGateDeclined is the error a gate fails with when it times out under
 // [TimeoutDecline].
 var ErrGateDeclined = errors.New("pipeline: the gate timed out and was declined")
-
-// ErrGateUnreleasable is matched by the error [Run] returns when a gate has
-// nothing left that could release it, on a [MemoryJournal], where [Approve]
-// can't reach it, and with no Timeout. Such a gate could only wait until the
-// run is stopped or cancelled, so it fails instead.
-//
-// If the gate has no Approvers at all, Run returns the error before the
-// attempt starts, naming every such gate's path. Nothing was run, and
-// nothing was written to the journal.
-//
-// If its Approvers all withdraw while it waits, the gate fails at the
-// moment the last one does: the journal records it failed and not released,
-// the run fails, and the error is a [StepError] with the gate's path. A
-// later attempt waits at the gate again, as it does at a declined gate, which
-// the journal records as released with the policy decline, and failed.
-var ErrGateUnreleasable = errors.New("pipeline: nothing can release the gate")
 
 // TimeoutPolicy says what a gate does when it times out.
 type TimeoutPolicy string
@@ -51,14 +34,13 @@ const (
 type GateOptions struct {
 	// Prompt says what is being approved, such as "Upgrade datacenter DC2?".
 	Prompt string
-	// Approvers can each release the gate; the first to approve wins. On a
-	// file journal, [Approve] can always release it too.
+	// Approvers can each release the gate; the first to approve wins. A gate
+	// needs none: [Journal.Approve] can always release it, from the program
+	// running it, and so can [Approve], from any other, on a file journal.
 	//
-	// An approver that can no longer answer withdraws. If every approver
-	// has withdrawn, and the gate has no Timeout and is on a [MemoryJournal],
-	// nothing is left that could release it: the gate fails with
-	// [ErrGateUnreleasable]. On a file journal, or with a Timeout, it goes on
-	// waiting for [Approve] or the timeout.
+	// An approver that can no longer answer withdraws. If every one has, the
+	// gate goes on waiting to be approved, for its Timeout, or for the run to
+	// be stopped or cancelled.
 	//
 	// Once the gate is released, the run waits up to a second for every
 	// approver still waiting to stop, before it goes on: see [Approver].
@@ -74,9 +56,7 @@ type GateOptions struct {
 // Approver answers a gate. Wait blocks until the approver approves, and
 // returns who approved. It returns an error when it can no longer answer, as
 // a reader of a lost terminal would: it withdraws, and the gate goes on
-// waiting for its other approvers. A panic in Wait or Name withdraws too.
-// Once every approver has withdrawn, a gate that nothing else could release
-// fails: see [GateOptions].Approvers.
+// waiting. A panic in Wait or Name withdraws too.
 //
 // ctx is done when the gate is released some other way, or the run stops or
 // is cancelled. Wait must then return promptly; what it returns is ignored.
@@ -91,7 +71,7 @@ type GateOptions struct {
 type Approver interface {
 	// Name identifies the approver, such as "stdin". It is recorded as what
 	// released the gate. Don't use "control" or "timeout", which the journal
-	// uses for [Approve] and a gate's timeout.
+	// uses for [Approve] and [Journal.Approve], and for a gate's timeout.
 	Name() string
 	Wait(ctx context.Context, gate GateInfo) (who string, err error)
 }
@@ -114,13 +94,10 @@ type GateNode struct {
 }
 
 // Gate returns a step that waits for approval before the run goes on, from
-// one of opts.Approvers, from [Approve] in any process (on a file journal),
-// or from its timeout policy.
-//
-// A gate needs something that can release it: on a [MemoryJournal], a gate
-// with no Approvers and no Timeout makes [Run] fail with
-// [ErrGateUnreleasable] before anything runs, and one with no Timeout whose
-// Approvers all withdraw fails with it as the last one does.
+// one of opts.Approvers, from [Journal.Approve] in the program running it,
+// from [Approve] in any other (on a file journal), or from its timeout
+// policy. With no Approvers and no Timeout it waits until one of those two
+// approves it, or the run is stopped or cancelled.
 //
 // The journal records the gate waiting, with its deadline, and what released
 // it. A gate released in an earlier attempt doesn't wait again. One that a
@@ -153,38 +130,6 @@ func (g GateNode) Description(d string) GateNode {
 
 func (GateNode) element() {}
 
-// unreleasable returns an error matching [ErrGateUnreleasable] that names
-// the gates of plan that nothing could release on j, or nil if there are
-// none. On a file journal, [Approve] can release any gate.
-func unreleasable(plan *Plan, j *Journal) error {
-	if j.path != "" {
-		return nil
-	}
-
-	var paths []string
-
-	var walk func(n *node)
-
-	walk = func(n *node) {
-		if n.kind == KindGate && len(n.gate.approvers) == 0 && n.gate.timeout == 0 {
-			paths = append(paths, n.path)
-		}
-
-		for _, c := range n.children {
-			walk(c)
-		}
-	}
-
-	walk(plan.root)
-
-	if len(paths) == 0 {
-		return nil
-	}
-
-	return fmt.Errorf("%w: %s: it has no Approvers and no Timeout, and Approve can't reach a run on a memory journal",
-		ErrGateUnreleasable, strings.Join(paths, ", "))
-}
-
 // gateSettings is a validated gate's options.
 type gateSettings struct {
 	prompt    string
@@ -201,9 +146,6 @@ const (
 	gateTimedOut
 	gateStopped
 	gateCancelled
-	// gateWithdrawn is a gate whose approvers all withdrew, with nothing
-	// else that could release it.
-	gateWithdrawn
 )
 
 // gateRelease is how a gate's wait ended, and by whom if it was approved.
@@ -236,8 +178,8 @@ func (r *runner) gate(ctx context.Context, n *node) error {
 		return err
 	}
 
-	approvals := r.openGate(n.path)
-	defer r.closeGate(n.path)
+	open := r.openGate(n.path)
+	defer r.closeGate(n.path, open)
 
 	g := n.gate
 	info := GateInfo{Path: n.path, Prompt: g.prompt}
@@ -257,12 +199,12 @@ func (r *runner) gate(ctx context.Context, n *node) error {
 		return err
 	}
 
-	rel, err := r.await(ctx, n, info, approvals, timeout)
+	rel, err := r.await(ctx, n, info, open.approvals, timeout)
 	if err != nil {
 		return err
 	}
 
-	return r.released(ctx, n, r.prevailing(ctx, rel), start)
+	return r.released(ctx, n, open, r.prevailing(ctx, rel), start)
 }
 
 // prevailing is how the wait ended once anything else already pending is
@@ -291,13 +233,7 @@ func (r *runner) prevailing(ctx context.Context, rel gateRelease) gateRelease {
 const approverGrace = time.Second
 
 // await waits for the first of: an approval, the timeout, a stop or a
-// cancel. Approvers that withdraw are recorded, and the wait goes on, until
-// the last one withdraws from a gate nothing else could release.
-//
-// Only a gate on a memory journal with no timeout ends that way. On a file
-// journal, [Approve] from another process can still release the gate, and
-// with a timeout its policy decides it in time: either way the wait has an
-// end, and an operator may be relying on it.
+// cancel. Approvers that withdraw are recorded, and the wait goes on.
 //
 // Once the wait has ended, the approvers still waiting are told to stop, and
 // await waits up to [approverGrace] in all for their Waits to return, so none
@@ -341,9 +277,6 @@ func (r *runner) await(
 func (r *runner) wait(
 	ctx context.Context, n *node, asked *asking, approvals <-chan controlRequest, timeout <-chan time.Time,
 ) (gateRelease, error) {
-	left := len(n.gate.approvers)
-	stranded := r.journal.path == "" && n.gate.timeout == 0
-
 	for {
 		select {
 		case req := <-approvals:
@@ -360,10 +293,6 @@ func (r *runner) wait(
 				Message: fmt.Sprintf("approver %s withdrew: %v", a.name, a.err),
 			}); err != nil {
 				return gateRelease{}, err
-			}
-
-			if left--; left == 0 && stranded {
-				return gateRelease{end: gateWithdrawn}, nil
 			}
 		case <-timeout:
 			return gateRelease{end: gateTimedOut}, nil
@@ -486,7 +415,7 @@ func (s *asking) ask(ctx context.Context, i int, a Approver, info GateInfo) {
 
 // released records how the gate's wait ended, and returns what its group
 // acts on.
-func (r *runner) released(ctx context.Context, n *node, rel gateRelease, start time.Time) error {
+func (r *runner) released(ctx context.Context, n *node, open *openGate, rel gateRelease, start time.Time) error {
 	finished := Event{Kind: EventStepFinished, Path: n.path, Outcome: OutcomePassed}
 
 	var err error
@@ -498,6 +427,8 @@ func (r *runner) released(ctx context.Context, n *node, rel gateRelease, start t
 		}); eerr != nil {
 			return eerr
 		}
+
+		open.end(true)
 	case rel.end == gateTimedOut && n.gate.onTimeout == TimeoutStop:
 		// The gate stays unreleased: the run stops before it, as if asked.
 		// await has already asked, so this only makes sure of it.
@@ -522,12 +453,6 @@ func (r *runner) released(ctx context.Context, n *node, rel gateRelease, start t
 		if n.gate.onTimeout == TimeoutDecline {
 			finished.Outcome, err = OutcomeFailed, ErrGateDeclined
 		}
-	case rel.end == gateWithdrawn:
-		// The gate is not released: it fails, and a later attempt waits
-		// again.
-		finished.Outcome = OutcomeFailed
-		err = fmt.Errorf("%w: every approver withdrew, and with no Timeout, Approve can't reach a run on a memory journal",
-			ErrGateUnreleasable)
 	default:
 		r.markCut()
 
@@ -550,33 +475,63 @@ func (r *runner) released(ctx context.Context, n *node, rel gateRelease, start t
 	}
 }
 
-// openGate makes the gate at path ready for approvals from the control
-// directory, and returns where they arrive.
-func (r *runner) openGate(path string) <-chan controlRequest {
+// openGate is a gate that is waiting.
+type openGate struct {
+	// approvals is where approvals arrive that no Approver gave.
+	approvals chan controlRequest
+
+	// ended is closed once the gate is through waiting, and approved then
+	// says whether an approval released it.
+	once     sync.Once
+	ended    chan struct{}
+	approved bool
+}
+
+// end says that the gate is through waiting. Only the first call counts.
+func (g *openGate) end(approved bool) {
+	g.once.Do(func() {
+		g.approved = approved
+		close(g.ended)
+	})
+}
+
+// openGate makes the gate at path ready to be approved.
+func (r *runner) openGate(path string) *openGate {
 	r.gatesMu.Lock()
 	defer r.gatesMu.Unlock()
 
-	ch := make(chan controlRequest, 1)
-	r.gates[path] = ch
+	g := &openGate{approvals: make(chan controlRequest, 1), ended: make(chan struct{})}
+	r.gates[path] = g
 
-	return ch
+	return g
 }
 
-func (r *runner) closeGate(path string) {
+// closeGate makes the gate at path take no more approvals. Unless one
+// released it, whoever is waiting for theirs to learns that it did not.
+func (r *runner) closeGate(path string, g *openGate) {
 	r.gatesMu.Lock()
 	defer r.gatesMu.Unlock()
 
 	delete(r.gates, path)
+	g.end(false)
 }
 
-// approveGate hands an approval to the gate at path, if it is waiting.
-func (r *runner) approveGate(req controlRequest) {
+// approveGate hands an approval to the gate it is for, and returns the gate,
+// or nil if it is not waiting. One that has an approval already takes no
+// other.
+func (r *runner) approveGate(req controlRequest) *openGate {
 	r.gatesMu.Lock()
 	defer r.gatesMu.Unlock()
 
-	select {
-	case r.gates[req.Gate] <- req:
-	default:
-		// Not waiting, or already approved.
+	g := r.gates[req.Gate]
+	if g == nil {
+		return nil
 	}
+
+	select {
+	case g.approvals <- req:
+	default:
+	}
+
+	return g
 }

@@ -38,6 +38,14 @@ section even if your tool compiles.
   whose reader has gone ends the process, as in any Go program. Set
   `cli.SignalOptions{IgnorePipe: true}` for a run that should outlive the
   terminal or the pipe it writes to.
+- **A gate that nothing answers waits, on a `MemoryJournal` too.** `Run`
+  refused one with no `Approvers` and no `Timeout` there, and failed one whose
+  approvers had all withdrawn, with `ErrGateUnreleasable`. The program can now
+  release any gate with `Journal.Approve`, so the error is gone. A test that
+  relied on it needs a `Timeout` on the gate, or a context with a deadline.
+- **The plain observer lists the warnings that stand in the plan's order,** as
+  `State.Warnings` does, where it listed them as they came. An item that
+  warned twice is listed once, where it was. Update golden files.
 - **`DescribeState` says "run resumes it; rollback is refused"** with a
   semicolon, where it said "or rollback is refused". Update golden files.
 
@@ -86,6 +94,20 @@ pipeline.WithPlanChange(pipeline.MatchByPath) -> pipeline.WithPlanChange()
   a failed target, use `Add`.
 - **An error matching `ErrInputsChanged` names the fields that changed.**
 
+### Added
+
+- **`Journal.Follow`, `Journal.Approve` and `Journal.RequestStop`** watch and
+  control a run from the program that is running it, with no file and no
+  polling, on a `MemoryJournal` too. A server that opened its own journal by
+  path to do this can stop.
+  [A run in your own process](./docs/reference.md#a-run-in-your-own-process)
+  has the rules.
+- **`State.Apply(e)`** replays one event onto a `State`, for a viewer that is
+  given events one at a time. The zero `State` is ready to use.
+- **`ClockReleaser`** is an optional interface of a `Clock` of your own, told
+  when the run no longer waits on a channel that its `After` returned.
+  `pipelinetest.FakeClock` has it.
+
 ### Removed
 
 | Gone                                                                                      | Use instead                                                                                       |
@@ -101,6 +123,7 @@ pipeline.WithPlanChange(pipeline.MatchByPath) -> pipeline.WithPlanChange()
 | `Wrap`                                                                                      | `WrapWith`, with a `Run` hook                                                                     |
 | `WithResume`, `ResumeVerify`, `ResumeTrust`                                                 | Nothing: a resume asks each step's `Check`, and skips one that passed and has none                |
 | `WithInputConsumers`, `WithInputChange`, `InputChange`, `InputChangeError`                  | Look at `j.State()` before the run, and pass `WithNewInputs()` if the change is fine               |
+| `ErrGateUnreleasable`                                                                       | Nothing: such a gate waits, and `Journal.Approve` releases it                                     |
 | `State.Unfinished`, `PointOfNoReturn`, `WaitingGates`, `Draining`                           | `State.Next()`: its `Situation`, `PointOfNoReturn`, `Gates` and `Draining`                         |
 | `Stopper.Done`                                                                              | `Result.Stop`, which says what asked the run to stop                                              |
 | `pipelinetest.Golden`, `UpdateEnv`                                                          | A comparison in the test: see [Golden files](./docs/reference.md#golden-files-of-a-journal)        |
