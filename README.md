@@ -961,15 +961,14 @@ The `cli` package's `StdinApprover` asks on the terminal, and its
 `LineApprover` on any reader and writer, such as a socket. Anything else that can say yes, such as a chat bot,
 is an `Approver` of your own.
 `Approve` releases a gate from another process, by its path, so nothing has to
-wait on a terminal. `Timeout` is optional. When it passes, `TimeoutStop` stops
+wait on a terminal, and the journal's own `Approve` method does it from the
+program that is running the plan, such as a server. `Timeout` is optional. When it passes, `TimeoutStop` stops
 the run, `TimeoutDecline` fails the gate, and `TimeoutContinue` releases it as
 if approved. A gate released in an earlier attempt doesn't wait again.
 
-A gate needs something that can release it: on a `MemoryJournal`, which
-`Approve` can't reach, one that nothing could release is refused, or fails,
-with `ErrGateUnreleasable`. An approver that can no longer answer, such as
-`StdinApprover` with no terminal, withdraws, and the gate waits on for the
-others. [Resume rules](./docs/reference.md#resume-rules) has the cases.
+An approver that can no longer answer, such as `StdinApprover` with no
+terminal, withdraws, and the gate waits on. A gate with no `Timeout` waits
+until it is approved or the run is stopped, however long that takes.
 
 On a file journal, a tool gives its operator an `approve` command. Here the
 publish tool of [A tool around it](#a-tool-around-it) waits for an approval
@@ -1218,7 +1217,8 @@ journal, whether a step has already used the old one:
   cancels the running steps. Its `IgnorePipe` option lets a run outlive the
   terminal or pipe it writes to. `Stopper.Cancel` cancels from code, and unlike
   cancelling the context, records who asked.
-- **`RequestStop`** does either from another process.
+- **`RequestStop`** does either from another process, and the journal's own
+  `RequestStop` method from the program that is running the plan.
 - **`WithStopAfter`** stops the run once the step or group it names has
   finished.
 - **Cancelling the context** cancels the running steps.
@@ -1287,7 +1287,13 @@ has the rules, and what `NewPlan` checks.
 
 ### Watching and controlling from elsewhere
 
-Any process can read the journal while a run writes it:
+A program that runs the plan itself, such as a server, watches and controls it
+through its `*Journal`: `j.Follow`, `j.State`, `j.Approve` and
+`j.RequestStop`. They need no file, so they work on a `MemoryJournal` too.
+[A run in your own process](./docs/reference.md#a-run-in-your-own-process) has
+the rules, and [examples/06-web](./examples/06-web) is such a server.
+
+Any other process can read a journal file while a run writes it:
 
 - **`Follow`** delivers its events to observers as they are written, like
   `tail -f`. A viewer sees exactly what the runner's own observers saw, and
@@ -1304,7 +1310,7 @@ and must tell a journal that isn't there from one that has had no attempts:
 
 An observer of your own, or a viewer in another language, reads the events
 themselves. [JOURNAL.md](./JOURNAL.md) lists every kind of event and its fields.
-[examples/06-web](./examples/06-web) is such a viewer: a web page built on
+[examples/07-viewer](./examples/07-viewer) is such a viewer: a web page built on
 `Inspect`, `State.Next`, `Follow`, `Approve` and `RequestStop`.
 
 `Approve` and `RequestStop` work through a directory beside the journal, as
@@ -1476,9 +1482,12 @@ its own directory, and says at the top of its `main.go` what to try.
    read back from the journal, a secret, a step with nothing of its own to
    undo, a heartbeat on a long silent step, a result for each migration, and
    tests that crash its steps
-6. **[06-web](./examples/06-web)**: a viewer in a browser, in a process of its
-   own. Where every step stands, the events as they are written, and buttons
-   to approve a gate or stop the run
+6. **[06-web](./examples/06-web)**: a server that runs operations in its own
+   process. A browser starts one, watches it, approves its gate, stops it, and
+   resumes it, also after the server has been restarted
+7. **[07-viewer](./examples/07-viewer)**: a viewer in a browser, in a process
+   of its own. Where every step stands, the events as they are written, and
+   buttons to approve a gate or stop the run
 
 ## Stability
 

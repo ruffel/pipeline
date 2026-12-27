@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploys</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { max-width: 640px; margin: 32px auto; padding: 0 16px; font: 16px/1.5 system-ui, sans-serif; }
+  form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+  label { display: grid; gap: 4px; }
+  input, button { font: inherit; padding: 4px 8px; }
+</style>
+</head>
+<body>
+<h1>Deploys</h1>
+<form method="post" action="/deploys">
+  <label>Service <input name="service" value="shop" required pattern="[a-z0-9][a-z0-9.\-]*"></label>
+  <label>Version <input name="version" value="1.4.0" required pattern="[a-z0-9.\-]+"></label>
+  <button>Deploy</button>
+</form>
+{{if .}}
+<ul>{{range .}}
+  <li><a href="/deploys/{{.}}">{{.}}</a></li>{{end}}
+</ul>
+{{else}}
+<p>Nothing has been deployed yet.</p>
+{{end}}
+</body>
+</html>

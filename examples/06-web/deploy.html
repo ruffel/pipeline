@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.}}</title>
+<style>
+  :root { color-scheme: light dark; --passed: light-dark(#1a7f4b, #4cc38a); --failed: light-dark(#c0392b, #ff7b72);
+          --active: light-dark(#1f6feb, #6cb0ff); --waiting: light-dark(#9a5b00, #f0b35a); }
+  body { max-width: 640px; margin: 32px auto; padding: 0 16px; font: 16px/1.5 system-ui, sans-serif; }
+  h1 { margin-bottom: 0; overflow-wrap: anywhere; }
+  button { font: inherit; padding: 2px 12px; }
+  ol { list-style: none; padding: 0; }
+  li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 4px 0; }
+  li b { min-width: 9em; }
+  .passed { color: var(--passed); }
+  .failed, #problem { color: var(--failed); }
+  .started { color: var(--active); }
+  .waiting { color: var(--waiting); }
+  pre { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+</style>
+</head>
+<body>
+<p><a href="/">All deploys</a></p>
+<h1>{{.}}</h1>
+<p id="situation" role="status">connecting</p>
+<p>
+  <button id="resume" hidden>Resume</button>
+  <button id="stop" hidden title="Let the running steps finish, and start nothing new">Stop</button>
+  <button id="cancel" hidden title="Cancel the running steps">Cancel</button>
+</p>
+<p id="problem" role="alert"></p>
+<ol id="steps"></ol>
+<pre id="output" aria-label="Output"></pre>
+<script>
+const $ = (id) => document.getElementById(id);
+
+// What the server and the steps say is set as text, never as HTML.
+function make(tag, cls, text) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  el.textContent = text;
+  return el;
+}
+
+// ask posts what a button asks for. What comes of it arrives as events.
+async function ask(what, fields) {
+  $('problem').textContent = '';
+  const res = await fetch(location.pathname + '/' + what, { method: 'POST', body: new URLSearchParams(fields) });
+  if (!res.ok) $('problem').textContent = await res.text();
+}
+
+$('resume').onclick = () => ask('resume');
+$('stop').onclick = () => ask('stop', { mode: 'graceful' });
+$('cancel').onclick = () => ask('stop', { mode: 'cancel' });
+
+function drawStep(step) {
+  const li = document.createElement('li');
+  const status = step.waiting ? 'waiting' : step.status;
+  li.append(make('b', '', step.path.split('/').slice(1).join(' / ')), make('span', status, status));
+
+  if (step.waiting) {
+    const button = make('button', '', 'Approve');
+    button.onclick = () => ask('approve', { gate: step.path });
+    li.append(make('span', '', step.prompt), button);
+  }
+
+  if (step.error) li.append(make('span', 'failed', step.error));
+  return li;
+}
+
+const stream = new EventSource(location.pathname + '/events');
+
+stream.onerror = () => { $('situation').textContent = 'the server is not answering'; };
+
+stream.onmessage = (message) => {
+  const { event, state } = JSON.parse(message.data);
+
+  $('situation').textContent = state.situation === 'resume' ? 'not finished' : state.situation;
+  $('stop').hidden = $('cancel').hidden = !state.live;
+  $('resume').hidden = state.situation !== 'resume';
+
+  if (event && event.kind === 'output') {
+    $('output').append(event.path + ' | ' + event.line + '\n');
+    $('output').scrollTop = $('output').scrollHeight;
+    return; // Nothing else has changed.
+  }
+
+  $('steps').replaceChildren(...state.steps.map(drawStep));
+};
+</script>
+</body>
+</html>
