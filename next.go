@@ -119,13 +119,12 @@ type Next struct {
 // it, so the two cannot disagree. Like that line, it depends only on the
 // latest attempt.
 //
-// An attempt with no outcome is running only if a process holds the journal,
-// as [State.Live] says: a state from [Inspect], [ReadEvents] or [Follow]. One
-// whose runner has gone was interrupted, and is resumed, or for a rollback
-// carried on with, like one that failed: its gates are waiting for nothing,
-// and nothing is finishing its groups. A running attempt that was asked to
-// stop is [SituationDraining] or [SituationStopping], whatever else it is
-// doing.
+// An attempt with no outcome is running only if its runner is still there, as
+// [State.Live] says. One whose runner has gone was interrupted, and is
+// resumed, or for a rollback carried on with, like one that failed: its gates
+// are waiting for nothing, and nothing is finishing its groups. A running
+// attempt that was asked to stop is [SituationDraining] or
+// [SituationStopping], whatever else it is doing.
 //
 // It goes by the plan that the latest attempt recorded, and can't say what
 // depends on the caller: [Run] and [Rollback] also refuse a plan of another

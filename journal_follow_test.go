@@ -145,6 +145,51 @@ func TestJournalFollow_ManyViewersOfARunningAttempt(t *testing.T) {
 	}
 }
 
+// The journal is free by the time a viewer sees that the attempt has
+// finished, however long the run's own observers take over it.
+func TestJournalFollow_TheNextAttemptCanStartOnceAViewerSeesTheEnd(t *testing.T) {
+	t.Parallel()
+
+	for name, j := range eachJournal(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			plan := mustPlan(t, pipeline.Effect("a", ok()))
+			slow := pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
+				if e.Kind == pipeline.EventRunFinished {
+					time.Sleep(20 * time.Millisecond)
+				}
+			})
+
+			finished := make(chan struct{}, 1)
+			viewer := pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
+				if e.Kind == pipeline.EventRunFinished {
+					finished <- struct{}{}
+				}
+			})
+
+			ctx, cancel := context.WithCancel(t.Context())
+			done := followOn(ctx, j, pipeline.FollowOptions{KeepFollowing: true}, viewer)
+
+			for range 5 {
+				go func() { _, _ = pipeline.Run(ctx, plan, j, pipeline.Force(), pipeline.WithObservers(slow)) }()
+
+				<-finished
+
+				st, err := j.State()
+				require.NoError(t, err)
+				require.False(t, st.Live)
+			}
+
+			_, err := pipeline.Run(t.Context(), plan, j, pipeline.Force())
+			require.NoError(t, err)
+
+			cancel()
+			require.ErrorIs(t, result(t, done).err, context.Canceled)
+		})
+	}
+}
+
 // The run doesn't wait for a viewer, and nor does another viewer.
 func TestJournalFollow_ASlowViewerHoldsNothingUp(t *testing.T) {
 	t.Parallel()

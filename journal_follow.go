@@ -27,7 +27,9 @@ import (
 //     Next waits for another attempt.
 //
 // The observers are given an event once j has recorded it, as the run's own
-// are. Don't call Follow from one of the run's own observers, which the run
+// are, but for the attempt's run.finished: they are given that once the
+// attempt is over, and its Run or Rollback about to return, so whoever sees it
+// can start the next attempt. Don't call Follow from one of the run's own observers, which the run
 // waits for.
 func (j *Journal) Follow(ctx context.Context, opts FollowOptions, observers ...Observer) (*State, error) {
 	if err := j.usable(); err != nil {
@@ -62,13 +64,30 @@ func (o *ownSource) end() int64 {
 	return o.storeReader.end()
 }
 
-// live is false for a closed journal, whatever its attempt is doing: nothing
-// more can be written to it.
 func (o *ownSource) live() bool {
 	o.journal.mu.Lock()
 	defer o.journal.mu.Unlock()
 
-	return !o.journal.closed && o.journal.busy.Load()
+	return o.journal.liveLocked()
+}
+
+// over waits until the attempt has ended. If the journal has an event after
+// its last, another has started, so it has.
+func (o *ownSource) over(ctx context.Context, seq int64) error {
+	for {
+		o.journal.mu.Lock()
+		over := !o.journal.busy.Load() || o.journal.seq > seq
+		changed := o.journal.changedLocked()
+		o.journal.mu.Unlock()
+
+		if over {
+			return nil
+		}
+
+		if err := waitFor(ctx, changed); err != nil {
+			return err
+		}
+	}
 }
 
 func (o *ownSource) watch() func(context.Context) error {
@@ -79,18 +98,16 @@ func (o *ownSource) watch() func(context.Context) error {
 		return func(context.Context) error { return ErrJournalClosed }
 	}
 
-	if o.journal.changed == nil {
-		o.journal.changed = make(chan struct{})
-	}
+	changed := o.journal.changedLocked()
 
-	changed := o.journal.changed
+	return func(ctx context.Context) error { return waitFor(ctx, changed) }
+}
 
-	return func(ctx context.Context) error {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-changed:
-			return nil
-		}
+func waitFor(ctx context.Context, changed <-chan struct{}) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-changed:
+		return nil
 	}
 }

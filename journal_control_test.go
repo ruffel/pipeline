@@ -58,10 +58,15 @@ func TestJournalApprove_ReleasesAGateNothingElseCould(t *testing.T) {
 			))
 			waitFor(t, lr.rec, pipeline.EventGateWaiting)
 
+			st, err := j.State()
+			require.NoError(t, err)
+			assert.True(t, st.Live, "an attempt is in progress")
+			assert.Equal(t, pipeline.SituationWaiting, st.Next().Situation)
+
 			require.NoError(t, j.Approve(t.Context(), "p/go", "alice"))
 
 			// Once it returns, the journal has the approval.
-			st, err := j.State()
+			st, err = j.State()
 			require.NoError(t, err)
 			assert.False(t, st.Element("p/go").Waiting)
 

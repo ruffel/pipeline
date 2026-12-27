@@ -1100,7 +1100,9 @@ for its path:
 
 - **`j.Follow`** delivers the events to observers, on whichever goroutine
   calls it. It does not poll: each write wakes it. A viewer that is slow holds
-  up neither the run nor another viewer.
+  up neither the run nor another viewer. An attempt's `run.finished` is
+  delivered once the attempt is over, its own observers flushed, so a server
+  can start the next one as soon as a viewer has seen it.
 - **`j.State`** is where everything stands now.
 - **`j.Approve`** releases a waiting gate, and **`j.RequestStop`** stops or
   cancels the run. Each returns once the journal has it, and the journal says

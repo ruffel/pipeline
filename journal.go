@@ -181,7 +181,8 @@ func (j *Journal) Events() ([]Event, error) {
 }
 
 // State replays the journal. See [Replay]. It reads the journal as it
-// replays, without holding its events in memory.
+// replays, without holding its events in memory. The State is Live if an
+// attempt is in progress on j.
 func (j *Journal) State() (*State, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -195,6 +196,8 @@ func (j *Journal) State() (*State, error) {
 	if err := j.store.scan(state.addLine); err != nil {
 		return nil, err
 	}
+
+	state.Live = j.liveLocked()
 
 	return state, nil
 }
@@ -235,6 +238,22 @@ func (j *Journal) end() {
 
 	j.busy.Store(false)
 	j.notify()
+}
+
+// liveLocked reports whether an attempt is in progress on the journal. One on
+// a closed journal is not: it can write nothing more. Call it with j.mu held.
+func (j *Journal) liveLocked() bool {
+	return !j.closed && j.busy.Load()
+}
+
+// changedLocked returns the channel that is closed when the journal next has
+// something new. Call it with j.mu held.
+func (j *Journal) changedLocked() <-chan struct{} {
+	if j.changed == nil {
+		j.changed = make(chan struct{})
+	}
+
+	return j.changed
 }
 
 // notify wakes whoever is following the journal. Call it with j.mu held.

@@ -102,6 +102,9 @@ pipeline.WithPlanChange(pipeline.MatchByPath) -> pipeline.WithPlanChange()
   path to do this can stop.
   [A run in your own process](./docs/reference.md#a-run-in-your-own-process)
   has the rules.
+- **`Journal.State` sets `State.Live`** while an attempt is in progress on
+  that `Journal`, so `Next` says what the attempt is doing. It was always
+  false there, and `Next` said to resume a run that was still going.
 - **`State.Apply(e)`** replays one event onto a `State`, for a viewer that is
   given events one at a time. The zero `State` is ready to use.
 - **`ClockReleaser`** is an optional interface of a `Clock` of your own, told

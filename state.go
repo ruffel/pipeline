@@ -51,8 +51,11 @@ type State struct {
 	// planned, without its children. [State.Element] still says where each
 	// one stood, and what it recorded stays readable.
 	Removed []NodeSpec
-	// Live reports whether a process held the journal open for writing when
-	// [Inspect] read it. It is false for states from other sources.
+	// Live reports whether the latest attempt may still be going on, as it
+	// was when the journal was read. From [Inspect], [ReadEvents] and
+	// [Follow] it says that a process holds the journal open for writing, and
+	// from [Journal.State] and [Journal.Follow] that an attempt is in
+	// progress on that Journal. It is false for a state from [Replay].
 	Live bool
 
 	elements map[string]ElementState
