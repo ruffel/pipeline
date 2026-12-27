@@ -121,6 +121,6 @@ jobs:
     permissions:
       contents: write # Write the draft release.
     steps:
-      - uses: release-drafter/release-drafter@v7
+      - uses: release-drafter/release-drafter@v8
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
