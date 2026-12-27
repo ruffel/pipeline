@@ -29,8 +29,8 @@ import (
 // The observers are given an event once j has recorded it, as the run's own
 // are, but for the attempt's run.finished: they are given that once the
 // attempt is over, and its Run or Rollback about to return, so whoever sees it
-// can start the next attempt. Don't call Follow from one of the run's own observers, which the run
-// waits for.
+// can start the next attempt. Don't call Follow from one of the run's own
+// observers, which the run waits for.
 func (j *Journal) Follow(ctx context.Context, opts FollowOptions, observers ...Observer) (*State, error) {
 	if err := j.usable(); err != nil {
 		return newState(), err
@@ -71,12 +71,14 @@ func (o *ownSource) live() bool {
 	return o.journal.liveLocked()
 }
 
-// over waits until the attempt has ended. If the journal has an event after
-// its last, another has started, so it has.
-func (o *ownSource) over(ctx context.Context, seq int64) error {
+// over waits until the attempt with that run ID has ended. If another has
+// written to the journal since, it has. An event of its own after its
+// run.finished, such as the warning that an observer panicked on that, says
+// nothing.
+func (o *ownSource) over(ctx context.Context, run string) error {
 	for {
 		o.journal.mu.Lock()
-		over := !o.journal.busy.Load() || o.journal.seq > seq
+		over := !o.journal.busy.Load() || o.journal.run != run
 		changed := o.journal.changedLocked()
 		o.journal.mu.Unlock()
 

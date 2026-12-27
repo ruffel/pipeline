@@ -198,10 +198,9 @@ type followSource interface {
 	// live reports whether whoever writes the journal still may: the process
 	// that holds the file, or the attempt in progress in this one.
 	live() bool
-	// over waits, for an attempt whose run.finished has the sequence number
-	// seq, until the attempt has let go of the journal, if the source can
-	// tell.
-	over(ctx context.Context, seq int64) error
+	// over waits until the attempt with that run ID, whose run.finished has
+	// been read, has let go of the journal, if the source can tell.
+	over(ctx context.Context, run string) error
 	// watch returns a function that waits until the journal may have
 	// something new since watch was called, and fails if it never will.
 	watch() (wait func(ctx context.Context) error)
@@ -253,7 +252,7 @@ func (p *pathSource) end() int64 {
 
 func (p *pathSource) live() bool { return p.locked(p.path) }
 
-func (*pathSource) over(context.Context, int64) error { return nil }
+func (*pathSource) over(context.Context, string) error { return nil }
 
 func (p *pathSource) watch() func(context.Context) error {
 	return func(ctx context.Context) error {
@@ -401,7 +400,7 @@ func (f *follower) line(ctx context.Context, line []byte) error {
 // say to. The source's position is still where the event's line starts.
 func (f *follower) take(ctx context.Context, e Event) error {
 	if e.Kind == EventRunFinished {
-		if err := f.src.over(ctx, e.Seq); err != nil {
+		if err := f.src.over(ctx, e.Run); err != nil {
 			return halt(err)
 		}
 	}

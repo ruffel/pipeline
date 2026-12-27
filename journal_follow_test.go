@@ -405,3 +405,45 @@ func TestJournalFollow_Refusals(t *testing.T) {
 	require.ErrorIs(t, err, fs.ErrNotExist, "the file was deleted under the run")
 	require.NoError(t, j.Close())
 }
+
+// An observer that panics on the attempt's run.finished has the run write a
+// warning after it, while the attempt still holds the journal. A follower is
+// given the run.finished only once it has let go, all the same.
+func TestJournalFollow_AWarningAfterTheEndIsNotTheEnd(t *testing.T) {
+	t.Parallel()
+
+	plan, err := pipeline.NewPlan("deploy", pipeline.Effect("apply", chatty("one")))
+	require.NoError(t, err)
+
+	j := pipeline.MemoryJournal()
+
+	panics := pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
+		if e.Kind == pipeline.EventRunFinished {
+			panic("no more")
+		}
+	})
+	// The attempt can't end while this holds it on the warning.
+	slow := pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
+		if e.Kind == pipeline.EventMessage {
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
+
+	live := make(chan bool, 1)
+
+	go func() {
+		_, _ = j.Follow(t.Context(), pipeline.FollowOptions{Next: true}, pipeline.ObserverFunc(
+			func(_ context.Context, e pipeline.Event) {
+				if e.Kind != pipeline.EventRunFinished {
+					return
+				}
+
+				st, err := j.State()
+				live <- err != nil || st.Live
+			}))
+	}()
+
+	_, err = pipeline.Run(t.Context(), plan, j, pipeline.WithObservers(panics, slow))
+	require.NoError(t, err)
+	assert.False(t, <-live, "the follower was told of the end of an attempt that still held the journal")
+}

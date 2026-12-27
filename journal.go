@@ -89,8 +89,10 @@ type Journal struct {
 	store store
 	// path is the journal file's absolute path, or empty for a journal in
 	// memory.
-	path   string
-	seq    int64
+	path string
+	seq  int64
+	// run is the run ID of the last event this process wrote.
+	run    string
 	closed bool
 	hook   func(Event) error
 	// busy is set while an attempt is in progress on the journal, and running
@@ -312,7 +314,7 @@ func (j *Journal) append(e Event) (Event, error) {
 		return Event{}, fmt.Errorf("pipeline: journal: write %s event: %w", e.Kind, err)
 	}
 
-	j.seq = e.Seq
+	j.seq, j.run = e.Seq, e.Run
 	j.notify()
 
 	return stored, nil
