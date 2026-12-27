@@ -212,7 +212,7 @@ func TestRollback_NoUndoOnAFailureHandler(t *testing.T) {
 		"└── alert (effect, no undo: an alert can't be taken back, cleans up on failure)\n", cli.Describe(plan.Spec()))
 }
 
-// Describe shows the reason, and so does DescribeSpec of the plan read back
+// Describe shows the reason, and so does Describe of the plan read back
 // from the journal, which keeps it.
 func TestNoUndo_DescribedAndJournaled(t *testing.T) {
 	t.Parallel()

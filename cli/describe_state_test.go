@@ -310,7 +310,7 @@ next: wait, it is running now
 
 // A gate that a crashed attempt left waiting is not waiting in the attempt
 // after it, which has not reached the gate yet: DescribeState goes by the
-// rule WaitingGates does, so the two agree.
+// rule State.Next does, so the two agree.
 func TestDescribeState_NotWaitingAtAGateAnEarlierAttemptLeft(t *testing.T) {
 	t.Parallel()
 
@@ -364,9 +364,9 @@ next: run resumes it; there is nothing to roll back
 `, cli.DescribeState(st))
 }
 
-// DescribeSpec draws from a plan's spec the tree that Describe draws from
-// the plan, also once the spec has been through a journal's JSON.
-func TestDescribeSpec_AgreesWithDescribe(t *testing.T) {
+// Describe draws the same tree from a plan's spec once the spec has been
+// through a journal's JSON.
+func TestDescribe_ASpecReadBackFromJSON(t *testing.T) {
 	t.Parallel()
 
 	plan := namedPlan(t, "upgrade",
@@ -398,7 +398,6 @@ func TestDescribeSpec_AgreesWithDescribe(t *testing.T) {
 	)
 
 	want := cli.Describe(plan.Spec())
-	assert.Equal(t, want, cli.Describe(plan.Spec()))
 
 	encoded, err := json.Marshal(plan.Spec())
 	require.NoError(t, err)
