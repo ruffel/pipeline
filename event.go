@@ -35,7 +35,7 @@ import (
 // what [Replay] computes, or that an older writer must not carry on from
 // without honouring, needs a new version, so that older programs refuse the
 // journal instead of misreading it.
-const SchemaVersion = schemaExpand
+const SchemaVersion = schemaNoUndo
 
 // The schema versions. An event with none set is written as the first.
 const (
@@ -43,9 +43,6 @@ const (
 	schemaDrain  = 2
 	schemaOrder  = 3
 	schemaNoUndo = 4
-	// schemaExpand is an attempt whose plan has an Expand element: its
-	// group.started carries the group it was built into.
-	schemaExpand = 5
 )
 
 // EventKind says what an [Event] records.
@@ -361,10 +358,6 @@ type Event struct {
 	// group.started: the names of the group's children in the order they
 	// run in, for a group made with OrderFrom.
 	Order []string `json:"order,omitempty"`
-	// Expanded is the group an Expand element was built into, on its
-	// group.started, and ExpandValue the recorded value it was built from.
-	Expanded    *NodeSpec       `json:"expanded,omitempty"`
-	ExpandValue json.RawMessage `json:"expandValue,omitempty"`
 
 	// *.finished and step.retry. Error is on a failed item too, when it was
 	// recorded with Items.Add or Items.AddWith. Try is on step.running and

@@ -50,9 +50,6 @@ type node struct {
 	aroundDrain bool
 	// order is where the order of an OrderFrom group's children is recorded.
 	order *OrderSource
-	// expand is set on an Expand element, whose children are built during
-	// the run.
-	expand *expandSettings
 
 	// Step fields.
 	step     Step
@@ -148,10 +145,6 @@ func (p *Plan) Fingerprint() string {
 	var write func(n *node, role string)
 
 	write = func(n *node, role string) {
-		if n.expand != nil {
-			role += " expand"
-		}
-
 		_, _ = fmt.Fprintf(h, "%s %s%s\n", n.kind, n.path, role)
 
 		for _, c := range n.children {
@@ -227,9 +220,6 @@ type NodeSpec struct {
 	// OrderFrom is where the order of the group's children is recorded, for
 	// a group that takes it from a step. See [GroupNode.OrderFrom].
 	OrderFrom *OrderSource `json:"orderFrom,omitempty"`
-	// Expand is where an Expand element's children are built from. See
-	// [Expand].
-	Expand *OrderSource `json:"expand,omitempty"`
 
 	// Step fields: whether the step implements [Checker] and [Undoer], and its
 	// settings. Durations are in nanoseconds, as encoding/json writes them.
@@ -306,11 +296,6 @@ func (n *node) spec() NodeSpec {
 		if n.order != nil {
 			from := *n.order
 			s.OrderFrom = &from
-		}
-
-		if n.expand != nil {
-			from := n.expand.from
-			s.Expand = &from
 		}
 
 		for _, c := range n.children {
@@ -409,10 +394,6 @@ func (p *Plan) version() int {
 		if n.order != nil {
 			version = max(version, schemaOrder)
 		}
-
-		if n.expand != nil {
-			version = max(version, schemaExpand)
-		}
 	})
 
 	return version
@@ -434,11 +415,6 @@ func (n *node) readsOnly() bool {
 	case KindObserve:
 		return true
 	case KindGroup:
-		// What an Expand element will hold is not known until it is built.
-		if n.expand != nil {
-			return false
-		}
-
 		return !slices.ContainsFunc(n.children, func(c *node) bool { return !c.readsOnly() })
 	default:
 		return false
@@ -501,8 +477,6 @@ func (b *builder) group(parent *node, g GroupNode) *node {
 			c = b.step(n, el)
 		case GateNode:
 			c = b.gate(n, el)
-		case ExpandNode:
-			c = b.expand(n, el)
 		default:
 			b.failf(n.path, "unsupported element %T", e)
 
@@ -660,10 +634,6 @@ func (b *builder) drain(boundary, n *node, what string) {
 	case KindGate:
 		b.failf(n.path, "a gate may not be inside a DrainOnStop group: it could keep a stop waiting for ever")
 	case KindGroup:
-		if n.expand != nil {
-			b.failf(n.path, "an Expand element may not be inside a DrainOnStop group")
-		}
-
 		switch {
 		case n.drain && n != boundary:
 			b.failf(n.path, "a DrainOnStop group may not be inside another")

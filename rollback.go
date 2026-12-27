@@ -78,12 +78,7 @@ func Rollback(ctx context.Context, plan *Plan, j *Journal, opts ...Option) (*Res
 // undoAll undoes the steps a rollback takes, in reverse plan order, until
 // one fails or a stop or cancel is requested.
 func (r *runner) undoAll(ctx context.Context) error {
-	steps, err := toUndo(r.prior, r.plan)
-	if err != nil {
-		return err
-	}
-
-	for _, n := range steps {
+	for _, n := range toUndo(r.prior, r.plan) {
 		if r.cancelled(ctx) {
 			r.markCut()
 
@@ -106,15 +101,9 @@ func (r *runner) undoAll(ctx context.Context) error {
 
 // toUndo returns the Effect and Ensure steps whose Run an attempt called,
 // and no rollback has undone since, in reverse plan order: a group's
-// failure handler after its children, the children of an OrderFrom group
-// in the order they ran in, and an Expand element's steps from every group
-// it was built into, the latest first.
-func toUndo(prior *State, plan *Plan) ([]*node, error) {
-	built, err := rebuiltAll(prior, plan.root)
-	if err != nil {
-		return nil, err
-	}
-
+// failure handler after its children, and the children of an OrderFrom group
+// in the order they ran in.
+func toUndo(prior *State, plan *Plan) []*node {
 	var steps []*node
 
 	// The children of a group that settled an order ran in it, whatever
@@ -130,52 +119,21 @@ func toUndo(prior *State, plan *Plan) ([]*node, error) {
 		return n.children
 	}
 
-	var walk func(n *node)
-
-	walk = func(n *node) {
-		if n.expand != nil {
-			for _, g := range built[n.path] {
-				walk(g)
-			}
-
-			return
-		}
-
+	plan.root.walkIn(ranIn, func(n *node) {
 		if (n.kind == KindEffect || n.kind == KindEnsure) && prior.Element(n.path).RunCalled {
 			steps = append(steps, n)
 		}
+	})
 
-		for _, c := range ranIn(n) {
-			walk(c)
-		}
-
-		if n.handler != nil {
-			walk(n.handler)
-		}
-	}
-
-	walk(plan.root)
-
-	// A step in more than one build is undone once, where the latest build
-	// puts it.
 	slices.Reverse(steps)
 
-	seen := map[string]bool{}
-
-	return slices.DeleteFunc(steps, func(n *node) bool {
-		dup := seen[n.path]
-		seen[n.path] = true
-
-		return dup
-	}), nil
+	return steps
 }
 
 // reachesNoUndo reports whether a rollback of plan against a journal that
 // stands at prior has a step marked NoUndo to reach.
 func reachesNoUndo(prior *State, plan *Plan) bool {
-	steps, _ := toUndo(prior, plan)
-
-	return slices.ContainsFunc(steps, func(n *node) bool { return n.noUndo != "" })
+	return slices.ContainsFunc(toUndo(prior, plan), func(n *node) bool { return n.noUndo != "" })
 }
 
 // canUndo reports why a rollback of plan may not start against a journal
@@ -197,10 +155,7 @@ func canUndo(prev *State, plan *Plan, strict bool) error {
 			ErrPlanChanged, strings.Join(gone, ", "))
 	}
 
-	steps, err := toUndo(prev, plan)
-	if err != nil {
-		return err
-	}
+	steps := toUndo(prev, plan)
 
 	if strict {
 		slices.Reverse(noUndo)
