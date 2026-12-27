@@ -204,10 +204,6 @@ func (g GroupNode) OnFailure(step StepNode) GroupNode {
 // skipped, and one that was interrupted is entered again, where each step's
 // Check says what is left. [Rollback] takes no notice of it: there a stop
 // takes effect between any two Undos.
-//
-// An attempt whose plan has such a group is written as schema version 2,
-// so that a program built before the option existed refuses the journal,
-// and does not resume it with a plan that stops in the middle of the group.
 func (g GroupNode) DrainOnStop() GroupNode {
 	g.drain = true
 
@@ -261,10 +257,7 @@ type OrderSource struct {
 //
 // The order is no part of the plan's shape: [Plan.Fingerprint] covers the
 // children in the order the plan lists them, so list them the same way on
-// every attempt. An attempt whose plan has such a group, or that carries on
-// in an order one has settled, is written as schema version 3, so that a
-// program built before the option existed refuses the journal, and does not
-// resume it in the plan's own order.
+// every attempt.
 func (g GroupNode) OrderFrom(order Record[[]string]) GroupNode {
 	g.order = &OrderSource{Path: order.Step, Key: order.Key}
 
@@ -405,9 +398,6 @@ func (s StepNode) Irreversible() StepNode {
 // Mark the step instead of giving it an Undo that does nothing: such an Undo
 // is recorded as having undone the step, and the journal then says the step's
 // work is gone before the Undo that takes it away has run.
-//
-// A rollback that reaches a marked step is written as journal schema version
-// 4 (see [SchemaVersion]), which releases before v0.10.0 refuse.
 //
 // [NewPlan] refuses an empty reason, and the marker on an Observe step, which
 // changes nothing, on a step that has an Undo, and on an [StepNode.Irreversible]

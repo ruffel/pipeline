@@ -34,7 +34,7 @@ func noundo10Lines(t *testing.T, path, kind, step string) []string {
 }
 
 // The reset survives a file journal: the rollback's line for the marked
-// step carries its reason, at version 4, and Inspect and the next run read
+// step carries its reason, and Inspect and the next run read
 // the step as never started.
 func TestRollback_ANoUndoStepIsBackAtNeverStartedInAFileJournal(t *testing.T) {
 	t.Parallel()
@@ -55,7 +55,7 @@ func TestRollback_ANoUndoStepIsBackAtNeverStartedInAFileJournal(t *testing.T) {
 
 	var e pipeline.Event
 	require.NoError(t, json.Unmarshal([]byte(lines[0]), &e))
-	assert.Equal(t, 4, e.V)
+	assert.Equal(t, pipeline.SchemaVersion, e.V)
 	assert.Equal(t, restoredWithArchive, e.NoUndo)
 	assert.Contains(t, lines[0], `"noUndo":"`+restoredWithArchive+`"`)
 
@@ -103,7 +103,6 @@ func TestRollback_AJournalWrittenBeforeTheResetIsRolledBackAgainToRedoNoUndoStep
 		"undo.finished p/setting skipped/no-undo",
 		"undo.finished p/edit skipped/no-undo",
 	}, trace(again.events))
-	assert.Equal(t, 4, noundo10Version(t, again.events))
 	assert.Equal(t, 1, c.get("undo archive"), "the archive was undone already")
 
 	assert.Equal(t, pipeline.StatusNotReached, stateOf(t, j).Element("p/edit").Status)

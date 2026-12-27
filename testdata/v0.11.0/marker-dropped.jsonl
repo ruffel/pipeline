@@ -1,0 +1,22 @@
+{"v":1,"seq":1,"ts":"2026-12-27T10:59:40.932922159Z","kind":"run.started","run":"f3f3bee8fb2e29d4","path":"p","attempt":1,"plan":{"name":"p","path":"p","kind":"group","failure":"stop","children":[{"name":"backup","path":"p/backup","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"alter-table","path":"p/alter-table","kind":"effect","irreversible":true,"tries":1,"timeout":60000000000},{"name":"node1","path":"p/node1","kind":"effect","undo":true,"tries":1,"timeout":60000000000}]},"fingerprint":"sha256:79da6ea3dd702a5de61461cfbbb18608f3596022be60424cdd345c11d1983c2e","pid":4242,"host":"builder"}
+{"v":1,"seq":2,"ts":"2026-12-27T10:59:40.934133907Z","kind":"step.started","run":"f3f3bee8fb2e29d4","path":"p/backup"}
+{"v":1,"seq":3,"ts":"2026-12-27T10:59:40.934461164Z","kind":"step.running","run":"f3f3bee8fb2e29d4","path":"p/backup","try":1}
+{"v":1,"seq":4,"ts":"2026-12-27T10:59:40.934757882Z","kind":"value","run":"f3f3bee8fb2e29d4","path":"p/backup","key":"previous","value":"backup-old"}
+{"v":1,"seq":5,"ts":"2026-12-27T10:59:40.934964881Z","kind":"step.finished","run":"f3f3bee8fb2e29d4","path":"p/backup","outcome":"passed"}
+{"v":1,"seq":6,"ts":"2026-12-27T10:59:40.935219187Z","kind":"step.started","run":"f3f3bee8fb2e29d4","path":"p/alter-table"}
+{"v":1,"seq":7,"ts":"2026-12-27T10:59:40.935420856Z","kind":"step.running","run":"f3f3bee8fb2e29d4","path":"p/alter-table","try":1}
+{"v":1,"seq":8,"ts":"2026-12-27T10:59:40.935636712Z","kind":"value","run":"f3f3bee8fb2e29d4","path":"p/alter-table","key":"previous","value":"alter-table-old"}
+{"v":1,"seq":9,"ts":"2026-12-27T10:59:40.935781216Z","kind":"step.finished","run":"f3f3bee8fb2e29d4","path":"p/alter-table","outcome":"passed"}
+{"v":1,"seq":10,"ts":"2026-12-27T10:59:40.935947009Z","kind":"step.started","run":"f3f3bee8fb2e29d4","path":"p/node1"}
+{"v":1,"seq":11,"ts":"2026-12-27T10:59:40.936106018Z","kind":"step.running","run":"f3f3bee8fb2e29d4","path":"p/node1","try":1}
+{"v":1,"seq":12,"ts":"2026-12-27T10:59:40.936268662Z","kind":"value","run":"f3f3bee8fb2e29d4","path":"p/node1","key":"previous","value":"node1-old"}
+{"v":1,"seq":13,"ts":"2026-12-27T10:59:40.936731814Z","kind":"step.finished","run":"f3f3bee8fb2e29d4","path":"p/node1","outcome":"failed","error":{"kind":"error","message":"node1 failed"}}
+{"v":1,"seq":14,"ts":"2026-12-27T10:59:40.937043554Z","kind":"run.finished","run":"f3f3bee8fb2e29d4","path":"p","outcome":"failed","error":{"kind":"error","message":"p/node1: node1 failed"},"ms":4}
+{"v":1,"seq":15,"ts":"2026-12-27T10:59:40.937946942Z","kind":"run.started","run":"d11894bab6989f6c","path":"p","attempt":2,"plan":{"name":"p","path":"p","kind":"group","failure":"stop","children":[{"name":"backup","path":"p/backup","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"alter-table","path":"p/alter-table","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"node1","path":"p/node1","kind":"effect","undo":true,"tries":1,"timeout":60000000000}]},"fingerprint":"sha256:79da6ea3dd702a5de61461cfbbb18608f3596022be60424cdd345c11d1983c2e","resumes":{"run":"f3f3bee8fb2e29d4","attempt":1,"outcome":"failed"},"pid":4242,"host":"builder"}
+{"v":1,"seq":16,"ts":"2026-12-27T10:59:40.938268639Z","kind":"step.finished","run":"d11894bab6989f6c","path":"p/backup","outcome":"skipped","reason":"earlier-attempt"}
+{"v":1,"seq":17,"ts":"2026-12-27T10:59:40.938419158Z","kind":"step.finished","run":"d11894bab6989f6c","path":"p/alter-table","outcome":"skipped","reason":"earlier-attempt"}
+{"v":1,"seq":18,"ts":"2026-12-27T10:59:40.938603461Z","kind":"step.started","run":"d11894bab6989f6c","path":"p/node1"}
+{"v":1,"seq":19,"ts":"2026-12-27T10:59:40.938794172Z","kind":"step.running","run":"d11894bab6989f6c","path":"p/node1","try":1}
+{"v":1,"seq":20,"ts":"2026-12-27T10:59:40.938991408Z","kind":"value","run":"d11894bab6989f6c","path":"p/node1","key":"previous","value":"node1-old"}
+{"v":1,"seq":21,"ts":"2026-12-27T10:59:40.939181194Z","kind":"step.finished","run":"d11894bab6989f6c","path":"p/node1","outcome":"failed","error":{"kind":"error","message":"node1 failed"}}
+{"v":1,"seq":22,"ts":"2026-12-27T10:59:40.939410704Z","kind":"run.finished","run":"d11894bab6989f6c","path":"p","outcome":"failed","error":{"kind":"error","message":"p/node1: node1 failed"},"ms":1}

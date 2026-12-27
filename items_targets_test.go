@@ -310,28 +310,6 @@ func TestState_PassesOverATargetsStatusItDoesNotKnow(t *testing.T) {
 	}, items10Statuses(st.Items("p/a")))
 }
 
-// An attempt that names its targets is written as the version it would be
-// without them: a reader that doesn't know the kind passes over it.
-func TestNewItems_RaisesNoSchemaVersion(t *testing.T) {
-	t.Parallel()
-
-	j := pipeline.MemoryJournal()
-
-	require.NoError(t, items10Run(t, j, func(sc *pipeline.StepContext) error {
-		items := sc.NewItems("node1", "node2")
-		items.Add("node1", nil, "ok")
-
-		return nil
-	}))
-
-	events, err := j.Events()
-	require.NoError(t, err)
-
-	for _, e := range events {
-		assert.Equal(t, 1, e.V, e.Kind)
-	}
-}
-
 // The slog observer logs the targets a step names in one record, at Info.
 func TestSlogObserver_LogsTargets(t *testing.T) {
 	t.Parallel()

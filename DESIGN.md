@@ -259,9 +259,8 @@ would change what journals written before v0.10.0 mean: a status tool on the
 older release and a runner on the newer would disagree about the same lines,
 and the newer would redo work the journal says is done. Such a journal reads
 as it was written, and rolling it back once more brings the marked steps back.
-A program that doesn't know the field would leave the step done, so a
-rollback with a marked step to reach is written as schema version 4, which
-those programs refuse; no other attempt needs it.
+A program that doesn't know the field would leave the step done, so the field
+came with schema version 4, which those programs refuse.
 
 ## Gates Wait Through the Journal
 
@@ -329,9 +328,8 @@ group's start and finish, so `State.Draining` reads "a stop is pending and
 this group has started" from them, and a resume treats the group like any
 other. The one new thing is for older programs: a build that predates the
 option has a plan without it, and would resume the journal and stop
-half-way through a node. An attempt whose plan has such a group is therefore
-written as schema version 2, which those builds refuse. Other attempts stay
-at version 1, so journals that don't use the option stay readable by them.
+half-way through a node. The option therefore came
+with schema version 2, which those builds refuse.
 
 ## A Group's Order Can Be Decided During the Run
 
@@ -374,8 +372,7 @@ not be parallel, and may not take its own order from a step.
 A group with no order it can use fails before it starts, and its own failure
 handler does not run: a handler puts back what the group did, and it did
 nothing. A program built before the option would resume such a journal in the
-plan's own order, so an attempt whose plan has such a group is written as
-schema version 3.
+plan's own order, so the option came with schema version 3.
 
 ## A Warning Is a Record, Not an Outcome
 

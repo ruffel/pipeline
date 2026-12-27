@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -246,9 +245,6 @@ type runner struct {
 	id      string
 	attempt int
 	cancel  context.CancelCauseFunc
-	// version is the schema version the attempt's events are written as,
-	// set as the attempt starts.
-	version int
 
 	// prev is the journal as it stood when the attempt started. prior is
 	// what resume decides from: prev, or nothing for a forced run.
@@ -340,19 +336,6 @@ func (r *runner) run(ctx context.Context, given any) (*Result, error) {
 
 	start := r.clock.Now()
 	spec := r.plan.Spec()
-	r.version = r.plan.version()
-
-	// An attempt that carries on in an order the journal has settled says so
-	// on the group's start, whatever its own plan asks for.
-	if len(r.prior.orders) > 0 {
-		r.version = max(r.version, schemaOrder)
-	}
-
-	// A rollback that reaches a step marked NoUndo takes the step back to
-	// never started once it passes, which older programs would not.
-	if r.rollingBack && slices.ContainsFunc(r.prior.reached(&spec), func(n NodeSpec) bool { return n.NoUndo != "" }) {
-		r.version = max(r.version, schemaNoUndo)
-	}
 
 	err = r.emit(Event{
 		Kind: EventRunStarted, Path: r.plan.root.path, Attempt: r.attempt,

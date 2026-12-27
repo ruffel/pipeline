@@ -739,59 +739,6 @@ func TestOrderFrom_AGroupWithNoChildrenSettlesNoOrder(t *testing.T) {
 	assert.Equal(t, []string{"n2", "n1"}, stateOf(t, j).Order("p/dc1"))
 }
 
-// An attempt whose plan has an OrderFrom group is written as version 3,
-// which a program built before the option refuses. So is one that carries on
-// in an order the journal has settled, whatever its own plan asks for. Any
-// other attempt is written as the oldest version that will do.
-func TestOrderFrom_AnAttemptThatNeedsItIsWrittenAsVersion3(t *testing.T) {
-	t.Parallel()
-
-	d := &datacenter{order: names("n3", "n1", "n2")}
-	plan := func(ordered, drain bool) *pipeline.Plan {
-		dc := pipeline.Group("dc1",
-			bounded(pipeline.Effect("n1", node{d: d, name: "n1"})),
-			bounded(pipeline.Effect("n2", node{d: d, name: "n2"})),
-			bounded(pipeline.Effect("n3", node{d: d, name: "n3"})),
-		)
-
-		if ordered {
-			dc = dc.OrderFrom(orderAt("p/decide", "dc1"))
-		}
-
-		if drain {
-			dc = dc.DrainOnStop()
-		}
-
-		return mustPlan(t, d.decide(), dc)
-	}
-
-	version := func(events []pipeline.Event) int {
-		require.NotEmpty(t, events)
-
-		for _, e := range events {
-			require.Equal(t, events[0].V, e.V, "an attempt is written as one version")
-		}
-
-		return events[0].V
-	}
-
-	assert.Equal(t, 1, version(resumeOn(t, pipeline.MemoryJournal(), plan(false, false)).events))
-	assert.Equal(t, 2, version(resumeOn(t, pipeline.MemoryJournal(), plan(false, true)).events))
-	assert.Equal(t, 3, version(resumeOn(t, pipeline.MemoryJournal(), plan(true, false)).events))
-	assert.Equal(t, 3, version(resumeOn(t, pipeline.MemoryJournal(), plan(true, true)).events), "the newest any group needs")
-
-	// One journal holds attempts of several versions.
-	j := pipeline.MemoryJournal()
-	d.failing = map[string]bool{"n1": true}
-
-	assert.Equal(t, 1, version(resumeOn(t, j, plan(false, false)).events), "the plan's own order, and no order settled")
-	assert.Equal(t, 3, version(resumeOn(t, j, plan(true, false)).events))
-	assert.Equal(t, 3, version(resumeOn(t, j, plan(false, false)).events), "it carries on in the settled order, and says so")
-	assert.Equal(t, 3, version(resumeRollback(t, j, plan(true, false)).events), "a rollback's attempt too")
-
-	assert.Len(t, stateOf(t, j).Attempts, 4, "this reader reads them all")
-}
-
 // A viewer in another process reads the order from a file journal.
 func TestOrderFrom_InspectAndFollow(t *testing.T) {
 	t.Parallel()

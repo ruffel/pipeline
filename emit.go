@@ -39,7 +39,7 @@ func (r *runner) emitLocked(e Event) error {
 		return err
 	}
 
-	redacted.Run, redacted.V = r.id, r.version
+	redacted.Run = r.id
 	if redacted.TS.IsZero() {
 		redacted.TS = r.clock.Now().UTC()
 	}

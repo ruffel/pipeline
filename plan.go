@@ -370,24 +370,6 @@ func arrange[T any](children []T, name func(T) string, names []string) ([]T, err
 	return out, nil
 }
 
-// version returns the schema version an attempt at the plan is written as:
-// the oldest that says everything about it.
-func (p *Plan) version() int {
-	version := schemaBase
-
-	p.root.walk(func(n *node) {
-		if n.drain {
-			version = max(version, schemaDrain)
-		}
-
-		if n.order != nil {
-			version = max(version, schemaOrder)
-		}
-	})
-
-	return version
-}
-
 // readsOnly reports whether n only reads the system: it is an Observe step,
 // or a group with nothing beneath it but Observe steps and groups of them,
 // or nothing at all. It is the one rule for two things. Such a group has

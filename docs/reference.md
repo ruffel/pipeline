@@ -205,11 +205,10 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   passes, that `Undo` may be still to run, or may have failed, and the step
   keeps its outcome. `Run` is refused until then anyway, and the rollback
   that carries on reaches the step again. A marked step that a change of
-  plan removed is not reached, so it keeps its record. A rollback that
-  reaches a marked step is written as journal schema version 4, which
-  releases before v0.10.0 refuse. One written by such a release left its
-  marked steps done, and reads that way still; to have them done again,
-  roll back once more: the rollback reaches only those steps, undoes
+  plan removed is not reached, so it keeps its record. A rollback
+  written by a release before v0.10.0 left its marked steps done, and reads
+  that way still; to have them done again, roll back once more: the rollback
+  reaches only those steps, undoes
   nothing, and passes.
 - **`NoUndo` relies on the step whose `Undo` covers it having run.** A
   rollback calls only the `Undo` of a step whose `Run` was called. If that
@@ -638,9 +637,6 @@ return pipeline.NewPlan("upgrade",
   off the group still carries on in it, until the group is back at never
   started. Meanwhile the group's children may not change, and it may not
   become parallel.
-- **The journal is schema version 3** for an attempt whose plan has such a
-  group, which v0.5 and earlier refuse to read. Before a tool starts using
-  `OrderFrom`, upgrade everything else that reads its journal.
 
 `NewPlan` refuses one that is parallel, or whose step may not have run when
 it starts: a step after it, or alongside it in a parallel group.
@@ -681,10 +677,6 @@ pipeline.Group("node1", stop, install, start, verify).DrainOnStop()
   command can say "stopping after node1" instead of "stopped".
 - **A rollback takes no notice of it:** there a stop takes effect between any
   two `Undo`s.
-
-An attempt whose plan has such a group is written as schema version 2. A
-program built with a release before the option refuses that journal, where
-it would otherwise resume it with a plan that stops in the middle of a node.
 
 ## Stopping after an element
 

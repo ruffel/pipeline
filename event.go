@@ -6,28 +6,9 @@ import (
 	"time"
 )
 
-// SchemaVersion is the newest journal format this package reads and writes.
-// Readers accept every version up to their own and refuse newer ones.
-//
-// Each attempt is written in the oldest version that says everything about
-// it, so a journal that uses nothing newer stays readable by older releases:
-//
-//   - 1 is an attempt whose plan has no [GroupNode.DrainOnStop] group.
-//   - 2 is an attempt whose plan has one. Its events are those of version
-//     1. The number is there for programs built before the option existed:
-//     they refuse the journal, where they would otherwise resume it with a
-//     plan that a stop can cut short in the middle of such a group.
-//   - 3 is an attempt whose plan has a [GroupNode.OrderFrom] group, or that
-//     carries on in an order such a group has settled. The start of the
-//     group carries the order its children run in. Programs built before
-//     the option existed refuse the journal, where they would otherwise
-//     resume the group in the plan's own order.
-//   - 4 is a rollback with a step marked [StepNode.NoUndo] to reach. The
-//     step's undo.finished carries [Event.NoUndo], and once the rollback
-//     passes the step goes back to never started. Programs built before
-//     that refuse the journal, where they would otherwise take the step as
-//     still done, and a later run would skip it although another step's
-//     Undo has taken its work back.
+// SchemaVersion is the journal format this package writes, and the newest it
+// reads. Readers accept every version up to their own and refuse newer ones.
+// JOURNAL.md says what the earlier versions were.
 //
 // Readers ignore event kinds and fields they don't know. So a new kind or
 // field that only informs viewers, which an older reader can pass over
@@ -35,15 +16,7 @@ import (
 // what [Replay] computes, or that an older writer must not carry on from
 // without honouring, needs a new version, so that older programs refuse the
 // journal instead of misreading it.
-const SchemaVersion = schemaNoUndo
-
-// The schema versions. An event with none set is written as the first.
-const (
-	schemaBase   = 1
-	schemaDrain  = 2
-	schemaOrder  = 3
-	schemaNoUndo = 4
-)
+const SchemaVersion = 4
 
 // EventKind says what an [Event] records.
 type EventKind string

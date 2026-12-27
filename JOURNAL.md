@@ -332,19 +332,21 @@ knows the kind should still pass over an `itemStatus` it doesn't know.
   - a `skip`: the step asked for nothing to be skipped;
   - any other, such as a `level`, `stream`, `mode` or `by`, an error's `kind`,
     or a `kind` or `failure` in `plan`: show it as it is.
-- **`v` is each attempt's own.** An attempt is written as the oldest version
-  that says everything about it, so one journal can hold several. Version 2
-  has the events of version 1. It marks an attempt whose `plan` has a
-  `drainOnStop` group: a program that doesn't know the option must not carry
-  on from it, because its own plan would let a stop end such a group half-way.
-  Version 3 marks an attempt whose `plan` has a group with `orderFrom`, or
-  that carries on in an `order` settled earlier, and adds `order` to that
-  group's `group.started`: a program that doesn't know the option would carry
-  on in the plan's own order. Version 4 marks a rollback with a step to reach
-  whose node has `noUndo`, and adds `noUndo` to that step's `undo.finished`:
-  a program that doesn't know it would leave the step done once the rollback
-  passed, and a later run would skip it. A rollback written before version 4
-  has no `noUndo` on its events, and leaves such a step done.
+- **`v` is 4 on everything v0.12.0 and later write.** Earlier releases wrote
+  each attempt as the oldest version that said everything about it, so one
+  journal can hold several. They all read by the rules here:
+  - version 1 has none of what follows;
+  - version 2 marks an attempt whose `plan` has a `drainOnStop` group;
+  - version 3 marks one whose `plan` has a group with `orderFrom`, or that
+    carries on in an `order` settled earlier, and adds `order` to that
+    group's `group.started`;
+  - version 4 marked a rollback that reached a step whose node has `noUndo`,
+    and adds `noUndo` to that step's `undo.finished`. A rollback written
+    before it has no `noUndo` on its events, and leaves such a step done.
+
+  A new version is for what a program that doesn't know it would get wrong,
+  such as resuming a group in the plan's own order; that program refuses the
+  journal instead.
 - **An attempt is the events sharing a `run`,** from its `run.started` to its
   `run.finished`. Later attempts append to the same file.
 - **The latest event about a path wins,** with five exceptions:

@@ -1519,18 +1519,16 @@ counts as done, which a tool built on it can't reach.
 
 [JOURNAL.md](./JOURNAL.md) is part of the API.
 
-- **Each attempt carries a schema version**, written as the oldest that can
-  say everything about the attempt, so a journal that uses nothing new stays
-  readable by older releases. A rollback, for one, is written as version 4
-  only if it reaches a step marked `NoUndo`.
+- **Every event carries the schema version it was written as**: 4, for every
+  release since v0.12.0.
 - **A release refuses a newer version** with `ErrJournalTooNew`, and changes
-  nothing in the journal. UPGRADING.md says which features raise the version:
-  upgrade whatever else reads the journal, such as a status command, before a
-  tool starts using one.
+  nothing in the journal. UPGRADING.md says which release raises the version:
+  upgrade whatever else reads the journal, such as a status command, before
+  the tool that writes it.
 - **A new event kind, field or value comes without a new version** only if a
   reader that treats it as JOURNAL.md says, ignoring kinds and fields it
   doesn't know, still gets every element's state right.
-- **A release reads every journal written by v0.3.0 or later** in versions
+- **A release reads every journal written by v0.11.0 or later** in versions
   it knows, and from v1.0.0 resumes and rolls one back as the release that
   wrote it would have, unless UPGRADING.md says a fix changed that.
 - **`Approve` and `RequestStop` work with a run of another release**, as long

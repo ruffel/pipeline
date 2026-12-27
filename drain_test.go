@@ -175,10 +175,6 @@ func TestDrain_AnOrdinaryGroupIsStillStoppedBeforeItsNextStep(t *testing.T) {
 	assert.Equal(t, []int{1, 0, 0, 0}, ran(&c, "node1"))
 	assert.Contains(t, trace(first.events), "group.finished p/node1 stopped")
 	assert.Empty(t, kinds(first.events, pipeline.EventMessage))
-
-	for _, e := range first.events {
-		assert.Equal(t, 1, e.V, "nothing in the plan needs a newer version")
-	}
 }
 
 // A stop that is accepted before the group is entered keeps it out, like any
@@ -641,55 +637,6 @@ func TestDrain_ARollbackIsStoppedBetweenAnyTwoUndos(t *testing.T) {
 	require.ErrorIs(t, back.err, pipeline.ErrStopped)
 	assert.Equal(t, 1, c.get("undo start"))
 	assert.Zero(t, c.get("undo stop"))
-}
-
-// An attempt whose plan has a DrainOnStop group is written as version 2,
-// which a program built before the option refuses. Any other attempt, in the
-// same journal or not, is written as version 1.
-func TestDrain_AnAttemptThatNeedsItIsWrittenAsVersion2(t *testing.T) {
-	t.Parallel()
-
-	var c calls
-
-	fails := true
-	plan := func(drain bool) *pipeline.Plan {
-		g := pipeline.Group("node1", bounded(pipeline.Effect("stop", undoable{c: &c, name: "stop", runFails: &fails})))
-		if drain {
-			g = g.DrainOnStop()
-		}
-
-		return mustPlan(t, g)
-	}
-
-	require.Equal(t, plan(false).Fingerprint(), plan(true).Fingerprint(), "the option is a setting, not shape")
-
-	versions := func(events []pipeline.Event) []int {
-		seen := map[int]bool{}
-
-		for _, e := range events {
-			seen[e.V] = true
-		}
-
-		out := make([]int, 0, len(seen))
-		for v := range seen {
-			out = append(out, v)
-		}
-
-		return out
-	}
-
-	j := pipeline.MemoryJournal()
-
-	assert.Equal(t, []int{1}, versions(resumeOn(t, j, plan(false)).events))
-	assert.Equal(t, []int{2}, versions(resumeOn(t, j, plan(true)).events))
-	assert.Equal(t, []int{1}, versions(resumeOn(t, j, plan(false)).events))
-
-	// A rollback's attempt is written as its plan needs, too.
-	assert.Equal(t, []int{2}, versions(resumeRollback(t, j, plan(true)).events))
-
-	state, err := j.State()
-	require.NoError(t, err)
-	assert.Len(t, state.Attempts, 4, "this reader reads both")
 }
 
 // Nothing in the group may keep a stop waiting for ever, or end the group

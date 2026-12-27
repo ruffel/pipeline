@@ -229,14 +229,14 @@ func TestFollow_AttachesToTheRunningAttemptFromItsSeq(t *testing.T) {
 // Every journal numbers its events, so an attempt's Seq is read from a
 // journal that a release before it wrote, and attaching to an attempt of one
 // works the same.
-func TestState_AttemptSeqOfAJournalFromV040(t *testing.T) {
+func TestState_AttemptSeqOfAnOlderJournal(t *testing.T) {
 	t.Parallel()
 
-	path := fixture(t, "path-put-back.jsonl")
+	path := olderJournal(t, "path-put-back.jsonl")
 
 	all := seq11Events(t, path)
 	starts := seq11Starts(all)
-	require.Equal(t, []int64{1, 14, 22}, starts)
+	require.Equal(t, []int64{1, 15, 23}, starts)
 
 	replayed, err := pipeline.Replay(all)
 	require.NoError(t, err)

@@ -50,7 +50,8 @@ just example 1             # run an example by its number
   act on, such as a run that now fails where it passed, gets a note in
   UPGRADING.md under the release it ships in.
 - **Keep the journal readable.** Every release reads journals written by
-  every earlier one. A new event kind or field that only informs viewers
+  v0.11.0 and every one since; `testdata/v0.11.0` has some, and the program
+  that wrote them. A new event kind or field that only informs viewers
   keeps the schema version. One that changes what replay computes needs a
   new one, so that older programs refuse the journal instead of misreading
   it: see `SchemaVersion`. Either way, add it to JOURNAL.md.

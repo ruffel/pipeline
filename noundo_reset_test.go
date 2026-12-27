@@ -11,20 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// noundo10Version returns the schema version an attempt's events were
-// written as, which is one for the whole attempt.
-func noundo10Version(t *testing.T, events []pipeline.Event) int {
-	t.Helper()
-
-	require.NotEmpty(t, events)
-
-	for _, e := range events {
-		require.Equal(t, events[0].V, e.V, "an attempt is written as one version")
-	}
-
-	return events[0].V
-}
-
 // noundo10Unmarked rewrites events as a release before v0.10.0 wrote them:
 // with no noUndo on undo.finished, and at the version the attempt needed
 // without it.
@@ -150,7 +136,6 @@ func TestRollback_ANoUndoStepIsLeftAsItWasUntilTheRollbackPasses(t *testing.T) {
 
 	back := resumeRollback(t, j, plan)
 	require.Error(t, back.err)
-	assert.Equal(t, 4, noundo10Version(t, back.events))
 
 	st := stateOf(t, j)
 	assert.Equal(t, pipeline.StatusPassed, st.Element("p/edit").Status)
@@ -238,8 +223,7 @@ func TestRollback_AGroupGoesBackToNeverStartedWithItsNoUndoSteps(t *testing.T) {
 }
 
 // A marked step that a change of plan removed is not reached, so it keeps
-// its record, and the rollback is written as the version it needs without
-// it.
+// its record.
 func TestRollback_ARemovedNoUndoStepKeepsItsRecord(t *testing.T) {
 	t.Parallel()
 
@@ -252,62 +236,10 @@ func TestRollback_ARemovedNoUndoStepKeepsItsRecord(t *testing.T) {
 
 	back := resumeRollback(t, j, after, pipeline.WithPlanChange())
 	require.NoError(t, back.err)
-	assert.Equal(t, 1, noundo10Version(t, back.events))
 
 	st := stateOf(t, j)
 	assert.Equal(t, pipeline.StatusPassed, st.Element("p/edit").Status)
 	assert.Len(t, st.Removed, 2)
-}
-
-// Only a rollback with a marked step to reach is written as version 4,
-// which a release before it refuses. Every other attempt keeps the version
-// it had, so an older release can still read a journal that has none.
-func TestRollback_OnlyARollbackThatReachesANoUndoStepIsWrittenAsVersion4(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, 4, pipeline.SchemaVersion)
-
-	var c calls
-
-	// The run is version 1; the rollback that reaches edit, 4.
-	plan := archivePlan(t, &c)
-	j := pipeline.MemoryJournal()
-	assert.Equal(t, 1, noundo10Version(t, resumeOn(t, j, plan).events))
-	assert.Equal(t, 4, noundo10Version(t, resumeRollback(t, j, plan).events))
-	assert.Equal(t, 1, noundo10Version(t, resumeOn(t, j, plan).events), "a run after it")
-
-	// A rollback of a plan with no marked step.
-	plain := mustPlan(t,
-		pipeline.Effect("archive", undoable{c: &c, name: "archive"}),
-		pipeline.Observe("notify", counted(&c, "notify", nil)),
-	)
-	j = pipeline.MemoryJournal()
-	require.NoError(t, resumeOn(t, j, plain).err)
-	assert.Equal(t, 1, noundo10Version(t, resumeRollback(t, j, plain).events))
-
-	// A rollback that does not reach the marked step, whose Run was never
-	// called: the run failed before it.
-	fails := true
-	early := mustPlan(t,
-		pipeline.Effect("archive", undoable{c: &c, name: "archive", runFails: &fails}),
-		pipeline.Effect("edit", counted(&c, "edit", nil)).NoUndo(restoredWithArchive),
-	)
-	j = pipeline.MemoryJournal()
-	require.Error(t, resumeOn(t, j, early).err)
-	assert.Equal(t, 1, noundo10Version(t, resumeRollback(t, j, early).events))
-
-	// A rollback that reaches it, of a plan that needs a newer version of
-	// its own, is written as the newest.
-	d := &datacenter{order: names("n1", "n2")}
-	ordered := mustPlan(t, d.decide(),
-		pipeline.Group("dc1",
-			pipeline.Effect("n1", undoable{c: &c, name: "n1"}),
-			pipeline.Effect("n2", counted(&c, "n2", nil)).NoUndo("n1's Undo restores n2 too"),
-		).OrderFrom(orderAt("p/decide", "dc1")),
-	)
-	j = pipeline.MemoryJournal()
-	assert.Equal(t, 3, noundo10Version(t, resumeOn(t, j, ordered).events))
-	assert.Equal(t, 4, noundo10Version(t, resumeRollback(t, j, ordered).events))
 }
 
 // A journal a release before v0.10.0 wrote reads as that release read it.
