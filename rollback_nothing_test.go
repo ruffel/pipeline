@@ -16,7 +16,7 @@ import (
 // rollbackRefused rolls plan back against the file journal at path, and
 // requires the rollback to be refused with ErrNothingToRollBack, leaving the
 // journal's file and its directory as they were.
-func rollbackRefused(t *testing.T, path string, plan *pipeline.Plan, opts ...pipeline.Option) {
+func rollbackRefused(t *testing.T, path string, plan *pipeline.Plan) {
 	t.Helper()
 
 	before, err := os.ReadFile(path) //nolint:gosec // A file in the test's own temp dir.
@@ -28,7 +28,7 @@ func rollbackRefused(t *testing.T, path string, plan *pipeline.Plan, opts ...pip
 	j, err := pipeline.OpenJournal(path)
 	require.NoError(t, err)
 
-	res, err := pipeline.Rollback(t.Context(), plan, j, opts...)
+	res, err := pipeline.Rollback(t.Context(), plan, j)
 	require.ErrorIs(t, err, pipeline.ErrNothingToRollBack)
 	assert.Nil(t, res)
 	require.NoError(t, j.Close())
@@ -72,7 +72,6 @@ func TestRollback_RefusesAJournalWithNoAttempts(t *testing.T) {
 	plan := mustPlan(t, pipeline.Effect("a", undoable{c: &c, name: "a"}))
 
 	rollbackRefused(t, path, plan)
-	rollbackRefused(t, path, plan, pipeline.WithStrictUndo())
 
 	assert.Zero(t, c.get("undo a"))
 
@@ -139,9 +138,8 @@ func TestRollback_AfterARunUndoesItThenHasNothingLeft(t *testing.T) {
 	assert.Len(t, st.Attempts, 2, "the refusal is not an attempt")
 }
 
-// A step that ran with no Undo is something for a rollback to reach: it is
-// made, and records the step as skipped, unless WithStrictUndo refuses it.
-// The step keeps its outcome, so a later rollback reaches it again.
+// A step that ran with no Undo is something for a rollback to reach, so the
+// rollback is refused for that, and not as having nothing to undo.
 func TestRollback_AStepWithoutUndoIsSomethingToReach(t *testing.T) {
 	t.Parallel()
 
@@ -149,18 +147,10 @@ func TestRollback_AStepWithoutUndoIsSomethingToReach(t *testing.T) {
 	j := pipeline.MemoryJournal()
 	require.NoError(t, resumeOn(t, j, plan).err)
 
-	_, err := pipeline.Rollback(t.Context(), plan, j, pipeline.WithStrictUndo())
-	require.ErrorIs(t, err, pipeline.ErrNoUndo)
-
-	for range 2 {
-		out := resumeRollback(t, j, plan)
-		require.NoError(t, out.err)
-		assert.Equal(t, pipeline.OutcomePassed, out.res.Outcome)
-
-		finished := kinds(out.events, pipeline.EventUndoFinished)
-		require.Len(t, finished, 1)
-		assert.Equal(t, pipeline.ReasonNoUndo, finished[0].Reason)
-	}
+	out := resumeRollback(t, j, plan)
+	require.ErrorIs(t, out.err, pipeline.ErrNoUndo)
+	require.NotErrorIs(t, out.err, pipeline.ErrNothingToRollBack)
+	assert.Empty(t, out.events)
 }
 
 // A rollback that has not finished is carried on with even when it has

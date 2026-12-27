@@ -45,8 +45,8 @@ func TestResultStop_RequestStop(t *testing.T) {
 			Mode: pipeline.StopGraceful, By: "control", Who: "alice", UID: uid(),
 		}, out.res.Stop)
 		assert.Equal(t, stop11Inspected(t, lr.path), out.res.Stop)
-		assert.True(t, pipeline.StoppedCleanly(out.res, out.err))
-		assert.False(t, pipeline.StoppedAfter(out.res, out.err))
+		assert.True(t, out.res.StoppedCleanly())
+		assert.False(t, out.res.StoppedAfter())
 	})
 
 	t.Run("cancel", func(t *testing.T) {
@@ -67,7 +67,7 @@ func TestResultStop_RequestStop(t *testing.T) {
 			Mode: pipeline.StopCancel, By: "control", Who: "bob", UID: uid(),
 		}, out.res.Stop)
 		assert.Equal(t, stop11Inspected(t, lr.path), out.res.Stop)
-		assert.False(t, pipeline.StoppedAfter(out.res, out.err))
+		assert.False(t, out.res.StoppedAfter())
 	})
 }
 
@@ -90,9 +90,9 @@ func TestResultStop_RequestStopBeforeTheStopAfterElement(t *testing.T) {
 
 	out := lr.wait(t)
 	assert.Equal(t, pipeline.ErrStopped, out.err)
-	assert.True(t, pipeline.StoppedCleanly(out.res, out.err))
+	assert.True(t, out.res.StoppedCleanly())
 	assert.Equal(t, "control", out.res.Stop.By)
-	assert.False(t, pipeline.StoppedAfter(out.res, out.err), "b was never reached")
+	assert.False(t, out.res.StoppedAfter(), "b was never reached")
 
 	state, err := pipeline.Inspect(lr.path)
 	require.NoError(t, err)

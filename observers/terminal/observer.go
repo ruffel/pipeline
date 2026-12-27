@@ -5,44 +5,44 @@
 // attached late with [pipeline.Follow].
 //
 //	╭──────────────────────────────────────╮
-//	│           Pipeline: upgrade          │
-//	│      prechecks ➔ nodes ➔ finalise    │
+//	│           Pipeline: deploy           │
+//	│      prechecks ➔ hosts ➔ finalise    │
 //	╰──────────────────────────────────────╯
 //	▶ prechecks — Read-only checks
-//	│ ✓ ring (1.8s)
+//	│ ✓ health (1.8s)
 //	│ ✓ disks · 3 passed (900ms)
 //	✓ prechecks (2.7s)
-//	▶ nodes
-//	│ ▶ node1
-//	│ ▶ node2
-//	│ │ [node1/packages] │ Unpacking app-core (2.4) ...
-//	│ │ [node2/packages] │ Unpacking app-core (2.4) ...
-//	│ ✓ node1/packages (40s)
-//	│ ✓ node1 (41s)
-//	│ ✗ node2/packages — exit status 1 (38s)
-//	│ ✗ node2 (38s)
-//	✗ nodes (41s)
+//	▶ hosts
+//	│ ▶ web1
+//	│ ▶ web2
+//	│ │ [web1/packages] │ Unpacking app-core (2.4) ...
+//	│ │ [web2/packages] │ Unpacking app-core (2.4) ...
+//	│ ✓ web1/packages (40s)
+//	│ ✓ web1 (41s)
+//	│ ✗ web2/packages — exit status 1 (38s)
+//	│ ✗ web2 (38s)
+//	✗ hosts (41s)
 //
 // Lines from below a parallel group interleave, so they all sit one level below
 // it and name their element by its path below the group. Item results are rows
 // under their step, and the step's line counts them. A step that names its
 // targets before their results, with [pipeline.StepContext.NewItems], gets
 // one line that says how many are pending, and each result's row then says
-// how many of them are back, answered or with a result; the step's line
-// counts those that never got one:
+// how many of them are back; the step's line counts those that never got a
+// result:
 //
-//	· upgrade
+//	· deploy
 //	│ ◌ 12 targets pending
-//	│ ✓ node3 · 2 of 12 back
-//	│ ✓ node1 · 3 of 12 back
+//	│ ✓ web3 · 1 of 12 back
+//	│ ✓ web1 · 2 of 12 back
 //	…
-//	│ ✓ node12 · 12 of 12 back
-//	✗ upgrade — pipeline: no result for node7 · 11 passed, 1 answered
+//	│ ✓ web12 · 11 of 12 back
+//	✗ deploy — pipeline: no result for web7 · 11 passed, 1 pending
 //
 // An attempt that resumes one that did not pass says so under its opening
 // box, and what that one was in the middle of if it was interrupted:
 //
-//	↻ resuming after attempt 1, interrupted during nodes/node2/packages
+//	↻ resuming after attempt 1, interrupted during hosts/web2/packages
 //
 // The closing box lists what failed, what a cancel cut short, and the warnings
 // steps recorded, with [pipeline.StepContext.RecordWarning] or as items with
@@ -54,7 +54,7 @@
 //	│                                      │
 //	│ 2 warnings:                          │
 //	│   ! backup — snapshot is 40% larger  │
-//	│   ! packages: node3 — held back      │
+//	│   ! packages: web3 — held back       │
 //	│                                      │
 //	│ Total time: 1m12s                    │
 //	╰──────────────────────────────────────╯
@@ -71,7 +71,7 @@
 // a SkipWhen condition gives the condition's reason, and a rollback gives the
 // reason a step marked NoUndo has nothing to undo:
 //
-//	⊘ ring — condition: the upgrade has started
+//	⊘ health — condition: the deploy has started
 //	✗ connect — ssh: handshake failed [SSH_AUTH_FAILED] (permanent)
 //	⊘ edit not undone — no undo: archive's Undo restores /etc/app
 //
@@ -97,7 +97,7 @@
 //
 // The observer writes as it is called. Wrap it in [pipeline.AsyncObserver] so
 // a slow or lost terminal cannot hold up a run, unless gates are answered at
-// the same terminal with [pipeline.StdinApprover]: called directly, the
+// the same terminal with a StdinApprover of the cli package: called directly, the
 // observer shows a gate's prompt before the approver asks.
 package terminal
 
@@ -183,11 +183,10 @@ type stepState struct {
 	// lines under it can follow.
 	opened bool
 	// items holds the latest status for each target the step reported on,
-	// or named: a result, or pending or answered until its result comes.
+	// or named: a result, or pending until its result comes.
 	items map[string]pipeline.ItemStatus
 	// named is the targets a targets event named, and back how many of
-	// them have answered or have their result, for the count on each
-	// result's row.
+	// them have their result, for the count on each result's row.
 	named map[string]struct{}
 	back  int
 	// started records that the element has started, and not finished.
@@ -509,7 +508,7 @@ func (o *Observer) track(e pipeline.Event) {
 // warned applies an event to the warnings: it keeps a warning a step
 // recorded, and an item's latest result, and drops those that no longer
 // stand: a step's own from the tries before the one that calls its Run
-// again, and those beneath a group its recovery handler resets. A run's
+// again, and those beneath a group that is reset. A run's
 // start, which starts them afresh, clears them in runStarted.
 //
 // A journal written by a core before v0.11.0 neither numbers a warning's
@@ -534,10 +533,9 @@ func (o *Observer) warned(e pipeline.Event) {
 	case pipeline.EventStepRunning:
 		ws.drop(func(w warning) bool { return w.path == e.Path && w.item == "" && w.try < e.Try })
 	case pipeline.EventTargets:
-		// A target that is pending or answered again has no result, warned
-		// or not. A status this release doesn't know changes nothing, as in
-		// replay.
-		if e.ItemStatus != pipeline.ItemPending && e.ItemStatus != pipeline.ItemAnswered {
+		// A target that is pending again has no result, warned or not. A
+		// status this release doesn't know changes nothing, as in replay.
+		if !awaited(e.ItemStatus) {
 			return
 		}
 
@@ -789,8 +787,8 @@ func (o *Observer) item(e pipeline.Event) {
 
 	var icon string
 
-	// An item event carries a result: pending and answered come only in a
-	// targets event. A status that a newer core adds gets the default.
+	// An item event carries a result: pending comes only in a targets event.
+	// A status that a newer core adds gets the default.
 	switch e.ItemStatus {
 	case pipeline.ItemPassed:
 		icon = o.color(o.p.SuccessIcon, o.p.Success)
@@ -800,7 +798,7 @@ func (o *Observer) item(e pipeline.Event) {
 		icon = o.muted(o.p.SkipIcon)
 	case pipeline.ItemWarned:
 		icon = o.color("!", o.p.Warning)
-	case pipeline.ItemPending, pipeline.ItemAnswered:
+	case pipeline.ItemPending:
 		icon = o.muted(pendingIcon)
 	default:
 		icon = o.muted("?")
@@ -815,20 +813,29 @@ func (o *Observer) item(e pipeline.Event) {
 // pendingIcon marks targets that have no result yet.
 const pendingIcon = "◌"
 
+// itemAnswered is what v0.11 and earlier could mark a target that had replied,
+// and had no result yet. It counts as pending, as in replay.
+const itemAnswered pipeline.ItemStatus = "answered"
+
+// awaited reports whether a targets event with status s leaves its targets
+// waiting for a result.
+func awaited(s pipeline.ItemStatus) bool {
+	return s == pipeline.ItemPending || s == itemAnswered
+}
+
 // namedShown is how many targets the line for a targets event names; past
 // it, the line only counts them.
 const namedShown = 5
 
-// targets takes in targets a step named, which have no result yet, or
-// that answered, and replace what each had: each gets its own row once its
-// result comes. A step that names hundreds of targets would bury the tree
-// in a row for each, twice over, so naming them writes one line, which
-// counts them and names them only if there are few, and an answer writes
-// nothing: the rows of the results count how many are back, and the
-// step's last line how many never got a result. A status this release
-// doesn't know changes nothing, as in replay.
+// targets takes in targets a step named, which have no result yet, whatever
+// they had: each gets its own row once its result comes. A step that names
+// hundreds of targets would bury the tree in a row for each, twice over, so
+// naming them writes one line, which counts them and names them only if there
+// are few: the rows of the results count how many are back, and the step's
+// last line how many never got a result. A status this release doesn't know
+// changes nothing, as in replay.
 func (o *Observer) targets(e pipeline.Event) {
-	if e.ItemStatus != pipeline.ItemPending && e.ItemStatus != pipeline.ItemAnswered {
+	if !awaited(e.ItemStatus) {
 		return
 	}
 
@@ -847,10 +854,11 @@ func (o *Observer) targets(e pipeline.Event) {
 			}
 		}
 
-		st.set(id, e.ItemStatus)
+		st.set(id, pipeline.ItemPending)
 	}
 
-	if e.ItemStatus != pipeline.ItemPending || len(e.Targets) == 0 {
+	// A reply gets no line: its result follows.
+	if len(e.Targets) == 0 || e.ItemStatus == itemAnswered {
 		return
 	}
 
@@ -872,7 +880,7 @@ func (o *Observer) targets(e pipeline.Event) {
 }
 
 // set records status as the latest for the target id, and keeps count of
-// the named targets that are back: answered, or with their result.
+// the named targets that are back.
 func (st *stepState) set(id string, status pipeline.ItemStatus) {
 	if st.items == nil {
 		st.items = map[string]pipeline.ItemStatus{}
@@ -1156,7 +1164,7 @@ func (o *Observer) outcomeColor(out pipeline.Outcome) Color {
 }
 
 // counts sums up a step's item results, such as " · 3 passed, 1 failed",
-// and the targets it named that have none: answered, or still pending.
+// and the targets it named that have none.
 func counts(items map[string]pipeline.ItemStatus) string {
 	if len(items) == 0 {
 		return ""
@@ -1171,7 +1179,7 @@ func counts(items map[string]pipeline.ItemStatus) string {
 
 	for _, s := range []pipeline.ItemStatus{
 		pipeline.ItemPassed, pipeline.ItemWarned, pipeline.ItemFailed, pipeline.ItemSkipped,
-		pipeline.ItemAnswered, pipeline.ItemPending,
+		pipeline.ItemPending,
 	} {
 		if n[s] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n[s], s))

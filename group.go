@@ -12,7 +12,7 @@ func (r *runner) group(ctx context.Context, n *node) error {
 	// A group that finished and passed in an earlier attempt is settled: it
 	// is skipped as a unit, with none of its steps or their Checks run.
 	// Deciding step by step would re-run steps that a later step in the same
-	// group reversed, such as a node's stop after its start. A group that
+	// group reversed, such as a host's stop after its start. A group that
 	// only reads has nothing to finish, and runs on every attempt.
 	if r.prior.Element(n.path).Done && !n.readsOnly() {
 		if err := r.emit(Event{
@@ -121,9 +121,9 @@ func (r *runner) order(n *node) ([]*node, []string, error) {
 }
 
 // handle runs a failed group's failure handler, if it has one and nothing
-// keeps it from starting, and returns the handler's failure. A recovery
-// handler's reset is recorded as it starts. A stop or cancel requested before
-// it starts keeps it from running, as it keeps any step from starting.
+// keeps it from starting, and returns the handler's failure. A stop or cancel
+// requested before it starts keeps it from running, as it keeps any step from
+// starting.
 //
 // A stop does not keep it from running if a DrainOnStop group beneath the
 // group has failed. The stop waited for that group to end, and a group that
@@ -154,14 +154,6 @@ func (r *runner) handle(ctx context.Context, n *node) error {
 		r.halt()
 
 		return nil
-	}
-
-	if n.recovers {
-		if eerr := r.emit(Event{Kind: EventGroupReset, Path: n.path}); eerr != nil {
-			return eerr
-		}
-
-		r.recorded.forget(n.path)
 	}
 
 	herr := r.step(ctx, n.handler, true)

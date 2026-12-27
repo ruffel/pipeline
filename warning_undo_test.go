@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -47,7 +49,7 @@ func warn11Records(s *pipeline.StepContext, warning string, items ...string) err
 			status = pipeline.ItemWarned
 		}
 
-		errs = append(errs, s.Item(id, status, msg))
+		errs = append(errs, putItem(s, id, status, msg, nil))
 	}
 
 	return errors.Join(errs...)
@@ -68,7 +70,7 @@ func TestRecordWarning_AnUndoThatPassesKeepsWhatItRecorded(t *testing.T) {
 
 	plan := mustPlan(t, pipeline.Effect("a", warn11Step{
 		run: func(_ context.Context, s *pipeline.StepContext) error {
-			previous = s.PreviousItems()
+			previous = s.NewItems().Previous()
 
 			if undone {
 				return nil
@@ -88,7 +90,7 @@ func TestRecordWarning_AnUndoThatPassesKeepsWhatItRecorded(t *testing.T) {
 
 	var b strings.Builder
 
-	back := resumeRollback(t, j, plan, pipeline.WithObservers(pipeline.NewPlainObserver(&b)))
+	back := resumeRollback(t, j, plan, pipeline.WithObservers(plain.New(&b)))
 	require.NoError(t, back.err)
 
 	state := stateOf(t, j)
@@ -105,15 +107,15 @@ func TestRecordWarning_AnUndoThatPassesKeepsWhatItRecorded(t *testing.T) {
 	assert.Equal(t, pipeline.StatusNotReached, state.Element("p/a").Status)
 	assert.Empty(t, state.Items("p/a"), "a step undone has no items")
 
-	described := pipeline.DescribeState(state)
+	described := cli.DescribeState(state)
 	assert.Contains(t, described, "p/a: restored the config; could not remove a temp archive\n")
 	assert.Contains(t, described, "p/a [node8]: left a lock file\n")
 
 	assert.Contains(t, b.String(), `! 3 warnings
   a — restored the config; could not remove a temp archive
-  a: node9 — restored by hand
   a: node8 — left a lock file
-`, "the rollback's own list has them, in the order they were recorded")
+  a: node9 — restored by hand
+`, "the rollback's own list has them, as State.Warnings orders them")
 
 	undone = true
 
@@ -199,7 +201,7 @@ func TestRecordWarning_AnUndosWarningsOutliveTheRollbacksResets(t *testing.T) {
 
 			var b strings.Builder
 
-			require.NoError(t, resumeRollback(t, j, plan, pipeline.WithObservers(pipeline.NewPlainObserver(&b))).err)
+			require.NoError(t, resumeRollback(t, j, plan, pipeline.WithObservers(plain.New(&b))).err)
 
 			want := []string{
 				"p/node/a: a left a temp archive",
@@ -210,7 +212,7 @@ func TestRecordWarning_AnUndosWarningsOutliveTheRollbacksResets(t *testing.T) {
 			assert.Equal(t, want, warned(state))
 			assert.Equal(t, pipeline.StatusNotReached, state.Element("p/node").Status, "the group went back to never started")
 
-			described := pipeline.DescribeState(state)
+			described := cli.DescribeState(state)
 			for _, w := range want {
 				assert.Contains(t, described, w)
 			}
@@ -220,10 +222,11 @@ func TestRecordWarning_AnUndosWarningsOutliveTheRollbacksResets(t *testing.T) {
 	}
 }
 
-// A recovery handler's reset of its group is the group starting over, and
-// takes what an Undo recorded beneath it with the rest, where the reset of a
-// group that a rollback leaves with nothing done beneath keeps it.
-func TestReplay_ARecoveryResetForgetsAnUndosWarnings(t *testing.T) {
+// A group.reset, which v0.11 and earlier wrote for a recovery handler, is the
+// group starting over, and takes what an Undo recorded beneath it with the
+// rest, where the reset of a group that a rollback leaves with nothing done
+// beneath keeps it.
+func TestReplay_AGroupResetForgetsAnUndosWarnings(t *testing.T) {
 	t.Parallel()
 
 	events := func(more ...pipeline.Event) []pipeline.Event {

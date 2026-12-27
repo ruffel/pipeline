@@ -16,14 +16,13 @@ import (
 // since. A step that Check found already done was never Run, and is not taken.
 // In reverse plan order, one at a time, it calls each one's Undo, bounded by
 // the step's Timeout and not retried. The steps of a [GroupNode.OrderFrom]
-// group are undone in the reverse of the order they ran in. A step without an
-// Undo is recorded as skipped, with reason [ReasonNoUndo], and keeps its
-// outcome. One marked [StepNode.NoUndo] is recorded the same way, after a
-// message that gives its reason, and keeps its outcome only until the
+// group are undone in the reverse of the order they ran in. A step marked
+// [StepNode.NoUndo] is recorded as skipped, with reason [ReasonNoUndo], after
+// a message that gives the mark's reason, and keeps its outcome until the
 // rollback passes.
 //
 // An Undo can read what the step's Run recorded, with
-// [StepContext.Recorded], even if that Run was interrupted. A step undone
+// [Record.Load], even if that Run was interrupted. A step undone
 // goes back to never started, its recorded values, items and warnings are
 // forgotten, and the groups around it are no longer settled: [ElementState]
 // says where they then stand. The warnings its Undo recorded, and its warned
@@ -45,23 +44,24 @@ import (
 // attempt has called the Run of one, Rollback refuses the journal with an
 // [*IrreversibleError], which matches [ErrIrreversible]. What counts is what
 // the step was when it ran, which the journal has: a plan that no longer
-// marks the step, or no longer has it, is refused all the same. With
-// [WithStrictUndo] it also refuses, with [ErrNoUndo], when a step it would
-// reach has no Undo and is not marked [StepNode.NoUndo]. Either way it
-// refuses before it undoes anything, and records nothing, so Run still
-// resumes the journal.
+// marks the step, or no longer has it, is refused all the same.
+//
+// Rollback refuses, with a [*NoUndoError], which matches [ErrNoUndo] and
+// names every such step, when a step it would reach has no Undo and is not
+// marked [StepNode.NoUndo]: it can't take the step's work back, and the plan
+// doesn't say that nothing needs to. Give the step an Undo or the mark.
+// Neither is part of the plan's shape, so a build that adds one rolls the
+// same journal back. Either way Rollback refuses before it undoes anything,
+// and records nothing, so Run still resumes the journal.
 //
 // Rollback refuses, with [ErrNothingToRollBack], a journal in which it
 // would reach no step: one with no attempts, or whose attempts called the
 // Run of no Effect or Ensure step that no rollback has undone since, as when
 // Check found every step already done, or a rollback has passed and undid
 // them all. It records nothing then either: a rollback that reached nothing
-// would let Run start over a journal whose latest attempt passed. A step
-// that ran and has no Undo is still reached, and recorded as skipped, as
-// above, so a journal whose steps that ran have no Undo is rolled back all
-// the same; [WithStrictUndo] refuses it, with [ErrNoUndo], unless those
-// steps are marked [StepNode.NoUndo]. A rollback that has not finished is
-// carried on with, whatever is left, so that it can pass.
+// would let Run start over a journal whose latest attempt passed. A rollback
+// that has not finished is carried on with, whatever is left, so that it can
+// pass.
 //
 // Rollback takes the options Run does, and refuses a journal whose attempts
 // used a plan of a different shape ([ErrPlanChanged]) or other inputs
@@ -78,7 +78,9 @@ func Rollback(ctx context.Context, plan *Plan, j *Journal, opts ...Option) (*Res
 // undoAll undoes the steps a rollback takes, in reverse plan order, until
 // one fails or a stop or cancel is requested.
 func (r *runner) undoAll(ctx context.Context) error {
-	for _, n := range toUndo(r.prior, r.plan) {
+	spec := r.plan.Spec()
+
+	for _, step := range r.prior.reached(&spec) {
 		if r.cancelled(ctx) {
 			r.markCut()
 
@@ -91,7 +93,7 @@ func (r *runner) undoAll(ctx context.Context) error {
 			return ErrStopped
 		}
 
-		if err := r.undo(ctx, n); err != nil {
+		if err := r.undo(ctx, r.plan.nodes[step.Path]); err != nil {
 			return err
 		}
 	}
@@ -99,125 +101,132 @@ func (r *runner) undoAll(ctx context.Context) error {
 	return nil
 }
 
-// toUndo returns the Effect and Ensure steps whose Run an attempt called,
-// and no rollback has undone since, in reverse plan order: a group's
-// failure handler after its children, and the children of an OrderFrom group
-// in the order they ran in.
-func toUndo(prior *State, plan *Plan) []*node {
-	var steps []*node
+// reached returns the steps a rollback of plan would reach, in the order it
+// would reach them: the Effect and Ensure steps whose Run an attempt called,
+// and no rollback has undone since, in reverse plan order: a group's failure
+// handler before its children, and the children of an OrderFrom group in the
+// reverse of the order they ran in.
+func (s *State) reached(plan *NodeSpec) []NodeSpec {
+	var (
+		steps []NodeSpec
+		visit func(n NodeSpec)
+	)
 
-	// The children of a group that settled an order ran in it, whatever
-	// the plan says of the group now, and whether or not a forced attempt
-	// has unsettled it since.
-	ranIn := func(n *node) []*node {
-		if names, ok := prior.ranIn[n.path]; ok {
-			if order, err := n.arranged(names); err == nil {
-				return order
+	visit = func(n NodeSpec) {
+		if n.changes() && s.Element(n.Path).RunCalled {
+			steps = append(steps, n)
+		}
+
+		children := n.Children
+
+		// The children of a group that settled an order ran in it, whatever
+		// the plan says of the group now, and whether or not a forced
+		// attempt has unsettled it since.
+		if names, ok := s.ranIn[n.Path]; ok {
+			if order, err := arrange(children, func(c NodeSpec) string { return c.Name }, names); err == nil {
+				children = order
 			}
 		}
 
-		return n.children
+		for _, c := range children {
+			visit(c)
+		}
+
+		if n.OnFailure != nil {
+			visit(*n.OnFailure)
+		}
 	}
 
-	plan.root.walkIn(ranIn, func(n *node) {
-		if (n.kind == KindEffect || n.kind == KindEnsure) && prior.Element(n.path).RunCalled {
-			steps = append(steps, n)
-		}
-	})
+	if plan != nil {
+		visit(*plan)
+	}
 
 	slices.Reverse(steps)
 
 	return steps
 }
 
-// reachesNoUndo reports whether a rollback of plan against a journal that
-// stands at prior has a step marked NoUndo to reach.
-func reachesNoUndo(prior *State, plan *Plan) bool {
-	return slices.ContainsFunc(toUndo(prior, plan), func(n *node) bool { return n.noUndo != "" })
+// changes reports whether the element is a step that changes the system,
+// which is what a rollback takes back.
+func (n NodeSpec) changes() bool {
+	return n.Kind == KindEffect || n.Kind == KindEnsure
 }
 
-// canUndo reports why a rollback of plan may not start against a journal
-// that stands at prev, which has attempts: an irreversible step has run, a
-// step that ran was removed from the plan with its Undo, if strict, a step
-// the rollback would reach has no Undo and is not marked NoUndo, or it would
-// reach no step at all. It is decided before the attempt is recorded, because
-// a rollback that was recorded and then refused would leave the journal with
-// an unfinished rollback, which Run refuses.
-func canUndo(prev *State, plan *Plan, strict bool) error {
-	if err := irreversibleRan(prev, plan); err != nil {
-		return err
-	}
+// judgeRollback says whether a rollback of plan would start on the journal,
+// which has attempts, the latest of them ended, and if not, why, in the
+// fields of [Next] that are about a rollback. [Rollback] decides by it, and
+// so does [State.Next], with the plan the latest attempt recorded.
+func (s *State) judgeRollback(plan *NodeSpec) Next {
+	next := Next{Rollback: RollbackUndoes}
+	next.PointOfNoReturn, _ = s.pointOfNoReturn(plan)
 
-	gone, noUndo := removedRan(prev)
-
-	if len(gone) > 0 {
-		return fmt.Errorf("%w: %s ran and was then removed from the plan, and its Undo with it",
-			ErrPlanChanged, strings.Join(gone, ", "))
-	}
-
-	steps := toUndo(prev, plan)
-
-	if strict {
-		slices.Reverse(noUndo)
-
-		for _, n := range steps {
-			if !n.hasUndo && n.noUndo == "" {
-				noUndo = append(noUndo, n.path)
-			}
+	// The steps that ran and that a change of plan removed since: those that
+	// had an Undo, which went with them, and those that had none and gave no
+	// reason. They are no longer in any order, and come first.
+	for _, n := range s.Removed {
+		switch {
+		case !n.changes() || !s.Element(n.Path).RunCalled:
+		case n.Undo:
+			next.Removed = append(next.Removed, n.Path)
+		case n.NoUndo == "":
+			next.Undeclared = append(next.Undeclared, n.Path)
 		}
+	}
 
-		if len(noUndo) > 0 {
-			return &NoUndoError{Paths: noUndo}
+	slices.Reverse(next.Undeclared)
+
+	steps := s.reached(plan)
+
+	for _, n := range steps {
+		if !n.Undo && n.NoUndo == "" {
+			next.Undeclared = append(next.Undeclared, n.Path)
 		}
 	}
 
 	// A rollback that has not finished is carried on with, even with nothing
 	// left to undo, so that it can pass and Run take the journal again.
-	last := prev.Attempts[len(prev.Attempts)-1]
+	last := s.Attempts[len(s.Attempts)-1]
 	unfinished := last.Rollback && last.Outcome != OutcomePassed
 
-	if !unfinished && len(steps) == 0 {
+	switch {
+	case next.PointOfNoReturn != "":
+		next.Rollback, next.Removed, next.Undeclared = RollbackIrreversible, nil, nil
+	case len(next.Removed) > 0:
+		next.Rollback, next.Undeclared = RollbackRemoved, nil
+	case len(next.Undeclared) > 0:
+		next.Rollback = RollbackUndeclared
+	case len(steps) == 0 && !unfinished:
+		next.Rollback = RollbackNothingToUndo
+	}
+
+	return next
+}
+
+// canUndo reports why a rollback of plan may not start against a journal
+// that stands at prev, which has attempts, as judgeRollback says. It
+// is decided before the attempt is recorded, because a rollback that was
+// recorded and then refused would leave the journal with an unfinished
+// rollback, which Run refuses.
+func canUndo(prev *State, plan *Plan) error {
+	spec := plan.Spec()
+	next := prev.judgeRollback(&spec)
+
+	switch next.Rollback {
+	case RollbackIrreversible:
+		_, at := prev.pointOfNoReturn(&spec)
+
+		return &IrreversibleError{Path: next.PointOfNoReturn, Attempt: at.attempt, unplanned: at.unplanned}
+	case RollbackRemoved:
+		return fmt.Errorf("%w: %s ran and was then removed from the plan, and its Undo with it",
+			ErrPlanChanged, strings.Join(next.Removed, ", "))
+	case RollbackUndeclared:
+		return &NoUndoError{Paths: next.Undeclared}
+	case RollbackNothingToUndo:
 		return ErrNothingToRollBack
+	case RollbackUndoes, RollbackBusy:
 	}
 
 	return nil
-}
-
-// irreversibleRan returns an [*IrreversibleError] for the first step that
-// keeps a rollback of plan from starting, or nil: one whose Run an attempt
-// called while it was irreversible, whatever plan says of it now, or one
-// that ran and that plan marks. A step that a change of plan removed counts:
-// it is no easier to undo.
-func irreversibleRan(prev *State, plan *Plan) error {
-	spec := plan.Spec()
-
-	path, at, ok := prev.pointOfNoReturn(&spec)
-	if !ok {
-		return nil
-	}
-
-	return &IrreversibleError{Path: path, Attempt: at.attempt, unplanned: at.unplanned}
-}
-
-// removedRan returns the Effect and Ensure steps that a change of plan
-// removed after their Run was called: gone are those that had an Undo, which
-// went with them, come first, and those that had none, and were not marked
-// NoUndo, second.
-func removedRan(prev *State) ([]string, []string) {
-	var gone, noUndo []string
-
-	for _, n := range prev.Removed {
-		switch {
-		case !prev.Element(n.Path).RunCalled || (n.Kind != KindEffect && n.Kind != KindEnsure):
-		case n.Undo:
-			gone = append(gone, n.Path)
-		case n.NoUndo != "":
-		default:
-			noUndo = append(noUndo, n.Path)
-		}
-	}
-
-	return gone, noUndo
 }
 
 // undo calls a step's Undo, if it has one, and records how it went.

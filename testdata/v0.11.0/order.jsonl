@@ -1,0 +1,16 @@
+{"v":3,"seq":1,"ts":"2026-12-27T10:59:40.957370451Z","kind":"run.started","run":"98fea7275fad303b","path":"p","attempt":1,"plan":{"name":"p","path":"p","kind":"group","failure":"stop","children":[{"name":"decide","path":"p/decide","kind":"observe","tries":1},{"name":"dc1","path":"p/dc1","kind":"group","failure":"stop","children":[{"name":"n1","path":"p/dc1/n1","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"n2","path":"p/dc1/n2","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"n3","path":"p/dc1/n3","kind":"effect","undo":true,"tries":1,"timeout":60000000000}],"orderFrom":{"path":"p/decide","key":"dc1"}}]},"fingerprint":"sha256:d270fdfb1b412dc68818068d91f7ff9f67d8a2ba9971d06b7599045e9da273fa","pid":4242,"host":"builder"}
+{"v":3,"seq":2,"ts":"2026-12-27T10:59:40.957749482Z","kind":"step.started","run":"98fea7275fad303b","path":"p/decide"}
+{"v":3,"seq":3,"ts":"2026-12-27T10:59:40.957945761Z","kind":"step.running","run":"98fea7275fad303b","path":"p/decide","try":1}
+{"v":3,"seq":4,"ts":"2026-12-27T10:59:40.958129985Z","kind":"value","run":"98fea7275fad303b","path":"p/decide","key":"dc1","value":["n3","n1","n2"]}
+{"v":3,"seq":5,"ts":"2026-12-27T10:59:40.958280762Z","kind":"step.finished","run":"98fea7275fad303b","path":"p/decide","outcome":"passed"}
+{"v":3,"seq":6,"ts":"2026-12-27T10:59:40.958472104Z","kind":"group.started","run":"98fea7275fad303b","path":"p/dc1","order":["n3","n1","n2"]}
+{"v":3,"seq":7,"ts":"2026-12-27T10:59:40.958668617Z","kind":"step.started","run":"98fea7275fad303b","path":"p/dc1/n3"}
+{"v":3,"seq":8,"ts":"2026-12-27T10:59:40.958846515Z","kind":"step.running","run":"98fea7275fad303b","path":"p/dc1/n3","try":1}
+{"v":3,"seq":9,"ts":"2026-12-27T10:59:40.959039343Z","kind":"value","run":"98fea7275fad303b","path":"p/dc1/n3","key":"previous","value":"n3-old"}
+{"v":3,"seq":10,"ts":"2026-12-27T10:59:40.959191522Z","kind":"step.finished","run":"98fea7275fad303b","path":"p/dc1/n3","outcome":"passed"}
+{"v":3,"seq":11,"ts":"2026-12-27T10:59:40.95932191Z","kind":"step.started","run":"98fea7275fad303b","path":"p/dc1/n1"}
+{"v":3,"seq":12,"ts":"2026-12-27T10:59:40.959462126Z","kind":"step.running","run":"98fea7275fad303b","path":"p/dc1/n1","try":1}
+{"v":3,"seq":13,"ts":"2026-12-27T10:59:40.959611032Z","kind":"value","run":"98fea7275fad303b","path":"p/dc1/n1","key":"previous","value":"n1-old"}
+{"v":3,"seq":14,"ts":"2026-12-27T10:59:40.959725552Z","kind":"step.finished","run":"98fea7275fad303b","path":"p/dc1/n1","outcome":"failed","error":{"kind":"error","message":"n1 failed"}}
+{"v":3,"seq":15,"ts":"2026-12-27T10:59:40.959838931Z","kind":"group.finished","run":"98fea7275fad303b","path":"p/dc1","outcome":"failed","error":{"kind":"error","message":"p/dc1/n1: n1 failed"},"ms":1}
+{"v":3,"seq":16,"ts":"2026-12-27T10:59:40.959971813Z","kind":"run.finished","run":"98fea7275fad303b","path":"p","outcome":"failed","error":{"kind":"error","message":"p/dc1/n1: n1 failed"},"ms":2}

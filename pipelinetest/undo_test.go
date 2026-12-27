@@ -27,7 +27,7 @@ func (d deploy) Check(context.Context, *pipeline.StepContext) (bool, error) {
 }
 
 func (d deploy) Run(_ context.Context, sc *pipeline.StepContext) error {
-	if err := sc.Record("file", "app"); err != nil {
+	if err := putValue(sc, "file", "app"); err != nil {
 		return err
 	}
 
@@ -39,7 +39,7 @@ func (d deploy) Run(_ context.Context, sc *pipeline.StepContext) error {
 func (d deploy) Undo(_ context.Context, sc *pipeline.StepContext) error {
 	var file string
 
-	found, err := sc.Recorded(sc.Path(), "file", &file)
+	found, err := getValue(sc, sc.Path(), "file", &file)
 	if err != nil || !found {
 		// The Run was cut off before it wrote anything.
 		return err
@@ -97,13 +97,11 @@ func TestRunUndo_AStepWithoutUndo(t *testing.T) {
 	r := pipelinetest.RunUndo(t, pipeline.Effect("notify", pipeline.StepFunc(
 		func(context.Context, *pipeline.StepContext) error { return nil })))
 
-	require.NoError(t, r.Err)
-	assert.Equal(t, []string{"undo.finished test/notify skipped/no-undo"},
-		pipelinetest.Trace(r.Events(), pipeline.EventUndoFinished))
+	require.ErrorIs(t, r.Err, pipeline.ErrNoUndo)
 	assert.Equal(t, pipeline.StatusPassed, r.Element().Status)
 }
 
-// A step marked NoUndo is skipped too, and once the rollback has passed it
+// A step marked NoUndo is skipped, and once the rollback has passed it
 // is back at never started: another step's Undo took its work back.
 func TestRunUndo_AStepMarkedNoUndo(t *testing.T) {
 	t.Parallel()
@@ -297,4 +295,24 @@ func TestRunUndo_AnUndoThatReturnsPastItsTimeoutTimesOut(t *testing.T) {
 	require.ErrorIs(t, r.Err, context.DeadlineExceeded)
 	assert.Equal(t, []string{"undo.finished test/drain failed"},
 		pipelinetest.Trace(r.Events(), pipeline.EventUndoFinished))
+}
+
+// The steps that stand in for those that recorded what an Undo reads have
+// nothing to undo, and don't have the rollback refused.
+func TestRunUndo_WithAGivenRecord(t *testing.T) {
+	t.Parallel()
+
+	opts := []pipelinetest.StepOption{
+		pipelinetest.Under("upgrade"), pipelinetest.Given("upgrade/pick", "name", "app"), pipelinetest.Ran("upgrade/other"),
+	}
+
+	b := newBox(t)
+
+	r := pipelinetest.RunUndo(t, pipeline.Effect("deploy", deploy{b}), opts...)
+	require.NoError(t, r.Err)
+	assert.Empty(t, b.files)
+
+	pipelinetest.CheckUndoIdempotent(t, newBox, func(b *box) pipeline.StepNode {
+		return pipeline.Effect("deploy", deploy{b})
+	}, opts...)
 }

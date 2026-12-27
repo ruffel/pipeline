@@ -37,8 +37,8 @@ func ExampleFollow_attach() {
 	switching, release := make(chan struct{}), make(chan struct{})
 
 	plan, err := pipeline.NewPlan("deploy",
-		pipeline.EffectFunc("migrate", func(context.Context, *pipeline.StepContext) error { return nil }),
-		pipeline.EffectFunc("switch", func(context.Context, *pipeline.StepContext) error {
+		pipeline.Effect("migrate", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return nil })),
+		pipeline.Effect("switch", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 			if broken {
 				return errors.New("no capacity")
 			}
@@ -47,7 +47,7 @@ func ExampleFollow_attach() {
 			<-release
 
 			return nil
-		}),
+		})),
 	)
 	if err != nil {
 		fmt.Println(err)

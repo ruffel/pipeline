@@ -89,12 +89,20 @@ type Journal struct {
 	store store
 	// path is the journal file's absolute path, or empty for a journal in
 	// memory.
-	path   string
-	seq    int64
+	path string
+	seq  int64
+	// run is the run ID of the last event this process wrote.
+	run    string
 	closed bool
 	hook   func(Event) error
-	// busy is set while an attempt is in progress on the journal.
-	busy atomic.Bool
+	// busy is set while an attempt is in progress on the journal, and running
+	// is that attempt, once it takes requests.
+	busy    atomic.Bool
+	running atomic.Pointer[runner]
+	// changed, if anything is waiting for it, is closed when the journal next
+	// has something new for a follower: an event, the end of an attempt, or
+	// its closing.
+	changed chan struct{}
 }
 
 // A journal's write hook is how tests simulate crashes and full disks; see
@@ -121,7 +129,23 @@ type store interface {
 	// scan calls fn with each stored line, in order. fn must not keep the
 	// line: it is only valid during the call.
 	scan(fn func(line []byte) error) error
+	// reader returns a reader of the lines, from the first.
+	reader() storeReader
 	close() error
+}
+
+// storeReader reads a store's lines in stages, beside whatever is appending
+// to it.
+type storeReader interface {
+	// catchUp lets next read as far as the store goes now. Call it with the
+	// journal's lock held. The rest needs no lock.
+	catchUp()
+	// next calls fn with each line after the last one read.
+	next(fn func(line []byte) error) error
+	// position is where the line being read starts, and end where the last
+	// catchUp found the store to end, on a scale of the store's own.
+	position() int64
+	end() int64
 }
 
 // MemoryJournal returns a journal held in memory. It behaves like a file
@@ -159,7 +183,8 @@ func (j *Journal) Events() ([]Event, error) {
 }
 
 // State replays the journal. See [Replay]. It reads the journal as it
-// replays, without holding its events in memory.
+// replays, without holding its events in memory. The State is Live if an
+// attempt is in progress on j.
 func (j *Journal) State() (*State, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -173,6 +198,8 @@ func (j *Journal) State() (*State, error) {
 	if err := j.store.scan(state.addLine); err != nil {
 		return nil, err
 	}
+
+	state.Live = j.liveLocked()
 
 	return state, nil
 }
@@ -188,6 +215,7 @@ func (j *Journal) Close() error {
 	}
 
 	j.closed = true
+	j.notify()
 
 	if j.store == nil {
 		return nil
@@ -207,7 +235,35 @@ func (j *Journal) begin() error {
 }
 
 func (j *Journal) end() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+
 	j.busy.Store(false)
+	j.notify()
+}
+
+// liveLocked reports whether an attempt is in progress on the journal. One on
+// a closed journal is not: it can write nothing more. Call it with j.mu held.
+func (j *Journal) liveLocked() bool {
+	return !j.closed && j.busy.Load()
+}
+
+// changedLocked returns the channel that is closed when the journal next has
+// something new. Call it with j.mu held.
+func (j *Journal) changedLocked() <-chan struct{} {
+	if j.changed == nil {
+		j.changed = make(chan struct{})
+	}
+
+	return j.changed
+}
+
+// notify wakes whoever is following the journal. Call it with j.mu held.
+func (j *Journal) notify() {
+	if j.changed != nil {
+		close(j.changed)
+		j.changed = nil
+	}
 }
 
 // usable returns an error if j is nil, or was not made by OpenJournal or
@@ -236,13 +292,7 @@ func (j *Journal) append(e Event) (Event, error) {
 		return Event{}, ErrJournalClosed
 	}
 
-	// The runner says which version its attempt needs; anything else is
-	// written as the first, which every release reads.
-	if e.V < schemaBase || e.V > SchemaVersion {
-		e.V = schemaBase
-	}
-
-	e.Seq = j.seq + 1
+	e.V, e.Seq = SchemaVersion, j.seq+1
 
 	line, err := json.Marshal(e)
 	if err != nil {
@@ -264,7 +314,8 @@ func (j *Journal) append(e Event) (Event, error) {
 		return Event{}, fmt.Errorf("pipeline: journal: write %s event: %w", e.Kind, err)
 	}
 
-	j.seq = e.Seq
+	j.seq, j.run = e.Seq, e.Run
+	j.notify()
 
 	return stored, nil
 }
@@ -303,6 +354,33 @@ func (m *memoryStore) scan(fn func(line []byte) error) error {
 	return nil
 }
 
+func (m *memoryStore) reader() storeReader {
+	return &memoryReader{store: m}
+}
+
 func (m *memoryStore) close() error {
 	return nil
 }
+
+// memoryReader is a storeReader. Its position counts lines.
+type memoryReader struct {
+	store *memoryStore
+	lines [][]byte
+	read  int
+}
+
+func (m *memoryReader) catchUp() { m.lines = m.store.data }
+
+func (m *memoryReader) next(fn func(line []byte) error) error {
+	for ; m.read < len(m.lines); m.read++ {
+		if err := fn(m.lines[m.read]); err != nil {
+			return lineError(err, "memory journal", m.read+1)
+		}
+	}
+
+	return nil
+}
+
+func (m *memoryReader) position() int64 { return int64(m.read) }
+
+func (m *memoryReader) end() int64 { return int64(len(m.lines)) }

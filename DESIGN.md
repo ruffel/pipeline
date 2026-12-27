@@ -40,7 +40,7 @@ same plan even if the system has changed since.
 ## Identity Is the Path
 
 **Decision:** An element's identity is the path of names from the root, such as
-`upgrade/node1/packages`. Renaming a step changes its identity.
+`deploy/web1/packages`. Renaming a step changes its identity.
 
 Names are unique among siblings and limited to letters, digits, `.`, `_` and
 `-`, because paths are used in file names and command arguments.
@@ -51,7 +51,7 @@ Names are unique among siblings and limited to letters, digits, `.`, `_` and
 shape (`ErrPlanChanged`). The shape is the plan's fingerprint: its ordered paths
 and each element's kind.
 
-`WithPlanChange(MatchByPath)` is the way past it for a fixed build resuming what
+`WithPlanChange()` is the way past it for a fixed build resuming what
 a broken one left. The path is an element's identity, so its record carries
 over by path, and nothing else is guessed: a changed kind is refused, a moved
 step is one removed and one added, and a rollback is refused once a removed
@@ -106,10 +106,10 @@ the plan is built.
   its group is entered, fails a resumed run exactly as it fails a first run, and
   may not have a `Check` or an `Undo`.
 
-A check that is true only before the work starts, such as that every node of a
-cluster is healthy, is the exception to running again: once an attempt has
-taken a node down and failed, the check fails every resume, before the resume
-reaches the work that would bring the node back. `SkipWhen` gives an `Observe`
+A check that is true only before the work starts, such as that every host of a
+fleet is healthy, is the exception to running again: once an attempt has
+taken a host down and failed, the check fails every resume, before the resume
+reaches the work that would bring the host back. `SkipWhen` gives an `Observe`
 step, or a group of nothing but those, a condition that skips it, asked on each
 attempt from what earlier attempts recorded. It is for those kinds alone: a
 condition on a step that changes the system would leave the change undone with
@@ -145,7 +145,7 @@ every event it writes.
 
 ## Record Is Durable When It Returns
 
-**Decision:** `StepContext.Record` syncs its value before it returns.
+**Decision:** `Record.Store` syncs its value before it returns.
 
 That gives steps the idiom that removes most crash hazards: record the intent or
 the previous state before a change, and the result after it. `Undo` of an
@@ -176,16 +176,16 @@ default avoids it.
 A parallel limit applies to a group's direct children: a child that is itself a
 group takes one slot.
 
-## Recovery Resets Its Group; Cleanup Never Does
+## A Failure Handler Leaves the Record Alone
 
-**Decision:** A `RecoverOnFailure` step resets its group when it starts. An
-`OnFailure` step leaves the group's record alone. A handler that fails is not
-run again on resume.
+**Decision:** An `OnFailure` step runs when its group fails, and the group's
+record stays as it is. A handler that fails is not run again on resume.
 
-The journal must not describe a state a recovery handler removed, and must not
-forget work a cleanup handler left in place. The reset is recorded when recovery
-starts, not when it passes: once recovery has begun, the group's state is
-unknown, so the only safe resume is from its first step.
+The journal must not forget work a handler left in place. Up to v0.11 there
+was a second kind of handler, `RecoverOnFailure`, which put a group back to
+never started as it began. No tool used it, and it was one more set of rules
+to learn, so v0.12 removed it. A journal that holds such a reset still
+replays.
 
 ## Rollback Is Derived From the Journal
 
@@ -215,9 +215,7 @@ A step marked `Irreversible` is a point of no return: once its `Run` has been
 called, `Rollback` refuses. A rollback that undid the steps around it and then
 passed would tell the operator the system was back where it started when it was
 not. The refusal is made before the attempt is recorded, so the journal never
-holds a rollback that could not finish, and `Run` still resumes it. A recovery
-handler's reset does not forget that the step ran, because the handler can't
-take back what the step did. The marker is a setting, not part of the plan's
+holds a rollback that could not finish, and `Run` still resumes it. The marker is a setting, not part of the plan's
 shape: marking a step in a later build does not change the fingerprint.
 
 So the latest plan can't be what says whether a step was irreversible: a later
@@ -228,22 +226,25 @@ Every `run.started` already carried its plan, so this needed no new field and
 no new schema version, and journals written before it are read the same way.
 A step the latest plan marks, that ran before it was marked, still counts.
 
-`WithStrictUndo` refuses a rollback that would leave a step's work in place.
-Some steps have no work of their own to take back: an edit inside a directory
-that an earlier step archived, and whose `Undo` restores whole. An `Undo` that
-does nothing would get them past the check, but the journal would then record
-them as undone, and forget them, before the archive's `Undo` had run, so a
-rollback that failed in between would leave a journal that says the edits are
-gone when they are not. `NoUndo(reason)` says it instead: the step is skipped
-and reported as any step without an `Undo` is, and strict rollback lets it
-through. Unlike the irreversible marker, it is read from the latest plan, as
-the `Undo` it stands in for is; for a step that plan no longer has, from the
-last plan that had it. Older programs ignore the field, and the worst they do
-with it is refuse a strict rollback, so it needed no new schema version. The
-reason is a setting, so it is not part of the fingerprint.
+A rollback that would leave a step's work in place without the plan saying so
+is refused (`ErrNoUndo`). Up to v0.11 it passed the step by, and that was an
+option's to change; but a rollback that returned no error, with a step still
+recorded as done, told the operator and the next run different things. Some
+steps have no work of their own to take back: an edit inside a directory that
+an earlier step archived, and whose `Undo` restores whole. An `Undo` that does
+nothing would get them past the check, but the journal would then record them
+as undone, and forget them, before the archive's `Undo` had run, so a rollback
+that failed in between would leave a journal that says the edits are gone when
+they are not. `NoUndo(reason)` says it instead: the step is skipped and
+reported, with the reason, and the rollback goes on. Unlike the irreversible
+marker, it is read from the latest plan, as the `Undo` it stands in for is; for
+a step that plan no longer has, from the last plan that had it. Older programs
+ignore the field, and the worst they do with it is refuse a strict rollback, so
+it needed no new schema version. The reason is a setting, so it is not part of
+the fingerprint.
 
 At first a marked step kept its outcome after the rollback, as any step with
-no `Undo` does. That was wrong for the very case the marker is for: the
+no `Undo` did. That was wrong for the very case the marker is for: the
 archive's `Undo` had put the files back, the journal still said the edit was
 done, and the next run skipped it. Since v0.10.0 the step goes back to never
 started, as an undone step does, but only once the rollback passes: that is
@@ -258,9 +259,8 @@ would change what journals written before v0.10.0 mean: a status tool on the
 older release and a runner on the newer would disagree about the same lines,
 and the newer would redo work the journal says is done. Such a journal reads
 as it was written, and rolling it back once more brings the marked steps back.
-A program that doesn't know the field would leave the step done, so a
-rollback with a marked step to reach is written as schema version 4, which
-those programs refuse; no other attempt needs it.
+A program that doesn't know the field would leave the step done, so the field
+came with schema version 4, which those programs refuse.
 
 ## Gates Wait Through the Journal
 
@@ -269,20 +269,12 @@ released it. Its timeout restarts after a crash or a stop.
 
 A run never goes on by itself sooner than its timeout after it starts waiting.
 `Approve` releases a gate from any process, so nothing has to wait on a
-terminal.
-
-A gate that nothing could release is refused before the run starts, not left
-to wait until someone stops it: on a memory journal, which `Approve` can't
-reach, a gate needs an approver or a timeout (`ErrGateUnreleasable`).
-
-For the same reason, a gate fails at the moment its last approver withdraws,
-if it is on a memory journal and has no timeout: it would otherwise wait,
-unreleasable, for a stop that an unattended run may never get. It is
-recorded failed and not released, so a later attempt waits at it again, as it
-does at a declined gate. On a file journal it keeps waiting, because `Approve` from another
-process can still release it, and an operator who has lost the terminal may
-mean to. With a timeout it keeps waiting too: the wait already has an end, and
-its policy, not the approvers' absence, says what happens then.
+terminal, and `Journal.Approve` releases one from the process running it, on
+any journal. So there is no gate that nothing can release, and none is refused
+for having no approver: it waits, as it was written to, until it is approved,
+its timeout passes, or the run is stopped. An approver that withdraws leaves
+it waiting, because an operator who has lost the terminal may mean to approve
+it another way.
 
 ## A Stop Can Be Made to Wait for a Group
 
@@ -292,7 +284,7 @@ first, and if it ends in failure, that failure is handled first too. Nothing
 else about the group changes.
 
 A stop is for leaving the system somewhere safe, and between two steps is not
-always that: a node stopped for its upgrade and not yet started again. Making
+always that: a host stopped for a deploy and not yet started again. Making
 every group finish would be wrong the other way, since a group can be long,
 parallel, or waiting at a gate. So it is asked for, group by group, and
 `NewPlan` refuses one that could hold a stop for ever (a step with no timeout,
@@ -317,7 +309,7 @@ A group that fails under a pending stop is still handled: the failure handlers
 of the groups around it run, as they would have with no stop. Everywhere else
 a stop keeps a handler from starting, and here that rule would undo the
 option's purpose. The stop was put off so that the unit would not be left half
-done, and a unit that failed and was then denied its recovery is left exactly
+done, and a unit that failed and was then denied its handler is left exactly
 that way, by the stop. So the handling of the failure is part of what the stop
 waits for. That is why those handlers need a timeout, and why one is tried
 once, like a step of the group. A failure outside the group has no such claim
@@ -328,9 +320,8 @@ group's start and finish, so `State.Draining` reads "a stop is pending and
 this group has started" from them, and a resume treats the group like any
 other. The one new thing is for older programs: a build that predates the
 option has a plan without it, and would resume the journal and stop
-half-way through a node. An attempt whose plan has such a group is therefore
-written as schema version 2, which those builds refuse. Other attempts stay
-at version 1, so journals that don't use the option stay readable by them.
+half-way through a host. The option therefore came
+with schema version 2, which those builds refuse.
 
 ## A Group's Order Can Be Decided During the Run
 
@@ -373,8 +364,7 @@ not be parallel, and may not take its own order from a step.
 A group with no order it can use fails before it starts, and its own failure
 handler does not run: a handler puts back what the group did, and it did
 nothing. A program built before the option would resume such a journal in the
-plan's own order, so an attempt whose plan has such a group is written as
-schema version 3.
+plan's own order, so the option came with schema version 3.
 
 ## A Warning Is a Record, Not an Outcome
 
@@ -413,6 +403,13 @@ knows it worked, with no socket or server between them. The journal and the
 directory are readable and writable only by the run's user, so that is who can
 watch, approve and stop.
 
+The process that runs the attempt needs no file to ask itself something.
+`Journal.RequestStop` and `Journal.Approve` hand the request to the attempt in
+memory, but they keep the promise: they return once the journal has it.
+`Journal.Follow` is woken by each write in place of polling, and reads only
+lines whose write has returned, so a viewer never sees an event that the
+journal could still lose. None of them makes the run wait for its viewers.
+
 ## Secrets Never Reach the Journal
 
 **Decision:** An input of type `Secret` is never stored, not even as a hash, and
@@ -426,10 +423,10 @@ simply never be secret.
 The journal is only ever added to, and every status command and viewer reads it
 back, so a secret recorded there stays there. Redaction masks the inputs'
 secrets in what a step writes, but a recorded value is stored as it is, and a
-redacted one would come back wrong. So the run refuses what it knows: `Record`
-and `RecordOnce` fail with `ErrSecretRecorded` on a key or value that holds an
-input `Secret`'s value, or a `Secret` itself, and `Item` on an ID that holds
-one. Event data is masked string by string, so `Custom`, `ItemWith` and
+redacted one would come back wrong. So the run refuses what it knows: storing
+a `Record` fails with `ErrSecretRecorded` on a key or value that holds an
+input `Secret`'s value, or a `Secret` itself, and so does an item whose ID holds
+one. Event data is masked string by string, so `Custom`, `Items.Record` and
 `WithRunData` refuse data with one in an object's key or a number, where
 masking does not reach. A secret a step makes for itself is not caught.
 

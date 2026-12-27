@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,7 +58,7 @@ func TestRollback_RefusesOnceAnIrreversibleStepHasRun(t *testing.T) {
 
 	state, err := j.State()
 	require.NoError(t, err)
-	assert.Equal(t, "p/alter-table", state.PointOfNoReturn())
+	assert.Equal(t, "p/alter-table", state.Next().PointOfNoReturn)
 
 	// The journal has no unfinished rollback in it, so the run resumes.
 	fails = false
@@ -111,7 +112,7 @@ func TestRollback_BeforeAnIrreversibleStepRunsPasses(t *testing.T) {
 
 	state, err := j.State()
 	require.NoError(t, err)
-	assert.Empty(t, state.PointOfNoReturn())
+	assert.Empty(t, state.Next().PointOfNoReturn)
 
 	back := resumeRollback(t, j, plan)
 	require.NoError(t, back.err)
@@ -135,47 +136,6 @@ func TestRollback_AnIrreversibleStepFoundDoneWasNotRun(t *testing.T) {
 	require.NoError(t, resumeOn(t, j, plan).err)
 	require.NoError(t, resumeRollback(t, j, plan).err)
 	assert.Equal(t, 1, c.get("undo backup"))
-}
-
-// A recovery step resets its group, and the journal forgets what ran in it.
-// It can't take back what an irreversible step did, so that is remembered.
-func TestRollback_ARecoveryResetDoesNotForgetAnIrreversibleStep(t *testing.T) {
-	t.Parallel()
-
-	var c calls
-
-	fails := true
-	plan := mustPlan(t,
-		pipeline.Effect("backup", undoable{c: &c, name: "backup"}),
-		pipeline.Group("node",
-			pipeline.Effect("format", ok()).Irreversible(),
-			pipeline.Effect("apply", undoable{c: &c, name: "apply", runFails: &fails}),
-		).RecoverOnFailure(pipeline.Effect("recover", undoable{c: &c, name: "recover"})),
-	)
-	j := pipeline.MemoryJournal()
-
-	require.Error(t, resumeOn(t, j, plan).err)
-
-	state, err := j.State()
-	require.NoError(t, err)
-	assert.Equal(t, pipeline.StatusNotReached, state.Element("p/node/format").Status, "the group was reset")
-	assert.Equal(t, "p/node/format", state.PointOfNoReturn())
-
-	back := resumeRollback(t, j, plan)
-	require.ErrorIs(t, back.err, pipeline.ErrIrreversible)
-	assert.Zero(t, c.get("undo backup"))
-	assert.Zero(t, c.get("undo recover"))
-
-	// A forced attempt starts over, and doesn't forget it either.
-	fails = false
-
-	require.NoError(t, resumeOn(t, j, plan).err)
-	require.NoError(t, resumeOn(t, j, plan, pipeline.Force()).err)
-
-	var refused *pipeline.IrreversibleError
-
-	require.ErrorAs(t, resumeRollback(t, j, plan).err, &refused)
-	assert.Equal(t, 1, refused.Attempt, "the first attempt that ran it")
 }
 
 // A crash at any point of the irreversible step leaves the journal saying
@@ -205,7 +165,7 @@ func TestRollback_ACrashAroundAnIrreversibleStep(t *testing.T) {
 
 			state, err := crash.Journal.State()
 			require.NoError(t, err)
-			assert.Equal(t, want, state.PointOfNoReturn())
+			assert.Equal(t, want, state.Next().PointOfNoReturn)
 
 			back := resumeRollback(t, crash.Journal, plan)
 
@@ -241,13 +201,14 @@ func TestInspect_PointOfNoReturn(t *testing.T) {
 
 	state, err := pipeline.Inspect(path)
 	require.NoError(t, err)
-	assert.Equal(t, "p/alter-table", state.PointOfNoReturn())
+	assert.Equal(t, "p/alter-table", state.Next().PointOfNoReturn)
 	require.NotNil(t, state.Plan)
 	assert.True(t, state.Plan.Children[1].Irreversible)
 }
 
-// WithStrictUndo refuses a rollback that would leave a step's work in place.
-func TestRollback_StrictUndo(t *testing.T) {
+// A rollback that would leave a step's work in place, without the plan saying
+// why, is refused.
+func TestRollback_RefusesAStepWithNoUndo(t *testing.T) {
 	t.Parallel()
 
 	var c calls
@@ -263,7 +224,7 @@ func TestRollback_StrictUndo(t *testing.T) {
 
 	require.NoError(t, resumeOn(t, j, plan).err)
 
-	back := resumeRollback(t, j, plan, pipeline.WithStrictUndo())
+	back := resumeRollback(t, j, plan)
 	require.ErrorIs(t, back.err, pipeline.ErrNoUndo)
 	assert.Nil(t, back.res)
 
@@ -271,34 +232,21 @@ func TestRollback_StrictUndo(t *testing.T) {
 
 	require.ErrorAs(t, back.err, &refused)
 	assert.Equal(t, []string{"p/c", "p/b"}, refused.Paths, "in the order a rollback reaches them")
-	require.EqualError(t, refused, "pipeline: a step that ran has no Undo: p/c, p/b")
+	require.EqualError(t, refused, "pipeline: a step that ran has no Undo, and is not marked NoUndo: p/c, p/b")
 	assert.Zero(t, c.get("undo a"), "nothing is undone")
 
-	// Without the option the rollback passes, as it always did.
-	require.NoError(t, resumeRollback(t, j, plan).err)
+	// The mark is not part of the plan's shape: a build that adds it rolls
+	// the same journal back.
+	marked := mustPlan(t,
+		pipeline.Effect("a", undoable{c: &c, name: "a"}),
+		pipeline.Effect("b", ok()).NoUndo("nothing to take back"),
+		pipeline.Ensure("c", ok()).NoUndo("nothing to take back"),
+		pipeline.Observe("look", ok()),
+		pipeline.Effect("found-done", &checkStep{done: func() bool { return true }}),
+	)
+
+	require.NoError(t, resumeRollback(t, j, marked).err)
 	assert.Equal(t, 1, c.get("undo a"))
-}
-
-// Under WithStrictUndo a plan whose steps that ran all have an Undo is
-// rolled back as usual, and an irreversible step is reported as that.
-func TestRollback_StrictUndoWithNothingToRefuse(t *testing.T) {
-	t.Parallel()
-
-	var c calls
-
-	plan := mustPlan(t, pipeline.Effect("a", undoable{c: &c, name: "a"}), pipeline.Observe("look", ok()))
-	j := pipeline.MemoryJournal()
-
-	require.NoError(t, resumeOn(t, j, plan).err)
-	require.NoError(t, resumeRollback(t, j, plan, pipeline.WithStrictUndo()).err)
-	assert.Equal(t, 1, c.get("undo a"))
-
-	fails := false
-	irreversible := upgradePlan(t, &c, &fails)
-	j = pipeline.MemoryJournal()
-
-	require.NoError(t, resumeOn(t, j, irreversible).err)
-	require.ErrorIs(t, resumeRollback(t, j, irreversible, pipeline.WithStrictUndo()).err, pipeline.ErrIrreversible)
 }
 
 func TestNewPlan_IrreversibleSteps(t *testing.T) {
@@ -317,7 +265,7 @@ func TestNewPlan_IrreversibleSteps(t *testing.T) {
 		pipeline.Effect("alter-table", ok()).Irreversible(),
 		pipeline.Ensure("setting", ok()).Irreversible(),
 	)
-	assert.Equal(t, "p\n├── alter-table (effect, irreversible)\n└── setting (ensure, irreversible)\n", pipeline.Describe(plan))
+	assert.Equal(t, "p\n├── alter-table (effect, irreversible)\n└── setting (ensure, irreversible)\n", cli.Describe(plan.Spec()))
 
 	// The marker is a setting, not part of the plan's shape: marking a step
 	// in a fixed build doesn't strand a journal.
@@ -364,7 +312,7 @@ func refusesAt(t *testing.T, c *calls, j *pipeline.Journal, plan *pipeline.Plan,
 
 	state, err := j.State()
 	require.NoError(t, err)
-	assert.Equal(t, "p/alter-table", state.PointOfNoReturn())
+	assert.Equal(t, "p/alter-table", state.Next().PointOfNoReturn)
 }
 
 // What a step was when it ran is the journal's to say, not the latest
@@ -391,7 +339,7 @@ func TestRollback_DroppingTheMarkerDoesNotForgetAnIrreversibleStep(t *testing.T)
 			refusesAt(t, &c, j, unmarked)
 			require.Error(t, resumeOn(t, j, unmarked).err)
 			refusesAt(t, &c, j, unmarked)
-			refusesAt(t, &c, j, unmarked, pipeline.WithStrictUndo())
+			refusesAt(t, &c, j, unmarked)
 
 			fails = false
 
@@ -418,11 +366,11 @@ func TestRollback_ARemovedPathComingBackDoesNotForgetAnIrreversibleStep(t *testi
 
 	j := pipeline.MemoryJournal()
 	require.Error(t, resumeOn(t, j, marked).err)
-	require.Error(t, resumeOn(t, j, without, matchByPath()).err)
+	require.Error(t, resumeOn(t, j, without, pipeline.WithPlanChange()).err)
 	refusesAt(t, &c, j, without)
 
-	refusesAt(t, &c, j, unmarked, matchByPath())
-	require.Error(t, resumeOn(t, j, unmarked, matchByPath()).err)
+	refusesAt(t, &c, j, unmarked, pipeline.WithPlanChange())
+	require.Error(t, resumeOn(t, j, unmarked, pipeline.WithPlanChange()).err)
 	refusesAt(t, &c, j, unmarked)
 
 	state, err := j.State()
@@ -447,7 +395,7 @@ func TestRollback_ARemovedStepThatLostItsMarkerFirstIsNotForgotten(t *testing.T)
 	j := pipeline.MemoryJournal()
 	require.Error(t, resumeOn(t, j, marked).err)
 	require.Error(t, resumeOn(t, j, unmarked).err)
-	require.Error(t, resumeOn(t, j, without, matchByPath()).err)
+	require.Error(t, resumeOn(t, j, without, pipeline.WithPlanChange()).err)
 
 	state, err := j.State()
 	require.NoError(t, err)
@@ -455,7 +403,7 @@ func TestRollback_ARemovedStepThatLostItsMarkerFirstIsNotForgotten(t *testing.T)
 	assert.False(t, state.Removed[0].Irreversible, "as it was last planned")
 
 	refusesAt(t, &c, j, without)
-	refusesAt(t, &c, j, without, pipeline.WithStrictUndo())
+	refusesAt(t, &c, j, without)
 }
 
 // Once step.running is stored the step may have run, whatever a later plan
@@ -522,9 +470,9 @@ func TestRollback_NamesTheAttemptThatRanTheStepWhileItWasIrreversible(t *testing
 	}
 }
 
-// A recovery step's reset and a forced attempt each forget what ran. Neither
-// forgets an irreversible step, and a later plan can't make them.
-func TestRollback_AResetOrAForcedAttemptDoesNotForgetWithTheMarkerGone(t *testing.T) {
+// A forced attempt forgets what ran. It doesn't forget an irreversible step,
+// and a later plan can't make it.
+func TestRollback_AForcedAttemptDoesNotForgetWithTheMarkerGone(t *testing.T) {
 	t.Parallel()
 
 	var c calls
@@ -537,7 +485,7 @@ func TestRollback_AResetOrAForcedAttemptDoesNotForgetWithTheMarkerGone(t *testin
 			pipeline.Group("node",
 				format,
 				pipeline.Effect("apply", undoable{c: &c, name: "apply", runFails: &fails}),
-			).RecoverOnFailure(pipeline.Effect("recover", undoable{c: &c, name: "recover"})),
+			).OnFailure(pipeline.Effect("cleanup", undoable{c: &c, name: "cleanup"})),
 		)
 	}
 
@@ -556,7 +504,7 @@ func TestRollback_AResetOrAForcedAttemptDoesNotForgetWithTheMarkerGone(t *testin
 		assert.Equal(t, "p/node/format", refused.Path)
 		assert.Equal(t, 1, refused.Attempt)
 
-		for _, name := range []string{"backup", "format", "apply", "recover"} {
+		for _, name := range []string{"backup", "format", "apply", "cleanup"} {
 			assert.Zero(t, c.get("undo "+name), "nothing is undone")
 		}
 	}
@@ -571,7 +519,7 @@ func TestRollback_AResetOrAForcedAttemptDoesNotForgetWithTheMarkerGone(t *testin
 
 	state, err := j.State()
 	require.NoError(t, err)
-	assert.Equal(t, "p/node/format", state.PointOfNoReturn())
+	assert.Equal(t, "p/node/format", state.Next().PointOfNoReturn)
 }
 
 // A step that ran before a later build marked it is no easier to undo for
@@ -589,7 +537,7 @@ func TestRollback_AStepMarkedAfterItRanCounts(t *testing.T) {
 
 	state, err := j.State()
 	require.NoError(t, err)
-	assert.Empty(t, state.PointOfNoReturn(), "the journal has not seen the marker yet")
+	assert.Empty(t, state.Next().PointOfNoReturn, "the journal has not seen the marker yet")
 
 	var refused *pipeline.IrreversibleError
 

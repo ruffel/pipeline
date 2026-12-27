@@ -60,7 +60,7 @@ func TestOpenJournal_WhatIsWrittenIsWhatIsReadBack(t *testing.T) {
 		pipeline.Effect("a", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 			s.Info(big) // far longer than any fixed-size line reader would take
 
-			return s.Record("dir", "/var/backups/42")
+			return putValue(s, "dir", "/var/backups/42")
 		})),
 		pipeline.Effect("b", fail("boom")),
 	))
@@ -151,7 +151,7 @@ func TestInspect_ReadsWithoutTheLockAndReportsAWriter(t *testing.T) {
 	state, err = pipeline.Inspect(path)
 	require.NoError(t, err)
 	assert.False(t, state.Live)
-	assert.False(t, state.Unfinished())
+	assert.Equal(t, pipeline.SituationFinished, state.Next().Situation)
 }
 
 func TestOpenJournal_RemovesAHalfWrittenLastLine(t *testing.T) {
@@ -296,7 +296,7 @@ func TestOpenJournal_KilledWriterChild(t *testing.T) {
 	_, _ = pipeline.Run(context.Background(), mustPlan(t,
 		pipeline.Effect("done", ok()),
 		pipeline.Effect("interrupted", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
-			if err := s.Record("previous-version", "8.1.2"); err != nil {
+			if err := putValue(s, "previous-version", "8.1.2"); err != nil {
 				return err
 			}
 
@@ -350,7 +350,7 @@ func TestOpenJournal_SurvivesAKilledWriter(t *testing.T) {
 	state, err := pipeline.Inspect(path)
 	require.NoError(t, err)
 	assert.False(t, state.Live, "the kernel released the lock")
-	assert.True(t, state.Unfinished())
+	assert.Equal(t, pipeline.SituationResume, state.Next().Situation)
 
 	j, err := pipeline.OpenJournal(path)
 	require.NoError(t, err)
@@ -383,13 +383,13 @@ func TestOpenJournal_ResumeAcrossAReopen(t *testing.T) {
 			pipeline.Effect("a", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 				c.add("a")
 
-				return s.Record("dir", "/var/backups/42")
+				return putValue(s, "dir", "/var/backups/42")
 			})),
 			pipeline.Effect("b", counted(c, "b", &failing)),
 			pipeline.Effect("c", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 				var dir string
 
-				if found, err := s.Recorded("p/a", "dir", &dir); err != nil || !found || dir != "/var/backups/42" {
+				if found, err := getValue(s, "p/a", "dir", &dir); err != nil || !found || dir != "/var/backups/42" {
 					return fmt.Errorf("recorded dir: found=%v dir=%q: %w", found, dir, err)
 				}
 
@@ -423,7 +423,7 @@ func TestOpenJournal_ResumeAcrossAReopen(t *testing.T) {
 	require.Len(t, state.Attempts, 2)
 	assert.Equal(t, pipeline.OutcomeFailed, state.Attempts[0].Outcome)
 	assert.Equal(t, pipeline.OutcomePassed, state.Attempts[1].Outcome)
-	assert.False(t, state.Unfinished())
+	assert.Equal(t, pipeline.SituationFinished, state.Next().Situation)
 	assert.False(t, state.Live)
 }
 
@@ -447,11 +447,11 @@ func TestInspect_FastReplayMatchesAFullDecode(t *testing.T) {
 					return err
 				}
 
-				if err := s.Item("node1", pipeline.ItemFailed, "busy"); err != nil {
+				if err := putItem(s, "node1", pipeline.ItemFailed, "busy", nil); err != nil {
 					return err
 				}
 
-				return s.Record("dir", "/var/backups/42")
+				return putValue(s, "dir", "/var/backups/42")
 			})),
 			pipeline.Effect("flaky", counted(&calls{}, "flaky", &failing)).Tries(2, time.Millisecond),
 		),
@@ -650,7 +650,7 @@ func TestReadEvents_ReadsWhatARunHasWrittenSoFar(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, inspected.LastSeq, state.LastSeq)
 	assert.Equal(t, inspected.Element("p/c"), state.Element("p/c"))
-	assert.False(t, state.Unfinished())
+	assert.Equal(t, pipeline.SituationFinished, state.Next().Situation)
 }
 
 // A half-written last line is left out, as it is by Inspect. A whole line

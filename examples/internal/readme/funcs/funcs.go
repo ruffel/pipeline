@@ -1,4 +1,4 @@
-// Package funcs is the README's "Steps from functions": a step built from
+// Package funcs is the guide's "Steps from functions": a step built from
 // closures with StepFuncs, and wrappers built with Wrap and WrapWith.
 package funcs
 
@@ -34,12 +34,14 @@ func writeConfig(path, content string) pipeline.Step {
 
 // timed reports how long a step's Run takes.
 func timed(inner pipeline.Step) pipeline.Step {
-	return pipeline.Wrap(inner, func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
-		start := sc.Now()
-		err := next(ctx, sc)
-		sc.Info(fmt.Sprintf("took %s", sc.Now().Sub(start).Round(time.Millisecond)))
+	return pipeline.WrapWith(inner, pipeline.StepHooks{
+		Run: func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
+			start := sc.Now()
+			err := next(ctx, sc)
+			sc.Info(fmt.Sprintf("took %s", sc.Now().Sub(start).Round(time.Millisecond)))
 
-		return err
+			return err
+		},
 	})
 }
 

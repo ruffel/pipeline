@@ -5,11 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"sync/atomic"
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,18 +45,18 @@ func resume10Attempt(
 
 	var (
 		rec   recorder
-		plain bytes.Buffer
+		shown bytes.Buffer
 	)
 
 	// A clock that stands still, so the plain observer writes no durations.
-	opts = append(opts, pipeline.WithClock(readyNow{}), pipeline.WithObservers(&rec, pipeline.NewPlainObserver(&plain)))
+	opts = append(opts, pipeline.WithClock(readyNow{}), pipeline.WithObservers(&rec, plain.New(&shown)))
 	_, err := do(ctx, plan, j, opts...)
 
 	events := rec.all()
 	require.NotEmpty(t, events)
 	require.Equal(t, pipeline.EventRunStarted, events[0].Kind)
 
-	return events[0], plain.String(), err
+	return events[0], shown.String(), err
 }
 
 // resume10FailsOnce is a step that fails on the first attempt and passes on
@@ -363,107 +363,4 @@ func TestResumes_JSONRoundTrip(t *testing.T) {
 	raw, err = json.Marshal(pipeline.Event{Kind: pipeline.EventRunStarted, Attempt: 1})
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "resumes")
-}
-
-func TestResumes_PlainObserverLines(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name     string
-		rollback bool
-		resumes  pipeline.ResumeInfo
-		want     string
-	}{
-		{
-			"interrupted", false,
-			pipeline.ResumeInfo{Attempt: 3, Interrupted: true},
-			"resuming after attempt 3, interrupted",
-		},
-		{
-			"interrupted during", false,
-			pipeline.ResumeInfo{Attempt: 1, Interrupted: true, InFlight: []string{"p/g/a", "p/g/b"}},
-			"resuming after attempt 1, interrupted during p/g/a, p/g/b",
-		},
-		{
-			"failed", false,
-			pipeline.ResumeInfo{Attempt: 2, Outcome: pipeline.OutcomeFailed},
-			"resuming after attempt 2, which failed",
-		},
-		{
-			"stopped", false,
-			pipeline.ResumeInfo{Attempt: 1, Outcome: pipeline.OutcomeStopped},
-			"resuming after attempt 1, which was stopped",
-		},
-		{
-			"rollback after a run", true,
-			pipeline.ResumeInfo{Attempt: 1, Outcome: pipeline.OutcomeCancelled},
-			"rolling back after attempt 1, which was cancelled",
-		},
-		{
-			"rollback after a rollback", true,
-			pipeline.ResumeInfo{Attempt: 2, Rollback: true, Outcome: pipeline.OutcomeFailed},
-			"resuming the rollback after attempt 2, which failed",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			var buf bytes.Buffer
-
-			resumes := tc.resumes
-			pipeline.NewPlainObserver(&buf).OnEvent(context.Background(), pipeline.Event{
-				Kind: pipeline.EventRunStarted, Path: "p", Rollback: tc.rollback, Resumes: &resumes,
-			})
-
-			want := "▶ p\n"
-			if tc.rollback {
-				want = "▶ p (rollback)\n"
-			}
-
-			assert.Equal(t, want+"  ↻ "+tc.want+"\n", buf.String())
-		})
-	}
-}
-
-func TestResumes_SlogAttributes(t *testing.T) {
-	t.Parallel()
-
-	logged := func(e pipeline.Event) slogObsRecord {
-		var buf bytes.Buffer
-
-		logger := slog.New(slog.NewJSONHandler(&buf, nil))
-		pipeline.NewSlogObserver(logger, pipeline.SlogOptions{}).OnEvent(context.Background(), e)
-
-		records := slogObsParse(t, &buf)
-		require.Len(t, records, 1)
-
-		return records[0]
-	}
-
-	r := logged(pipeline.Event{
-		Kind: pipeline.EventRunStarted, Run: "r2", Path: "upgrade", Attempt: 2, PID: 7,
-		Resumes: &pipeline.ResumeInfo{Run: "r1", Attempt: 1, Interrupted: true, InFlight: []string{"upgrade/apply"}},
-	})
-	assert.Equal(t, "run.started", r.msg())
-	assert.Equal(t, []string{
-		"attempt", "path", "pid", "resumes_attempt", "resumes_in_flight", "resumes_interrupted", "resumes_run", "run",
-	}, r.keys())
-	assert.Equal(t, "r1", r["resumes_run"])
-	assert.InDelta(t, 1, r["resumes_attempt"], 0)
-	assert.Equal(t, true, r["resumes_interrupted"])
-	assert.Equal(t, []any{"upgrade/apply"}, r["resumes_in_flight"])
-
-	r = logged(pipeline.Event{
-		Kind: pipeline.EventRunStarted, Run: "r3", Path: "upgrade", Attempt: 3, Rollback: true,
-		Resumes: &pipeline.ResumeInfo{Run: "r2", Attempt: 2, Rollback: true, Outcome: pipeline.OutcomeFailed},
-	})
-	assert.Equal(t, []string{
-		"attempt", "path", "pid", "resumes_attempt", "resumes_outcome", "resumes_rollback", "resumes_run", "rollback", "run",
-	}, r.keys())
-	assert.Equal(t, "failed", r["resumes_outcome"])
-	assert.Equal(t, true, r["resumes_rollback"])
-
-	// A first attempt has none of them.
-	r = logged(pipeline.Event{Kind: pipeline.EventRunStarted, Run: "r1", Path: "upgrade", Attempt: 1})
-	assert.Equal(t, []string{"attempt", "path", "pid", "run"}, r.keys())
 }

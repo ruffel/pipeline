@@ -104,8 +104,10 @@ What each one means:
   order is the journal's: a start repeats it even if the attempt's `plan` no
   longer has `orderFrom` on the group. A start with no `order` runs the
   children as the plan lists them, as a group with no children always does.
-- **`group.reset`** is a recovery handler starting: everything in the group goes
-  back to never started.
+- **`group.reset`** puts everything in a group back to never started, as its
+  failure handler starts: written by releases before v0.12.0, for a group
+  built with `RecoverOnFailure`, whose node in the plan has `recovers`. A
+  reader still applies it.
 - **`step.running`** means `Check` found the work not done and `Run` is about to
   be called. A step with a `step.running` may have changed the system, which is
   what a rollback goes by. Each try that calls `Run` writes one, and `try` is
@@ -123,16 +125,16 @@ What each one means:
   with. The latest `item` for a target replaces the one before, `data`,
   `error` and all.
 - **`targets`** names targets of a step that have no result yet: `targets`
-  is their IDs, and `itemStatus` says what they are. `pending` is a step
-  naming the targets it is about to act on, with `NewItems`, all in one
-  event, so a viewer can draw every one before any result comes in.
-  `answered` is one of them replying, with `Items.Answered`, before its
-  result is recorded. Each target's next `item` replaces what this says of
+  is their IDs, and `itemStatus` is `pending`. A step names the targets it is
+  about to act on with `NewItems`, all in one event, so a viewer can draw
+  every one before any result comes in. Each target's next `item` replaces what this says of
   it, as the latest `item` replaces the one before, and a `targets` event
   replaces an earlier `item` for a target in turn: a target named again on a
   later attempt is pending again. A target that never gets an `item` stays
-  `pending` or `answered`, in an attempt that has ended too: no result was
-  recorded for it, and nothing says its work was done.
+  `pending`, in an attempt that has ended too: no result was recorded for it,
+  and nothing says its work was done. v0.11 and earlier could also mark a
+  target `answered`: it had replied, and its result was still to be recorded.
+  It reads as `pending`.
 - **`progress`** reports on the task its `key` names. `started` is when the
   step first reported on that task in this attempt, and every report of the
   task repeats it: a viewer that joins late shows how long the task has run
@@ -196,7 +198,7 @@ what it is, so it raises no `v`.
 | `reason`     | a skipped or recovered outcome | `done`, `earlier-attempt`, `recovered`, `settled`, `group-skipped`, `run-skipped`, `no-undo`, `condition` |
 | `skip`       | `step.finished`                | `skip-group`, `skip-run`: what the step's `Run` asked for                                                 |
 | `itemStatus` | `item`                         | `passed`, `failed`, `skipped`, `warned`                                                                   |
-| `itemStatus` | `targets`                      | `pending`, `answered`                                                                                     |
+| `itemStatus` | `targets`                      | `pending`, and `answered` from v0.11 and earlier                                                          |
 | `level`      | `message`                      | `info`, `warn`                                                                                            |
 | `stream`     | `output`                       | `stdout`, `stderr`                                                                                        |
 | `mode`       | `stop.requested`               | `graceful`, `cancel`                                                                                      |
@@ -206,13 +208,15 @@ what it is, so it raises no `v`.
 
 `who` is whoever asked or approved, as they named themselves, or the full
 path of the element for `stop-after`, and `uid` the user that owned a request
-made from another process.
+made from another process. One made in the run's own process, through its
+`Journal`, has no `uid`.
 
 On a `gate.released`, `control` and `timeout` are the run's own words, but
 nothing stops an `Approver` from giving one of them as its name. Tell the
 releases apart by what else they carry: one by the gate's timeout has a
-`policy`, which no other has, and one by `Approve` has a `uid`. An approver
-whose name is empty leaves `by` out.
+`policy`, which no other has, and one by `Approve` from another process has a
+`uid`. One by `Journal.Approve` has neither, so give no approver of your own
+the name `control`. An approver whose name is empty leaves `by` out.
 
 An `error` is an object, never a string:
 
@@ -330,19 +334,21 @@ knows the kind should still pass over an `itemStatus` it doesn't know.
   - a `skip`: the step asked for nothing to be skipped;
   - any other, such as a `level`, `stream`, `mode` or `by`, an error's `kind`,
     or a `kind` or `failure` in `plan`: show it as it is.
-- **`v` is each attempt's own.** An attempt is written as the oldest version
-  that says everything about it, so one journal can hold several. Version 2
-  has the events of version 1. It marks an attempt whose `plan` has a
-  `drainOnStop` group: a program that doesn't know the option must not carry
-  on from it, because its own plan would let a stop end such a group half-way.
-  Version 3 marks an attempt whose `plan` has a group with `orderFrom`, or
-  that carries on in an `order` settled earlier, and adds `order` to that
-  group's `group.started`: a program that doesn't know the option would carry
-  on in the plan's own order. Version 4 marks a rollback with a step to reach
-  whose node has `noUndo`, and adds `noUndo` to that step's `undo.finished`:
-  a program that doesn't know it would leave the step done once the rollback
-  passed, and a later run would skip it. A rollback written before version 4
-  has no `noUndo` on its events, and leaves such a step done.
+- **`v` is 4 on everything v0.12.0 and later write.** Earlier releases wrote
+  each attempt as the oldest version that said everything about it, so one
+  journal can hold several. They all read by the rules here:
+  - version 1 has none of what follows;
+  - version 2 marks an attempt whose `plan` has a `drainOnStop` group;
+  - version 3 marks one whose `plan` has a group with `orderFrom`, or that
+    carries on in an `order` settled earlier, and adds `order` to that
+    group's `group.started`;
+  - version 4 marked a rollback that reached a step whose node has `noUndo`,
+    and adds `noUndo` to that step's `undo.finished`. A rollback written
+    before it has no `noUndo` on its events, and leaves such a step done.
+
+  A new version is for what a program that doesn't know it would get wrong,
+  such as resuming a group in the plan's own order; that program refuses the
+  journal instead.
 - **An attempt is the events sharing a `run`,** from its `run.started` to its
   `run.finished`. Later attempts append to the same file.
 - **The latest event about a path wins,** with five exceptions:

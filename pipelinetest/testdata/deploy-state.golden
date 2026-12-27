@@ -11,4 +11,4 @@ passed       └── migrate
 warnings:
   deploy/nodes/node2: disk 91% full
 
-next: nothing to do; rollback undoes it
+next: nothing to do; rollback is refused: deploy/migrate, deploy/nodes/node2, deploy/nodes/node1 and 1 more have no Undo, and give no reason

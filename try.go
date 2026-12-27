@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/ruffel/pipeline/internal/clockhook"
 )
 
 // step runs a step's tries: Check, then Run if the work isn't done. A fresh
@@ -22,9 +20,8 @@ func (r *runner) step(ctx context.Context, n *node, fresh bool) error {
 	}
 
 	// An Effect step an earlier attempt finished is trusted when it has no
-	// Check to verify it with, or the run was told to trust the journal.
-	// Ensure and Observe steps are never trusted.
-	if n.kind == KindEffect && prior.Done && (r.trust || !n.hasCheck) {
+	// Check to verify it with. Ensure and Observe steps are never trusted.
+	if n.kind == KindEffect && prior.Done && !n.hasCheck {
 		if err := r.emit(Event{
 			Kind: EventStepFinished, Path: n.path, Outcome: OutcomeSkipped, Reason: ReasonEarlierAttempt,
 		}); err != nil {
@@ -351,9 +348,7 @@ func clockTimeout(parent context.Context, clock Clock, timeout time.Duration) (c
 		c.end(context.Canceled)
 		cancel(context.Canceled)
 
-		if release := clockhook.Release; release != nil {
-			release(clock, due)
-		}
+		release(clock, due)
 	}
 }
 

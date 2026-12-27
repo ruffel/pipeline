@@ -399,7 +399,7 @@ func TestRun_RemovesTheControlDirectory(t *testing.T) {
 		j, err := pipeline.OpenJournal(path)
 		require.NoError(t, err)
 
-		plan := mustPlan(t, pipeline.Effect("a", ok()))
+		plan := mustPlan(t, pipeline.Effect("a", ok()).NoUndo("nothing to undo"))
 
 		_, err = pipeline.Run(t.Context(), plan, j)
 		require.NoError(t, err)

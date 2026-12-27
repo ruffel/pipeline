@@ -1,7 +1,6 @@
 package pipeline
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,32 +14,21 @@ type skipCondition struct {
 
 // SkipWhen skips the step when fn says so, on any attempt. It is for a check
 // that is right before the work starts and wrong once the work is under way,
-// such as a precheck that every node of a cluster is healthy. After an
-// attempt that took a node down and failed, that precheck fails every
-// resume, and no resume can reach the work that would bring the node back.
+// such as a precheck that every host of a fleet is healthy: after an attempt
+// that took a host down and failed, that precheck would fail every resume.
 //
-// fn is called whenever the run reaches the step, before the step starts,
-// on every attempt. It is given a [SkipContext]: where earlier attempts got
-// to, what steps have recorded, and the run's inputs, to read and not to
-// change. If it returns false, the step runs as usual. If it returns true,
-// the step does not start: it finishes as skipped, with reason
+// fn is called whenever the run reaches the step, before the step starts. If
+// it returns true, the step finishes as skipped, with reason
 // [ReasonCondition], after an info message that gives why, unless why is
-// empty. A panic in fn fails the step without starting it, with a
-// [PanicError], as a panic in Run fails it.
-//
-// The skip says nothing about the system, so it is not the step passing:
-// [ElementState.Done] is left as it was, as it is for a step that its group
-// skipped. Its Status is [StatusSkipped], and its Reason ReasonCondition.
+// empty. The skip is not the step passing: [ElementState.Done] is left as it
+// was, and the next attempt asks again. A panic in fn fails the step.
 //
 // Only an Observe step may have a condition: one that changes the system
-// would be left undone with nothing to say so. [NewPlan] refuses SkipWhen on
-// an Effect or Ensure step, with a nil fn, and on anything in a
-// [GroupNode.DrainOnStop] group, which nothing may cut short once it has
-// started.
+// would be left undone with nothing to say so. [NewPlan] refuses a nil fn, and
+// a condition on anything in a [GroupNode.DrainOnStop] group.
 //
-// The condition is code, and no part of the plan's shape: adding or removing
-// it does not change [Plan.Fingerprint]. [Describe] marks the step
-// "conditional", and the journal's plan marks it with [NodeSpec.SkipWhen].
+// The rules in full:
+// https://github.com/ruffel/pipeline/blob/main/docs/reference.md#conditions-that-skip-a-check
 func (s StepNode) SkipWhen(fn func(c *SkipContext) (why string, skip bool)) StepNode {
 	s.skipWhen = &skipCondition{fn: fn}
 
@@ -48,20 +36,12 @@ func (s StepNode) SkipWhen(fn func(c *SkipContext) (why string, skip bool)) Step
 }
 
 // SkipWhen skips the group when fn says so, on any attempt, as
-// [StepNode.SkipWhen] skips a step. fn is called whenever the run reaches the
-// group, before it starts. A group it skips finishes as skipped, with reason
-// [ReasonCondition], and nothing beneath it starts or is recorded, as for a
-// group settled in an earlier attempt: its children keep what earlier
-// attempts recorded of them.
+// [StepNode.SkipWhen] skips a step. Nothing beneath a group it skips starts
+// or is recorded: its children keep what earlier attempts recorded of them.
 //
 // Only a group with nothing beneath it but Observe steps and groups of them
-// may have a condition: [NewPlan] refuses it on a group with an Effect or
-// Ensure step or a gate anywhere beneath it. Such a group is never settled,
-// so it runs on every attempt that reaches it, and a condition is what keeps
-// it from doing so. A failure handler, the group's own or one beneath it,
-// does not count: it runs only when its group fails, and a group that is
-// skipped cannot fail, so its handler does not run either. NewPlan also
-// refuses it on the plan's root, with a nil fn, and in or on a
+// may have a condition; failure handlers do not count. [NewPlan] refuses it on
+// any other, on the plan's root, with a nil fn, and in or on a
 // [GroupNode.DrainOnStop] group.
 func (g GroupNode) SkipWhen(fn func(c *SkipContext) (why string, skip bool)) GroupNode {
 	g.skipWhen = &skipCondition{fn: fn}
@@ -72,16 +52,17 @@ func (g GroupNode) SkipWhen(fn func(c *SkipContext) (why string, skip bool)) Gro
 // SkipContext is what a SkipWhen condition reads to decide whether to skip
 // its element: where earlier attempts got to, what steps have recorded, and
 // the run's inputs. It writes nothing: a condition decides, and the step
-// does the work. A condition reads a [Record] with [Record.FromSkipContext].
+// does the work. It reads a value a step recorded with [Record.Load], and
+// the inputs with [InputsOf].
 //
-// A zero SkipContext belongs to no run: it reads nothing, and Recorded
-// returns an error.
+// A zero SkipContext belongs to no run: it reads nothing, and Load returns an
+// error.
 type SkipContext struct {
 	r *runner
 	n *node
 }
 
-// errNoRun is what a zero SkipContext's Recorded returns.
+// errNoRun is what loading a Record from a zero SkipContext returns.
 var errNoRun = errors.New("pipeline: the SkipContext belongs to no run")
 
 // Path returns the path of the element the condition is for.
@@ -94,7 +75,7 @@ func (c *SkipContext) Path() string {
 }
 
 // Labels returns the element's labels, including those it inherits.
-func (c *SkipContext) Labels() L {
+func (c *SkipContext) Labels() Labels {
 	if c.n == nil {
 		return nil
 	}
@@ -111,16 +92,6 @@ func (c *SkipContext) Attempt() int {
 	return c.r.attempt
 }
 
-// Inputs returns the value the run was given with [WithInputs], or nil, as
-// [StepContext.Inputs] does.
-func (c *SkipContext) Inputs() any {
-	if c.r == nil {
-		return nil
-	}
-
-	return c.r.inputs.live
-}
-
 // Prior returns where the group or step at path stood when this attempt
 // started, as [StepContext.Prior] does. In a forced run, and on a first
 // attempt, nothing has been reached.
@@ -130,32 +101,6 @@ func (c *SkipContext) Prior(path string) ElementState {
 	}
 
 	return c.r.prior.Element(path)
-}
-
-// Recorded decodes into v, as JSON, the latest value recorded under path and
-// key, by the step at path, in this attempt or an earlier one, as
-// [StepContext.Recorded] does. It reports whether there was one, and returns
-// an error if v can't hold it. A path that is not a step of the plan is an
-// error matching [ErrUnknownPath].
-func (c *SkipContext) Recorded(path, key string, v any) (bool, error) {
-	if c.r == nil {
-		return false, errNoRun
-	}
-
-	if !c.r.plan.steps[path] {
-		return false, fmt.Errorf("%w: %s", ErrUnknownPath, path)
-	}
-
-	raw, ok := c.r.recorded.recalled(path, key)
-	if !ok {
-		return false, nil
-	}
-
-	if err := json.Unmarshal(raw, v); err != nil {
-		return true, fmt.Errorf("pipeline: decode recorded %s %q: %w", path, key, err)
-	}
-
-	return true, nil
 }
 
 // skipWhen asks n's condition whether to skip n, and records the skip if it

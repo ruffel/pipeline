@@ -784,11 +784,11 @@ func TestRun_B5_StepContextIsInertAfterTheStepReturns(t *testing.T) {
 			s := <-leaked
 			s.Info("late")
 
-			if err := s.Record("k", 1); !errors.Is(err, pipeline.ErrStepReturned) {
+			if err := putValue(s, "k", 1); !errors.Is(err, pipeline.ErrStepReturned) {
 				return fmt.Errorf("Record after return: %w", err)
 			}
 
-			if _, err := s.Recorded("p/a", "k", new(int)); !errors.Is(err, pipeline.ErrStepReturned) {
+			if _, err := getValue(s, "p/a", "k", new(int)); !errors.Is(err, pipeline.ErrStepReturned) {
 				return fmt.Errorf("Recorded after return: %w", err)
 			}
 
@@ -808,7 +808,7 @@ func TestRun_StepContextBasics(t *testing.T) {
 
 	var path, attempt string
 
-	var labels pipeline.L
+	var labels pipeline.Labels
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Group("g",
 		pipeline.Effect("a", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
@@ -817,13 +817,13 @@ func TestRun_StepContextBasics(t *testing.T) {
 			s.Progress("copy", "copying", 3, 10)
 
 			return nil
-		})).Labels(pipeline.L{"node": "n1"}),
-	).Labels(pipeline.L{"dc": "DC1"})))
+		})).Labels(pipeline.Labels{"node": "n1"}),
+	).Labels(pipeline.Labels{"dc": "DC1"})))
 
 	require.NoError(t, out.err)
 	assert.Equal(t, "p/g/a", path)
 	assert.Equal(t, "1", attempt)
-	assert.Equal(t, pipeline.L{"dc": "DC1", "node": "n1"}, labels)
+	assert.Equal(t, pipeline.Labels{"dc": "DC1", "node": "n1"}, labels)
 
 	var sawWarn, sawProgress bool
 
@@ -848,12 +848,12 @@ func TestStepContext_ZeroValueIsInert(t *testing.T) {
 
 	s.Info("nothing happens")
 	assert.Empty(t, s.Path())
-	require.ErrorIs(t, s.Record("k", 1), pipeline.ErrStepReturned)
+	require.ErrorIs(t, putValue(&s, "k", 1), pipeline.ErrStepReturned)
 
-	_, err := s.Recorded("p/a", "k", new(int))
+	_, err := getValue(&s, "p/a", "k", new(int))
 	require.ErrorIs(t, err, pipeline.ErrStepReturned)
-	require.ErrorIs(t, s.Item("n1", pipeline.ItemPassed, ""), pipeline.ErrStepReturned)
-	assert.Empty(t, s.PreviousItems())
+	require.ErrorIs(t, putItem(&s, "n1", pipeline.ItemPassed, "", nil), pipeline.ErrStepReturned)
+	assert.Empty(t, (&s).NewItems().Previous())
 }
 
 // -----------------------------------------------------------------------------
@@ -869,17 +869,17 @@ func TestRun_RecordedValuesAreReadableByLaterSteps(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t,
 		pipeline.Effect("backup", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
-			return s.Record("dir", "/var/backups/42")
+			return putValue(s, "dir", "/var/backups/42")
 		})),
 		pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 			var err error
 
-			found, err = s.Recorded("p/backup", "dir", &got)
+			found, err = getValue(s, "p/backup", "dir", &got)
 			if err != nil {
 				return err
 			}
 
-			missing, err := s.Recorded("p/backup", "nope", &got)
+			missing, err := getValue(s, "p/backup", "nope", &got)
 			if missing || err != nil {
 				return errors.New("a missing value should report not found")
 			}
@@ -905,11 +905,11 @@ func TestRun_RecordRejectsWhatItCannotStore(t *testing.T) {
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
 			errs = append(errs,
-				s.Record("", 1),
-				s.Record("nan", math.NaN()),
-				s.Record("big", strings.Repeat("x", pipeline.MaxRecordBytes)),
-				s.Record("fits", strings.Repeat("x", pipeline.MaxRecordBytes/2)),
-				s.Record("over", strings.Repeat("x", pipeline.MaxRecordBytes/2)),
+				putValue(s, "", 1),
+				putValue(s, "nan", math.NaN()),
+				putValue(s, "big", strings.Repeat("x", pipeline.MaxRecordBytes)),
+				putValue(s, "fits", strings.Repeat("x", pipeline.MaxRecordBytes/2)),
+				putValue(s, "over", strings.Repeat("x", pipeline.MaxRecordBytes/2)),
 			)
 
 			return nil
@@ -933,17 +933,17 @@ func TestRun_Items(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("stage", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
-			if len(s.PreviousItems()) != 0 {
+			if len(s.NewItems().Previous()) != 0 {
 				previous = errors.New("a first attempt has no previous items")
 			}
 
-			badStatus = s.Item("node9", "maybe", "")
+			badStatus = putItem(s, "node9", "maybe", "", nil)
 
-			if err := s.Item("node7", pipeline.ItemFailed, "timeout"); err != nil {
+			if err := putItem(s, "node7", pipeline.ItemFailed, "timeout", nil); err != nil {
 				return err
 			}
 
-			return s.Item("node8", pipeline.ItemPassed, "")
+			return putItem(s, "node8", pipeline.ItemPassed, "", nil)
 		}))))
 
 	require.NoError(t, out.err)
@@ -1024,7 +1024,7 @@ func TestRun_A7_CancelLeavesEveryElementResolved(t *testing.T) {
 
 	require.Len(t, out.state.Attempts, 1)
 	assert.Equal(t, pipeline.OutcomeCancelled, out.state.Attempts[0].Outcome)
-	assert.True(t, out.state.Unfinished())
+	assert.Equal(t, pipeline.SituationResume, out.state.Next().Situation)
 }
 
 func TestRun_CancelDuringAStepFailsItAsCancelled(t *testing.T) {

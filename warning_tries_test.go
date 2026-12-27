@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -100,7 +101,7 @@ func TestRecordWarning_ATryThatFailedLeavesNoneOnceTheNextRuns(t *testing.T) {
 			tc.step.tries = &tries
 			j := pipeline.MemoryJournal()
 
-			out := resumeOn(t, j, warn11Plan(t, tc.step), pipeline.WithObservers(pipeline.NewPlainObserver(&buf)))
+			out := resumeOn(t, j, warn11Plan(t, tc.step), pipeline.WithObservers(plain.New(&buf)))
 			assert.Equal(t, tc.step.passOn <= 3, out.err == nil, "the step passes on a try it has")
 
 			assert.Equal(t, tc.want, warn11NilIfEmpty(warned(stateOf(t, j))))

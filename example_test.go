@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/pipelinetest"
 )
 
@@ -15,7 +17,7 @@ import (
 // any time and the output has no durations in it.
 func shown() []pipeline.Option {
 	return []pipeline.Option{
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)),
+		pipeline.WithObservers(plain.New(os.Stdout)),
 		pipeline.WithClock(pipelinetest.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))),
 	}
 }
@@ -166,98 +168,6 @@ func ExampleRollback() {
 	// files left: 1
 }
 
-// Record stores a value in the journal, and Recorded reads it by the path of
-// the step that stored it.
-func ExampleStepContext_Record() {
-	backup := func(_ context.Context, sc *pipeline.StepContext) error {
-		return sc.Record("archive", "/var/backups/upgrade.tar")
-	}
-
-	restore := func(_ context.Context, sc *pipeline.StepContext) error {
-		var archive string
-
-		found, err := sc.Recorded("upgrade/backup", "archive", &archive)
-		if err != nil || !found {
-			return fmt.Errorf("no backup was recorded: %w", err)
-		}
-
-		sc.Info("restoring from " + archive)
-
-		return nil
-	}
-
-	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.Effect("backup", pipeline.StepFunc(backup)),
-		pipeline.Effect("restore", pipeline.StepFunc(restore)),
-	)
-	if err != nil {
-		fmt.Println(err)
-
-		return
-	}
-
-	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(), shown()...)
-	fmt.Println("error:", err)
-
-	// Output:
-	// ▶ upgrade
-	//   ✓ backup
-	//     │ restore: [INFO] restoring from /var/backups/upgrade.tar
-	//   ✓ restore
-	// ✓ upgrade passed
-	// error: <nil>
-}
-
-// Describe prints a plan before anything runs: its groups, each step's kind,
-// and what each step can check and undo.
-func ExampleDescribe() {
-	node := func(name string) pipeline.GroupNode {
-		return pipeline.Group(name,
-			pipeline.Effect("drain", pipeline.StepFunc(nothing)),
-			pipeline.Effect("packages", pipeline.StepFunc(nothing)).Tries(3, 10*time.Second),
-		).RecoverOnFailure(pipeline.Effect("restore", pipeline.StepFunc(nothing)))
-	}
-
-	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.Group("prechecks",
-			pipeline.Observe("disk-space", pipeline.StepFunc(nothing)),
-			pipeline.Observe("ring-healthy", pipeline.StepFunc(nothing)),
-		).Parallel(2),
-		pipeline.Effect("backup", file{nil, "backup.tar", ""}),
-		node("node1"),
-		pipeline.Gate("continue", pipeline.GateOptions{Prompt: "Upgrade the rest?"}),
-		pipeline.Group("rest", node("node2"), node("node3")).Parallel(2),
-	)
-	if err != nil {
-		fmt.Println(err)
-
-		return
-	}
-
-	fmt.Print(pipeline.Describe(plan))
-
-	// Output:
-	// upgrade
-	// ├── prechecks (parallel, limit 2)
-	// │   ├── disk-space (observe)
-	// │   └── ring-healthy (observe)
-	// ├── backup (effect, check, undo)
-	// ├── node1
-	// │   ├── drain (effect)
-	// │   ├── packages (effect, 3 tries, 10s apart)
-	// │   └── restore (effect, recovers the group on failure)
-	// ├── continue (gate)
-	// └── rest (parallel, limit 2)
-	//     ├── node2
-	//     │   ├── drain (effect)
-	//     │   ├── packages (effect, 3 tries, 10s apart)
-	//     │   └── restore (effect, recovers the group on failure)
-	//     └── node3
-	//         ├── drain (effect)
-	//         ├── packages (effect, 3 tries, 10s apart)
-	//         └── restore (effect, recovers the group on failure)
-}
-
 // A gate waits for one of its approvers before the run goes on.
 func ExampleGate() {
 	plan, err := pipeline.NewPlan("upgrade",
@@ -288,9 +198,9 @@ func ExampleGate() {
 	// error: <nil>
 }
 
-// A group's failure handler runs when the group fails. RecoverOnFailure
-// resets the group, so the next attempt runs it from the start.
-func ExampleGroupNode_RecoverOnFailure() {
+// A group's failure handler runs when the group fails. The next attempt
+// carries on from the step that failed.
+func ExampleGroupNode_OnFailure() {
 	packages := func(_ context.Context, sc *pipeline.StepContext) error {
 		if sc.Attempt() == 1 {
 			return errors.New("dpkg was interrupted")
@@ -303,7 +213,7 @@ func ExampleGroupNode_RecoverOnFailure() {
 		pipeline.Group("node1",
 			pipeline.Effect("drain", pipeline.StepFunc(nothing)),
 			pipeline.Effect("packages", pipeline.StepFunc(packages)),
-		).RecoverOnFailure(pipeline.Effect("restore", pipeline.StepFunc(nothing))),
+		).OnFailure(pipeline.Effect("collect-logs", pipeline.StepFunc(nothing))),
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -322,14 +232,13 @@ func ExampleGroupNode_RecoverOnFailure() {
 	//   ▶ node1
 	//     ✓ drain
 	//     ✗ packages — dpkg was interrupted
-	//   ↺ node1 reset: a resume runs it again from the start
-	//     ✓ restore
+	//     ✓ collect-logs
 	//   ✗ node1 — upgrade/node1/packages: dpkg was interrupted
 	// ✗ upgrade failed — upgrade/node1/packages: dpkg was interrupted
 	// ▶ upgrade
 	//   ↻ resuming after attempt 1, which failed
 	//   ▶ node1
-	//     ✓ drain
+	//     ⊘ drain — earlier-attempt
 	//     ✓ packages
 	//   ✓ node1
 	// ✓ upgrade passed
@@ -399,12 +308,12 @@ func ExampleStepNode_Tries() {
 		return
 	}
 
-	fmt.Print(pipeline.Describe(plan))
+	fmt.Print(cli.Describe(plan.Spec()))
 
 	// The backoff is timed on the run's clock, and this one's waits end at
 	// once.
 	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(),
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)), pipeline.WithClock(readyNow{}))
+		pipeline.WithObservers(plain.New(os.Stdout)), pipeline.WithClock(readyNow{}))
 	fmt.Println("tries:", tries, "error:", err)
 
 	// Output:
@@ -465,18 +374,19 @@ func (c readyNow) After(time.Duration) <-chan time.Time {
 	return ch
 }
 
-// EffectFunc writes a step from a function: it is Effect with [StepFunc].
-// EnsureFunc and ObserveFunc do the same for Ensure and Observe.
-func ExampleEffectFunc() {
+// StepFunc makes a step of a function, for one that needs neither Check nor
+// Undo.
+func ExampleStepFunc() {
 	plan, err := pipeline.NewPlan("deploy",
-		pipeline.EffectFunc("migrate", func(_ context.Context, sc *pipeline.StepContext) error {
+		pipeline.Effect("migrate", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			sc.Info("schema at v42")
 
 			return nil
-		}),
-		pipeline.ObserveFunc("health", func(context.Context, *pipeline.StepContext) error {
+		})),
+
+		pipeline.Observe("health", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 			return nil
-		}),
+		})),
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -493,63 +403,5 @@ func ExampleEffectFunc() {
 	//   ✓ migrate
 	//   ✓ health
 	// ✓ deploy passed
-	// error: <nil>
-}
-
-// Load reads what the step itself recorded, here on the attempt after one
-// that failed part-way, so the step carries on from where it got to.
-func ExampleStepContext_Load() {
-	failOnce := true
-
-	copyFiles := func(_ context.Context, sc *pipeline.StepContext) error {
-		var done int
-
-		if _, err := sc.Load("copied", &done); err != nil {
-			return err
-		}
-
-		for i := done; i < 3; i++ {
-			sc.Info(fmt.Sprintf("copying file %d", i))
-
-			if err := sc.Record("copied", i+1); err != nil {
-				return err
-			}
-
-			if failOnce && i == 1 {
-				failOnce = false
-
-				return errors.New("disk full")
-			}
-		}
-
-		return nil
-	}
-
-	plan, err := pipeline.NewPlan("sync", pipeline.EffectFunc("copy", copyFiles))
-	if err != nil {
-		fmt.Println(err)
-
-		return
-	}
-
-	j := pipeline.MemoryJournal()
-
-	for range 2 {
-		_, err = pipeline.Run(context.Background(), plan, j, shown()...)
-		fmt.Println("error:", err)
-	}
-
-	// Output:
-	// ▶ sync
-	//     │ copy: [INFO] copying file 0
-	//     │ copy: [INFO] copying file 1
-	//   ✗ copy — disk full
-	// ✗ sync failed — sync/copy: disk full
-	// error: sync/copy: disk full
-	// ▶ sync
-	//   ↻ resuming after attempt 1, which failed
-	//     │ copy: [INFO] copying file 2
-	//   ✓ copy
-	// ✓ sync passed
 	// error: <nil>
 }

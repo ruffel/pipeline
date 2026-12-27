@@ -30,7 +30,7 @@ stateDiagram-v2
     RU --> started: a try failed (error, panic or timeout), tries left
     RU --> failed: last try failed, a Permanent error, or a cancel
     WA --> passed: an approver, Approve or TimeoutContinue
-    WA --> failed: TimeoutDecline, cancel, no approver left
+    WA --> failed: TimeoutDecline, cancel
     WA --> stopped: stop, or TimeoutStop
     passed --> NR: Rollback, Undo passed, or NoUndo and the rollback passed
     failed --> NR: Rollback, Undo passed, or NoUndo and the rollback passed
@@ -73,7 +73,7 @@ first row that matches an element decides it:
 | `Observe` step or group with `SkipWhen` | anything                             | Asks the condition. True: `skipped`, `condition`, Done unchanged |
 | Group                                | Done, with more than `Observe` beneath (handlers aside) | `skipped`, `settled`: nothing beneath it runs, not even `Check` |
 | Group                                | anything else                           | Starts, and decides each child                                  |
-| `Effect`                             | Done, and has no `Check`, or `ResumeTrust` is given | `skipped`, `earlier-attempt`                                    |
+| `Effect`                             | Done, and has no `Check`                            | `skipped`, `earlier-attempt`                                    |
 | `Effect`                             | anything else                           | `Check` if it has one, then `Run` if not done                   |
 | `Ensure`, `Observe`                  | anything                                | `Check` if it has one, then `Run`: on every attempt             |
 | Gate                                 | released, and not declined              | `skipped`, `earlier-attempt`                                    |
@@ -89,8 +89,7 @@ The exceptions:
    `ErrSkipRun` again, and a settled group gives again an `ErrSkipRun` from
    inside it.
 3. **A group stops being settled** when something in it fails, a rollback
-   undoes something in it, a recovery handler resets a group around it, or
-   `WithPlanChange(MatchByPath)` adds an element to it.
+   undoes something in it, or `WithPlanChange()` adds an element to it.
 4. **`Force`** decides everything as never started. Recorded values stay
    readable, and what ran stays for a rollback to undo.
 5. **An `OrderFrom` group** keeps the order it first started in, until it goes
@@ -107,19 +106,18 @@ failure handlers included, whose `Run` an attempt called and nothing has taken
 back since, in reverse plan order (for an `OrderFrom` group, the reverse of the
 order they ran in), one at a time. `Timeout` bounds an `Undo`; `Tries` do not
 apply. It refuses before it writes anything: with `ErrIrreversible`, with
-`ErrNoUndo` under `WithStrictUndo`, with `ErrPlanChanged` if a step that ran
-was removed with its `Undo`, and with `ErrNothingToRollBack`.
+`ErrNoUndo`, with `ErrPlanChanged` if a step that ran was removed with its
+`Undo`, and with `ErrNothingToRollBack`.
 
 | The step                              | The rollback                                            | Once the rollback has passed                         |
 | ------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------- |
 | Has an `Undo`                         | Calls it: `undone`                                      | Never started; its values, items and warnings forgotten, but for the warnings and warned items its `Undo` recorded |
-| `NoUndo(reason)`                      | Records `skipped`, `no-undo`, with the reason; `WithStrictUndo` allows it | The same: never started                  |
-| Has no `Undo`, and no `NoUndo`        | Records `skipped`, `no-undo`; `WithStrictUndo` refuses  | As it was: done if it had passed, and reached by every later rollback |
+| `NoUndo(reason)`                      | Records `skipped`, `no-undo`, with the reason           | The same: never started                              |
+| Has no `Undo`, and no `NoUndo`        | The whole rollback is refused                           | —                                                    |
 | `Irreversible()`, and its `Run` called | The whole rollback is refused                          | —                                                    |
 | `Run` never called (`Check` found it done) | Left alone                                         | As it was                                            |
 | `Observe`                             | Left alone                                              | As it was, or never started with its group           |
 | Gate                                  | Left alone                                              | Every gate waits again                               |
-| Was in a group that a recovery handler reset | Left alone: the handler is undone in its place; an irreversible one still refuses | Never started, as the reset left it |
 
 - **A step left done is skipped by the next `Run`** if it is an `Effect` with
   no `Check`. A step whose work another step's `Undo` takes back is marked
@@ -142,20 +140,16 @@ was removed with its `Undo`, and with `ErrNothingToRollBack`.
 | `Parallel(n).CancelOnError()` | Running children are cancelled too, and fail           | —                                                         | —                                   |
 | `ContinueOnError()`      | Every child still runs; the group fails at the end          | Starts no more children                                   | —                                   |
 | `OnFailure(step)`        | The step runs once the children have ended; the group still fails | The step does not run, even if a child failed      | Carries on from where it failed     |
-| `RecoverOnFailure(step)` | Everything in it is reset to never started, then the step runs | The same as `OnFailure`                                   | Runs from its first step            |
 | `DrainOnStop()`          | Fails at once                                               | Once started, runs to its end; then the stop takes effect | As any group                        |
 
 - **`CancelOnError` only changes a `Parallel` group**, so `NewPlan` refuses it
   on a sequential one, where nothing else is running when a child fails. The
   cancel is the group's failure, not the run's. `NewPlan` refuses it with
   `ContinueOnError` too: a group has one failure policy.
-- **A reset forgets** what the group's steps recorded and that they ran, so a
-  rollback leaves them to the handler. The reset is recorded as the handler
-  starts, whatever becomes of it.
 - **`DrainOnStop` is for work that a graceful stop must not leave half
-  done**, such as one node of a rolling upgrade: take the node out of
-  rotation, stop its services, upgrade it, start it, and put it back. A stop
-  asked for in the middle finishes that node, so none is left drained with its
+  done**, such as one host of a rolling deploy: take the host out of
+  rotation, stop the service, install it, start it, and put it back. A stop
+  asked for in the middle finishes that host, so none is left drained with its
   services down. Its rules below follow from that promise: every step needs a
   `Timeout`, so the stop can't wait forever, and nothing in it may wait at a
   gate, skip, or be handled by a handler of its own.
@@ -188,7 +182,9 @@ A cancel outranks a stop. One that comes after the work has ended changes
 nothing: the run passed or failed. Both errors match `ErrStopped`, joined with
 any failures, and the next `Run` resumes. The sources differ in what they
 record and where they work: all but the context write a `stop.requested` with
-who asked; `RequestStop` needs a file journal; `WithStopAfter` is made by the
+who asked; the function `RequestStop` needs a file journal, and the
+`Journal`'s method of that name needs to be called in the run's own process;
+`WithStopAfter` is made by the
 run itself as its element finishes passed or skipped, and is refused for the
 root, a gate, a failure handler and a rollback. A third signal ends the
 process, which is a crash.
@@ -207,29 +203,26 @@ shows. Released, it is Done, and later attempts skip it; declined, stopped,
 cancelled or interrupted, it waits again. `Force` and a rollback that passed
 make every gate wait again. Because a gate can settle its group, it may not be
 under a `SkipWhen` group. Because it can wait for ever, it may not be in a
-`DrainOnStop` group, and where nothing but its approvers could release it, on
-a `MemoryJournal` with no `Timeout`, `Run` refuses one that has none and the
-gate fails when the last of them withdraws (`ErrGateUnreleasable`).
+`DrainOnStop` group.
 
 ## What may combine
 
 `NewPlan` refuses ✗, needs ●, and ! works with the special case below. The
 rest combine freely.
 
-|                    | `OrderFrom` | `CancelOnError` | `ContinueOnError` | `OnFailure` | `RecoverOnFailure` | `DrainOnStop` | `SkipWhen` |
-| ------------------ | :---------: | :-------------: | :---------------: | :---------: | :----------------: | :-----------: | :--------: |
-| `Parallel`         | ✗           | ●               |                   |             |                    | ✗             |            |
-| `OrderFrom`        |             |                 |                   | !           | !                  |               |            |
-| `CancelOnError`    |             |                 | ✗                 |             |                    | ✗             |            |
-| `ContinueOnError`  |             |                 |                   |             |                    | ✗             |            |
-| `OnFailure`        |             |                 |                   |             | ✗                  | ✗ !           |            |
-| `RecoverOnFailure` |             |                 |                   |             |                    | ✗ !           |            |
-| `DrainOnStop`      |             |                 |                   |             |                    |               | ✗          |
+|                   | `OrderFrom` | `CancelOnError` | `ContinueOnError` | `OnFailure` | `DrainOnStop` | `SkipWhen` |
+| ----------------- | :---------: | :-------------: | :---------------: | :---------: | :-----------: | :--------: |
+| `Parallel`        | ✗           | ●               |                   |             | ✗             |            |
+| `OrderFrom`       |             |                 |                   | !           |               |            |
+| `CancelOnError`   |             |                 | ✗                 |             | ✗             |            |
+| `ContinueOnError` |             |                 |                   |             | ✗             |            |
+| `OnFailure`       |             |                 |                   |             | ✗ !           |            |
+| `DrainOnStop`     |             |                 |                   |             |               | ✗          |
 
 - **`CancelOnError` needs `Parallel`**, before or after it in the chain of
   calls, and excludes `ContinueOnError`: a group has one failure policy.
 - **`OrderFrom` with a handler:** a group with no usable order fails without
-  starting, and its own handler does not run. A reset forgets the order.
+  starting, and its own handler does not run.
 - **A handler and `DrainOnStop`:** refused on the group and inside it. On a
   group around it, the handler needs a `Timeout`, and runs under a stop.
 - **A `DrainOnStop` group, and every group in it,** is sequential and stops at

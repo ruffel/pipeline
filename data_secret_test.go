@@ -70,7 +70,7 @@ func TestCustom_RefusesAnInputSecretRedactionDoesNotReach(t *testing.T) {
 	}
 }
 
-func TestItemWith_RefusesAnInputSecretRedactionDoesNotReach(t *testing.T) {
+func TestItemsRecord_RefusesAnInputSecretRedactionDoesNotReach(t *testing.T) {
 	t.Parallel()
 
 	for name, data := range fix11SecretData() {
@@ -78,7 +78,7 @@ func TestItemWith_RefusesAnInputSecretRedactionDoesNotReach(t *testing.T) {
 			t.Parallel()
 
 			out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
-				return s.ItemWith("db", pipeline.ItemPassed, "", data)
+				return putItem(s, "db", pipeline.ItemPassed, "", data)
 			})
 
 			require.ErrorIs(t, err, pipeline.ErrSecretRecorded)
@@ -91,13 +91,13 @@ func TestItemWith_RefusesAnInputSecretRedactionDoesNotReach(t *testing.T) {
 	}
 }
 
-// Items.AddWith records through the same check, and keeps its error.
-func TestItemsAddWith_RefusesAnInputSecretInAKey(t *testing.T) {
+// Items.Record records through the same check, and keeps its error.
+func TestItemsRecord_RefusesAnInputSecretInAKey(t *testing.T) {
 	t.Parallel()
 
 	out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
 		items := s.NewItems()
-		items.AddWith("db", nil, "", map[string]string{adminPassword: "x"})
+		items.Record("db", pipeline.ItemPassed, "", map[string]string{adminPassword: "x"})
 
 		return items.Err()
 	})
@@ -113,7 +113,7 @@ func TestWithRunData_RefusesAnInputSecretRedactionDoesNotReach(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			out := runPlan(t, t.Context(), mustPlan(t, pipeline.EffectFunc("a", fix11Noop)),
+			out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(fix11Noop))),
 				pipeline.WithInputs(newSecretInputs()), pipeline.WithRunData(data))
 
 			require.ErrorIs(t, out.err, pipeline.ErrSecretRecorded)
@@ -136,7 +136,7 @@ func TestData_StillMasksAnInputSecretInAString(t *testing.T) {
 			return err
 		}
 
-		return s.ItemWith("db", pipeline.ItemPassed, "", data)
+		return putItem(s, "db", pipeline.ItemPassed, "", data)
 	})
 	require.NoError(t, err)
 
@@ -153,7 +153,7 @@ func TestData_StillMasksAnInputSecretInAString(t *testing.T) {
 	assert.JSONEq(t, want, string(custom))
 	assert.JSONEq(t, want, string(out.state.Items("p/a")["db"].Data))
 
-	run := runPlan(t, t.Context(), mustPlan(t, pipeline.EffectFunc("a", fix11Noop)),
+	run := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(fix11Noop))),
 		pipeline.WithInputs(newSecretInputs()), pipeline.WithRunData(data))
 	require.NoError(t, run.err)
 	assert.JSONEq(t, want, string(run.events[0].Data))
@@ -187,13 +187,13 @@ func TestData_MasksASecretThatTheMaskContains(t *testing.T) {
 			}
 
 			out, err = recordInStep(t, inputs, func(s *pipeline.StepContext) error {
-				return s.ItemWith("db", pipeline.ItemPassed, "", data)
+				return putItem(s, "db", pipeline.ItemPassed, "", data)
 			})
-			if assert.NoError(t, err, "ItemWith") {
+			if assert.NoError(t, err, "Record") {
 				assert.JSONEq(t, want, string(out.state.Items("p/a")["db"].Data))
 			}
 
-			run := runPlan(t, t.Context(), mustPlan(t, pipeline.EffectFunc("a", fix11Noop)),
+			run := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(fix11Noop))),
 				pipeline.WithInputs(inputs), pipeline.WithRunData(data))
 			if assert.NoError(t, run.err, "WithRunData") {
 				assert.JSONEq(t, want, string(run.events[0].Data))

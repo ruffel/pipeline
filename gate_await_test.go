@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -71,7 +72,7 @@ func awaitApproversLetGoOf(t *testing.T, r io.Reader, w io.Writer) {
 	t.Helper()
 
 	asked := &awaitApproversAsked{asked: make(chan struct{})}
-	line := pipeline.LineApprover(r, asked)
+	line := cli.LineApprover(r, asked)
 
 	out := runPlan(t, t.Context(), mustPlan(t,
 		pipeline.Gate("go", pipeline.GateOptions{

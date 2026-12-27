@@ -8,15 +8,16 @@
 // would, Check before Run, and returns what the step recorded:
 //
 //	r := pipelinetest.RunStep(t, restartStep,
-//		pipelinetest.Under("upgrade/nodes/node1"),
-//		pipelinetest.Given("upgrade/backup", "archive", "/var/backup.tar"))
+//		pipelinetest.Under("deploy/hosts/web1"),
+//		pipelinetest.Given("deploy/backup", "archive", "/var/backup.tar"))
 //	require.NoError(t, r.Err)
-//	assert.Equal(t, []string{"restarting services on node1"}, r.Messages())
+//	assert.Equal(t, []string{"restarting services on web1"}, r.Messages())
 //
 // The plan RunStep builds has a step only at the paths given to it, so
-// Recorded on any other path fails with [pipeline.ErrUnknownPath]. To test
+// loading a record of any other path fails with
+// [pipeline.ErrUnknownPath]. To test
 // the branch where an earlier step ran and recorded nothing, give its path
-// with [Ran]: Recorded on it then reports no value and no error.
+// with [Ran]: loading a record of it then reports no value and no error.
 //
 // [CheckIdempotent] checks the contract every step must keep: a crash at any
 // point of its run, and a resume, still ends with the step passed. Give it a
@@ -42,11 +43,11 @@
 // if the process had died there, and the test can inspect what the journal
 // recorded, which is what a resumed run will read:
 //
-//	crash := pipelinetest.CrashAfter("upgrade/node1/packages", pipelinetest.Running)
+//	crash := pipelinetest.CrashAfter("deploy/web1/packages", pipelinetest.Running)
 //	_, err := pipeline.Run(ctx, plan, crash.Journal)
 //	// errors.Is(err, pipelinetest.ErrCrashed), and crash.Crashed() is true.
 //	state, _ := crash.Journal.State()
-//	// state.Element("upgrade/node1/packages") is started, with RunCalled set.
+//	// state.Element("deploy/web1/packages") is started, with RunCalled set.
 //
 //	crash.Restart()
 //	_, err = pipeline.Run(ctx, plan, crash.Journal) // resumes
@@ -79,30 +80,24 @@
 // and a step's own waits take no real time. [Trace] renders a journal's
 // lifecycle events as short lines, for asserting the order a run took.
 //
-// # Golden files
+// # Recorded journals
 //
 // An observer or a status view is tested against journals recorded from
 // real runs, checked in under testdata. [ReadJournal] reads one,
-// [pipeline.SplitAttempts] splits its events by attempt, [Play] gives them to
-// an observer as a run would, and [Golden] compares the text with
-// testdata/<name>.golden:
+// [pipeline.SplitAttempts] splits its events by attempt, and [Play] gives
+// them to an observer as a run would. The text is the same each time, so a
+// test can compare it with a file:
 //
 //	events := pipelinetest.ReadJournal(t, "testdata/deploy.jsonl")
 //
 //	var out bytes.Buffer
 //	for _, attempt := range pipeline.SplitAttempts(events) {
-//		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&out))
+//		pipelinetest.Play(t, attempt, plain.New(&out))
 //	}
-//	pipelinetest.Golden(t, "deploy-plain", out.Bytes())
 //
-//	st, err := pipeline.Replay(events)
+//	want, err := os.ReadFile("testdata/deploy.golden")
 //	require.NoError(t, err)
-//	pipelinetest.Golden(t, "deploy-state", []byte(pipeline.DescribeState(st)))
-//
-// A golden file that differs fails the test with a line diff. Run the tests
-// with PIPELINETEST_UPDATE=1, [UpdateEnv], to write what they got instead:
-//
-//	PIPELINETEST_UPDATE=1 go test ./...
+//	assert.Equal(t, string(want), out.String())
 //
 // Reading a journal takes no lock, so these work on every platform; only
 // recording one to a file needs a platform with file journals.
@@ -117,7 +112,6 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
-	"github.com/ruffel/pipeline/internal/clockhook"
 	"github.com/ruffel/pipeline/internal/journalhook"
 )
 
@@ -316,22 +310,13 @@ func (c *FakeClock) Waiters() int {
 	return len(c.waiters)
 }
 
-// release forgets the wait that returned ch, if it has not fallen due.
-func (c *FakeClock) release(ch <-chan time.Time) {
+// Release implements [pipeline.ClockReleaser]: it forgets the wait that
+// returned ch, if it has not fallen due.
+func (c *FakeClock) Release(ch <-chan time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.waiters = slices.DeleteFunc(c.waiters, func(w waiter) bool { return w.ch == ch })
-}
-
-// A step's timeout is a wait the run gives up once the try ends: see the
-// internal clockhook package.
-func init() { //nolint:gochecknoinits // The only way to reach a FakeClock without exporting the hook.
-	clockhook.Release = func(clock any, ch <-chan time.Time) {
-		if c, ok := clock.(*FakeClock); ok {
-			c.release(ch)
-		}
-	}
 }
 
 // Trace renders a journal's lifecycle events as "kind path [outcome[/reason]]"

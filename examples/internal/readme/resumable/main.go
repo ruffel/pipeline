@@ -1,4 +1,4 @@
-// Command resumable is the README's "Make it resumable": the first pipeline
+// Command resumable is the guide's "Make it resumable": the first pipeline
 // with a file journal, and a step that fails on the first attempt.
 package main
 
@@ -9,12 +9,13 @@ import (
 	"os"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 )
 
 func main() {
 	plan, err := pipeline.NewPlan("publish",
-		pipeline.EffectFunc("style.css", style),
-		pipeline.EffectFunc("index.html", index),
+		pipeline.Effect("style.css", pipeline.StepFunc(style)),
+		pipeline.Effect("index.html", pipeline.StepFunc(index)),
 	)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -28,7 +29,7 @@ func main() {
 	}
 
 	_, err = pipeline.Run(context.Background(), plan, j,
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)))
+		pipeline.WithObservers(plain.New(os.Stdout)))
 	j.Close()
 
 	if err != nil {

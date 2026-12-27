@@ -38,7 +38,7 @@ func TestRedactor_NothingASecretStepWritesReachesTheJournalOrObservers(t *testin
 			_, _ = s.Stdout().Write([]byte("PASSWORD=" + secret + "\n"))
 			_, _ = s.Stderr().Write([]byte("bad password " + secret + "\n"))
 
-			if err := s.Item("node1", pipeline.ItemFailed, "rejected "+secret); err != nil {
+			if err := putItem(s, "node1", pipeline.ItemFailed, "rejected "+secret, nil); err != nil {
 				return err
 			}
 
@@ -50,7 +50,7 @@ func TestRedactor_NothingASecretStepWritesReachesTheJournalOrObservers(t *testin
 				return err
 			}
 
-			if err := s.Record("note", "recorded values are not redacted: "+secret); err != nil {
+			if err := putValue(s, "note", "recorded values are not redacted: "+secret); err != nil {
 				return err
 			}
 

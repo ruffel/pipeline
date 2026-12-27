@@ -21,7 +21,7 @@ type Result struct {
 	Outcome Outcome
 	// Stop is the stop or cancel the attempt was asked for, as the journal
 	// records it and [AttemptState].Stop says: its By says how it was asked
-	// for, "stopper" for a [Stopper] (and so for [HandleSignals]), "control"
+	// for, "stopper" for a [Stopper] (and so for cli.HandleSignals), "control"
 	// for [RequestStop] from another process, "timeout" for a gate's
 	// [TimeoutStop], or "stop-after" for [WithStopAfter]. Only the first
 	// graceful stop counts, and a cancel outranks it, whichever came first.
@@ -30,9 +30,13 @@ type Result struct {
 	// the context given to [Run] or [Rollback], which records no request.
 	// It is set for a request that came too late to keep anything from
 	// happening too, whose attempt passed or failed as it would have: the
-	// Outcome says how the attempt ended. [StoppedAfter] reports whether it
-	// was stopped where WithStopAfter asked, and nothing else went wrong.
+	// Outcome says how the attempt ended. [Result.StoppedAfter] reports
+	// whether it was stopped where WithStopAfter asked, and nothing else went
+	// wrong.
 	Stop *StopRequest
+
+	// clean is that the attempt was stopped, and nothing in it failed.
+	clean bool
 }
 
 // Run runs plan, recording every outcome in j before observers are told.
@@ -57,12 +61,14 @@ type Result struct {
 // unfinished, and Run returns an error that matches [ErrStopped], joined
 // with the errors of any steps that failed. A cancel's error matches the
 // context's error too, such as [context.Canceled]. The Result's Outcome
-// says which it was, its Stop who asked, [StoppedCleanly] whether it was a
-// stop and nothing else, and [StoppedAfter] whether it was the stop
-// WithStopAfter asked for.
+// says which it was, its Stop who asked, [Result.StoppedCleanly] whether it
+// was a stop and nothing else, and [Result.StoppedAfter] whether it was the
+// stop WithStopAfter asked for.
 //
 // Other processes stop or cancel a run on a file journal with
-// [RequestStop], and approve its gates with [Approve]. Run makes a
+// [RequestStop], and approve its gates with [Approve]. This process can do
+// both through j, whatever kind it is: see [Journal.RequestStop] and
+// [Journal.Approve]. For a file journal, Run makes a
 // directory for their requests beside the journal, named after it with
 // ".control" added, that only its owner can write to.
 //
@@ -74,8 +80,8 @@ type Result struct {
 //     with only Observe steps beneath it, or nothing at all, never settles;
 //     failure handlers do not count.
 //   - Elsewhere, an Effect step that an earlier attempt finished has its
-//     Check run again, and its Run if the work is no longer done
-//     ([ResumeVerify]). With no Check, or under [ResumeTrust], it is skipped.
+//     Check run again, and its Run if the work is no longer done. With no
+//     Check, it is skipped.
 //     A skipped step's ErrSkipGroup or ErrSkipRun is applied again, and so
 //     is an ErrSkipRun from inside a settled group.
 //   - Ensure and Observe steps run again whenever their group is entered,
@@ -91,9 +97,7 @@ type Result struct {
 // Run runs what it undid again.
 //
 // Run returns an error for a nil plan or journal, or one not made by this
-// package's constructors. Nil options are ignored. On a [MemoryJournal], it
-// refuses a plan with a gate that has no Approvers and no Timeout, as
-// nothing could release it ([ErrGateUnreleasable]).
+// package's constructors. Nil options are ignored.
 //
 // A journal has one attempt in progress at a time. Run refuses a journal
 // that has one already, from another Run or a [Rollback], with an error that
@@ -116,13 +120,6 @@ func Run(ctx context.Context, plan *Plan, j *Journal, opts ...Option) (*Result, 
 func attempt(ctx context.Context, plan *Plan, j *Journal, opts []Option, rollback bool) (*Result, error) {
 	if err := errors.Join(plan.usable(), j.usable()); err != nil {
 		return nil, err
-	}
-
-	// A rollback undoes steps, and waits at no gate.
-	if !rollback {
-		if err := unreleasable(plan, j); err != nil {
-			return nil, err
-		}
 	}
 
 	cfg := newConfig(opts)
@@ -169,7 +166,7 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, stopAf
 	}
 
 	// A refusal can carry a secret, in a hook's error or a value it names.
-	inputsChanged, err := changedInputsAccepted(prev, plan, in, cfg)
+	inputsChanged, err := changedInputsAccepted(prev, in, cfg)
 	if err != nil {
 		return nil, redact.err(err)
 	}
@@ -211,13 +208,14 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, stopAf
 		prior:         prior,
 		changed:       changed,
 		inputsChanged: inputsChanged,
-		trust:         cfg.resume == ResumeTrust,
 		redact:        redact,
 		inputs:        in,
 		stopper:       cfg.stopper,
 		stopAfter:     stopAfter,
 		stop:          newStopSignal(),
-		gates:         map[string]chan controlRequest{},
+		cancelAsked:   newStopSignal(),
+		over:          make(chan struct{}),
+		gates:         map[string]*openGate{},
 		control:       control,
 		controlPoll:   cfg.controlPoll,
 		forced:        cfg.force && !rollback && len(prev.Attempts) > 0,
@@ -226,6 +224,8 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, stopAf
 		budget:        cfg.outputBudget,
 		workEnded:     cfg.workEnded,
 	}
+
+	defer r.takeRequests()()
 
 	res, err := r.run(runCtx, cfg.data)
 
@@ -242,15 +242,11 @@ type runner struct {
 	id      string
 	attempt int
 	cancel  context.CancelCauseFunc
-	// version is the schema version the attempt's events are written as,
-	// set as the attempt starts.
-	version int
 
 	// prev is the journal as it stood when the attempt started. prior is
 	// what resume decides from: prev, or nothing for a forced run.
 	prev   *State
 	prior  *State
-	trust  bool
 	forced bool
 	// rollingBack marks a rollback: it undoes steps instead of running them.
 	rollingBack bool
@@ -285,6 +281,10 @@ type runner struct {
 	stopNoted   bool
 	halted      atomic.Bool
 	cancelNoted sync.Once
+	// cancelAsked is a request made with [Journal.RequestStop] to cancel the
+	// run. over is closed once the attempt has ended.
+	cancelAsked *stopSignal
+	over        chan struct{}
 	// requested, guarded by mu, is the stop the journal records for the
 	// attempt, as State reads it: the first written, or a cancel written
 	// after a graceful stop. It is what the Result says.
@@ -297,10 +297,10 @@ type runner struct {
 	draining    map[string]bool
 	drainFailed map[string]bool
 
-	// gates are the gates waiting for approval through the control
-	// directory, by path.
+	// gates are the gates waiting that [Approve] or [Journal.Approve] can
+	// release, by path.
 	gatesMu sync.Mutex
-	gates   map[string]chan controlRequest
+	gates   map[string]*openGate
 
 	// control is the directory other processes write requests to, if the
 	// journal is a file; controlPoll is how often it is read.
@@ -337,19 +337,6 @@ func (r *runner) run(ctx context.Context, given any) (*Result, error) {
 
 	start := r.clock.Now()
 	spec := r.plan.Spec()
-	r.version = r.plan.version()
-
-	// An attempt that carries on in an order the journal has settled says so
-	// on the group's start, whatever its own plan asks for.
-	if len(r.prior.orders) > 0 {
-		r.version = max(r.version, schemaOrder)
-	}
-
-	// A rollback that reaches a step marked NoUndo takes the step back to
-	// never started once it passes, which older programs would not.
-	if r.rollingBack && reachesNoUndo(r.prior, r.plan) {
-		r.version = max(r.version, schemaNoUndo)
-	}
 
 	err = r.emit(Event{
 		Kind: EventRunStarted, Path: r.plan.root.path, Attempt: r.attempt,
@@ -398,7 +385,10 @@ func (r *runner) run(ctx context.Context, given any) (*Result, error) {
 		return r.result(OutcomeFailed), ferr
 	}
 
-	return r.result(outcome), err
+	res := r.result(outcome)
+	res.clean = outcome == OutcomeStopped && onlyStopped(err)
+
+	return res, err
 }
 
 // result is the attempt's Result, with the stop it recorded, if any.

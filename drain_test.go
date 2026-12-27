@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,7 +87,7 @@ func draining(t *testing.T, events []pipeline.Event) []string {
 		state, err := pipeline.Replay(events[:i+1])
 		require.NoError(t, err)
 
-		if now := strings.Join(state.Draining(), ","); now != last {
+		if now := strings.Join(whileLive(state).Draining, ","); now != last {
 			out = append(out, string(events[i].Kind)+" "+events[i].Path+": "+now)
 			last = now
 		}
@@ -129,7 +131,7 @@ func TestDrain_AStopLetsTheGroupFinishAndStartsNothingAfterIt(t *testing.T) {
 			assert.True(t, state.Element("p/node1").Done)
 			assert.Equal(t, pipeline.StatusNotReached, state.Element("p/node2").Status)
 			assert.Equal(t, pipeline.StatusStopped, state.Element("p").Status)
-			assert.Empty(t, state.Draining(), "the attempt has finished")
+			assert.Empty(t, whileLive(state).Draining, "the attempt has finished")
 
 			// The run says why steps still started after the request, unless
 			// the stop came during the last of them.
@@ -175,10 +177,6 @@ func TestDrain_AnOrdinaryGroupIsStillStoppedBeforeItsNextStep(t *testing.T) {
 	assert.Equal(t, []int{1, 0, 0, 0}, ran(&c, "node1"))
 	assert.Contains(t, trace(first.events), "group.finished p/node1 stopped")
 	assert.Empty(t, kinds(first.events, pipeline.EventMessage))
-
-	for _, e := range first.events {
-		assert.Equal(t, 1, e.V, "nothing in the plan needs a newer version")
-	}
 }
 
 // A stop that is accepted before the group is entered keeps it out, like any
@@ -314,7 +312,7 @@ func TestDrain_AFailureEndsTheGroupAtOnce(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, pipeline.StatusFailed, state.Element("p/node1").Status)
 			assert.False(t, state.Element("p/node1").Done)
-			assert.Empty(t, state.Draining())
+			assert.Empty(t, whileLive(state).Draining)
 		})
 	}
 }
@@ -453,7 +451,7 @@ func TestDrain_ACancelEndsTheGroup(t *testing.T) {
 	state, err := j.State()
 	require.NoError(t, err)
 	assert.Equal(t, pipeline.StopCancel, state.Attempts[0].Stop.Mode)
-	assert.Empty(t, state.Draining())
+	assert.Empty(t, whileLive(state).Draining)
 }
 
 // A journal that can't be written ends the run, whatever it was finishing:
@@ -482,7 +480,7 @@ func TestDrain_AJournalFailureEndsTheGroupAndAResumeFinishesIt(t *testing.T) {
 	// journal says so, and that nothing is finishing it.
 	state, err := crash.Journal.State()
 	require.NoError(t, err)
-	assert.Equal(t, []string{"p/node1"}, state.Draining())
+	assert.Equal(t, []string{"p/node1"}, whileLive(state).Draining)
 	assert.False(t, state.Live)
 
 	// The old request is not a new one: this attempt runs to the end.
@@ -643,55 +641,6 @@ func TestDrain_ARollbackIsStoppedBetweenAnyTwoUndos(t *testing.T) {
 	assert.Zero(t, c.get("undo stop"))
 }
 
-// An attempt whose plan has a DrainOnStop group is written as version 2,
-// which a program built before the option refuses. Any other attempt, in the
-// same journal or not, is written as version 1.
-func TestDrain_AnAttemptThatNeedsItIsWrittenAsVersion2(t *testing.T) {
-	t.Parallel()
-
-	var c calls
-
-	fails := true
-	plan := func(drain bool) *pipeline.Plan {
-		g := pipeline.Group("node1", bounded(pipeline.Effect("stop", counted(&c, "stop", &fails))))
-		if drain {
-			g = g.DrainOnStop()
-		}
-
-		return mustPlan(t, g)
-	}
-
-	require.Equal(t, plan(false).Fingerprint(), plan(true).Fingerprint(), "the option is a setting, not shape")
-
-	versions := func(events []pipeline.Event) []int {
-		seen := map[int]bool{}
-
-		for _, e := range events {
-			seen[e.V] = true
-		}
-
-		out := make([]int, 0, len(seen))
-		for v := range seen {
-			out = append(out, v)
-		}
-
-		return out
-	}
-
-	j := pipeline.MemoryJournal()
-
-	assert.Equal(t, []int{1}, versions(resumeOn(t, j, plan(false)).events))
-	assert.Equal(t, []int{2}, versions(resumeOn(t, j, plan(true)).events))
-	assert.Equal(t, []int{1}, versions(resumeOn(t, j, plan(false)).events))
-
-	// A rollback's attempt is written as its plan needs, too.
-	assert.Equal(t, []int{2}, versions(resumeRollback(t, j, plan(true)).events))
-
-	state, err := j.State()
-	require.NoError(t, err)
-	assert.Len(t, state.Attempts, 4, "this reader reads both")
-}
-
 // Nothing in the group may keep a stop waiting for ever, or end the group
 // early without a failure.
 func TestNewPlan_DrainOnStop(t *testing.T) {
@@ -727,8 +676,8 @@ func TestNewPlan_DrainOnStop(t *testing.T) {
 			group: pipeline.Group("g", step("a")).OnFailure(step("cleanup")).DrainOnStop(),
 			want:  "p/g: a DrainOnStop group may not have a failure handler",
 		},
-		"a recovery handler inside": {
-			group: pipeline.Group("g", pipeline.Group("inner", step("a")).RecoverOnFailure(step("recover"))).DrainOnStop(),
+		"a cleanup handler inside": {
+			group: pipeline.Group("g", pipeline.Group("inner", step("a")).OnFailure(step("cleanup"))).DrainOnStop(),
 			want:  "p/g/inner: a group inside a DrainOnStop group may not have a failure handler",
 		},
 		"a gate": {
@@ -769,7 +718,7 @@ func TestNewPlan_DrainOnStop(t *testing.T) {
     │       └── verify (effect, timeout 1m0s)
     └── node2 (finishes before a stop)
         └── stop (effect, timeout 1m0s)
-`, pipeline.Describe(plan))
+`, cli.Describe(plan.Spec()))
 }
 
 // A group inside a DrainOnStop group finishes with it.
@@ -793,7 +742,7 @@ func TestDrain_AGroupInsideFinishesToo(t *testing.T) {
 	var b strings.Builder
 
 	out := resumeOn(t, pipeline.MemoryJournal(), plan,
-		pipeline.WithStopper(stopper), pipeline.WithObservers(pipeline.NewPlainObserver(&b)))
+		pipeline.WithStopper(stopper), pipeline.WithObservers(plain.New(&b)))
 
 	require.Equal(t, pipeline.ErrStopped, out.err)
 	assert.Equal(t, 1, c.get("start"))

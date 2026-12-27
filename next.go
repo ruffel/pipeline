@@ -2,7 +2,7 @@ package pipeline
 
 // Situation is where a journal's latest attempt leaves it, as [State.Next]
 // says: whether something is running, and if not, what an operator can do.
-// It is what the last line of [DescribeState] says, as a value a status
+// It is what the last line of cli.DescribeState says, as a value a status
 // command can switch on to say which of its own commands to run.
 //
 // More situations may be added in a minor release, to tell apart what one
@@ -30,8 +30,7 @@ const (
 	// the above.
 	SituationRunning Situation = "running"
 	// SituationRolledBack means the latest attempt is a rollback that
-	// passed: [Run] does again the work it undid. A step with no Undo that
-	// is not marked [StepNode.NoUndo] was not undone, and keeps its outcome.
+	// passed: [Run] does again the work it undid.
 	SituationRolledBack Situation = "rolled-back"
 	// SituationFinishRollback means the latest attempt is a rollback that
 	// did not pass: it failed, was stopped or cancelled, or its runner died.
@@ -76,6 +75,10 @@ const (
 	// with their Undo, those in [Next.Removed], and a Rollback refuses with
 	// [ErrPlanChanged].
 	RollbackRemoved RollbackVerdict = "removed-with-undo"
+	// RollbackUndeclared means steps that ran have no Undo and are not
+	// marked [StepNode.NoUndo], those in [Next.Undeclared], and a Rollback
+	// refuses with [ErrNoUndo].
+	RollbackUndeclared RollbackVerdict = "undeclared"
 )
 
 // Next is what comes next for a journal, as [State.Next] says.
@@ -84,38 +87,50 @@ type Next struct {
 	Situation Situation
 	// Rollback says whether a [Rollback] would start, and if not, why.
 	Rollback RollbackVerdict
-	// PointOfNoReturn is the step that keeps a Rollback from starting,
-	// when Rollback is [RollbackIrreversible], as [State.PointOfNoReturn]
-	// gives it.
+	// PointOfNoReturn is the path of the first step that keeps a Rollback
+	// from going back, or "" if there is none: one marked
+	// [StepNode.Irreversible] whose Run an attempt has called. It is set
+	// while an attempt is live too, when Rollback is [RollbackBusy], so a
+	// status command can say that there is no way back before the attempt
+	// has ended. Nothing clears it: not a later plan that drops the marker
+	// or the step.
 	PointOfNoReturn string
 	// Removed are the steps that ran and that a change of plan removed with
 	// their Undo, by path, when Rollback is [RollbackRemoved].
 	Removed []string
+	// Undeclared are the steps that ran and that have no Undo and no
+	// [StepNode.NoUndo] mark to say why, by path, in the order a Rollback
+	// would reach them, when Rollback is [RollbackUndeclared].
+	Undeclared []string
 	// Gates are the gates waiting for approval, when Situation is
-	// [SituationWaiting], as [State.WaitingGates] gives them.
+	// [SituationWaiting], in plan order, each without its children. A tool
+	// that approves gates can pick the gate when only one is waiting, and
+	// list them when a parallel group has several.
 	Gates []NodeSpec
-	// Draining are the groups the stop is waiting for, when Situation is
-	// [SituationDraining], as [State.Draining] gives them.
+	// Draining are the paths of the [GroupNode.DrainOnStop] groups the stop
+	// is waiting for, when Situation is [SituationDraining], in plan order.
+	// The stop takes effect when they end.
 	Draining []string
 }
 
 // Next says what comes next for the journal: whether an attempt is running,
 // and if not, what an operator can do, and whether a [Rollback] would start.
-// It is what the last line of [DescribeState] says, which is written from
+// It is what the last line of cli.DescribeState says, which is written from
 // it, so the two cannot disagree. Like that line, it depends only on the
 // latest attempt.
 //
-// An attempt with no outcome is running only if a process holds the journal,
-// as [State.Live] says: a state from [Inspect], [ReadEvents] or [Follow]. One
-// whose runner has gone was interrupted, and is resumed, or for a rollback
-// carried on with, like one that failed: its gates are waiting for nothing,
-// and nothing is finishing its groups. A running attempt that was asked to
-// stop is [SituationDraining] or [SituationStopping], whatever else it is
-// doing.
+// An attempt with no outcome is running only if its runner is still there, as
+// [State.Live] says. One whose runner has gone was interrupted, and is
+// resumed, or for a rollback carried on with, like one that failed: its gates
+// are waiting for nothing, and nothing is finishing its groups. A running
+// attempt that was asked to stop is [SituationDraining] or
+// [SituationStopping], whatever else it is doing.
 //
-// It can't say what depends on the caller: [Run] and [Rollback] also refuse
-// a plan of another shape or other inputs, and Rollback under
-// [WithStrictUndo] a step with no Undo. A nil State has nothing run.
+// It goes by the plan that the latest attempt recorded, and can't say what
+// depends on the caller: [Run] and [Rollback] also refuse a plan of another
+// shape or other inputs, and a build that has since given a step its Undo or
+// its [StepNode.NoUndo] mark can roll back a journal that Next calls
+// [RollbackUndeclared]. A nil State has nothing run.
 func (s *State) Next() Next {
 	if s == nil || len(s.Attempts) == 0 {
 		return Next{Situation: SituationNothingRun, Rollback: RollbackNothingToUndo}
@@ -127,7 +142,8 @@ func (s *State) Next() Next {
 		return s.liveNext(last)
 	}
 
-	next := Next{Situation: SituationResume}
+	next := s.judgeRollback(s.Plan)
+	next.Situation = SituationResume
 
 	switch {
 	case last.Rollback && last.Outcome == OutcomePassed:
@@ -138,8 +154,6 @@ func (s *State) Next() Next {
 		next.Situation = SituationFinished
 	}
 
-	s.judgeRollback(&next, last)
-
 	return next
 }
 
@@ -147,39 +161,22 @@ func (s *State) Next() Next {
 // the journal.
 func (s *State) liveNext(last AttemptState) Next {
 	next := Next{Situation: SituationRunning, Rollback: RollbackBusy}
+	next.PointOfNoReturn, _ = s.pointOfNoReturn(s.Plan)
 
 	switch {
 	case last.Stop != nil:
 		next.Situation = SituationStopping
 
-		if draining := s.Draining(); len(draining) > 0 {
+		if draining := s.draining(); len(draining) > 0 {
 			next.Situation, next.Draining = SituationDraining, draining
 		}
 	case last.Rollback:
 		next.Situation = SituationRollingBack
 	default:
-		if gates := s.WaitingGates(); len(gates) > 0 {
+		if gates := s.waitingGates(); len(gates) > 0 {
 			next.Situation, next.Gates = SituationWaiting, gates
 		}
 	}
 
 	return next
-}
-
-// judgeRollback says whether a Rollback would start on the journal, whose
-// latest attempt has ended, deciding as [canUndo] does with the latest
-// attempt's plan.
-func (s *State) judgeRollback(next *Next, last AttemptState) {
-	switch p, gone := s.PointOfNoReturn(), removedWithUndo(s); {
-	case p != "":
-		next.Rollback, next.PointOfNoReturn = RollbackIrreversible, p
-	case len(gone) > 0:
-		next.Rollback, next.Removed = RollbackRemoved, gone
-	case last.Rollback && last.Outcome != OutcomePassed, ranSince(s):
-		// A rollback that has not finished is carried on with, even with
-		// nothing left to undo.
-		next.Rollback = RollbackUndoes
-	default:
-		next.Rollback = RollbackNothingToUndo
-	}
 }

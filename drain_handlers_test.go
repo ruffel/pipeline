@@ -13,8 +13,8 @@ import (
 
 // rolling is a plan shaped like a rolling upgrade, for what becomes of a
 // node that fails. The root has a cleanup step. Under it is a datacenter of
-// two nodes, and a step after it. The first node is a recovery step around
-// a step and a DrainOnStop group of three:
+// two nodes, and a step after it. The first node is a step, a
+// DrainOnStop group of three, and a failure handler:
 //
 //	p
 //	├── dc1
@@ -24,7 +24,7 @@ import (
 //	│   │   │   ├── stop
 //	│   │   │   ├── install
 //	│   │   │   └── start
-//	│   │   └── rollback (recovers the group on failure)
+//	│   │   └── rollback (cleans up on failure)
 //	│   └── node2
 //	│       └── next
 //	├── after
@@ -70,7 +70,7 @@ func (r *rolling) plan(t *testing.T) *pipeline.Plan {
 		pipeline.Group("node1",
 			r.step("prepare"),
 			pipeline.Group("unit", r.step("stop"), r.step("install"), r.step("start")).DrainOnStop(),
-		).RecoverOnFailure(r.step("rollback")),
+		).OnFailure(r.step("rollback")),
 		pipeline.Group("node2", r.step("next")),
 	)
 
@@ -99,8 +99,8 @@ func said(events []pipeline.Event) []string {
 // A stop waits for a DrainOnStop group, and a group that then ends in
 // failure is not left as it fell because a stop happened to be pending. The
 // failure handlers of the groups around it run, as they would have with no
-// stop, and the run has failed. A later attempt starts the node that its
-// recovery reset from its first step.
+// stop, and the run has failed. A later attempt carries on from the step
+// that failed.
 func TestDrain_AFailureUnderAStopIsHandled(t *testing.T) {
 	t.Parallel()
 
@@ -128,11 +128,10 @@ func TestDrain_AFailureUnderAStopIsHandled(t *testing.T) {
 			assert.Zero(t, r.c.get("after"))
 
 			steps := trace(out.events)
-			require.Greater(t, len(steps), 11)
+			require.Greater(t, len(steps), 10)
 			assert.Equal(t, []string{
 				"step.finished p/dc1/node1/unit/install failed",
 				"group.finished p/dc1/node1/unit failed",
-				"group.reset p/dc1/node1",
 				"step.started p/dc1/node1/rollback",
 				"step.running p/dc1/node1/rollback",
 				"step.finished p/dc1/node1/rollback passed",
@@ -141,7 +140,7 @@ func TestDrain_AFailureUnderAStopIsHandled(t *testing.T) {
 				"step.started p/cleanup",
 				"step.running p/cleanup",
 				"step.finished p/cleanup passed",
-			}, steps[len(steps)-11:])
+			}, steps[len(steps)-10:])
 
 			assert.Subset(t, said(out.events), []string{
 				"p/dc1/node1: a stop was requested: this group's failure is handled first",
@@ -151,14 +150,14 @@ func TestDrain_AFailureUnderAStopIsHandled(t *testing.T) {
 			state, err := j.State()
 			require.NoError(t, err)
 			require.NotNil(t, state.Attempts[0].Stop, "the stop was asked for, and is recorded")
-			assert.Empty(t, state.Draining())
+			assert.Empty(t, whileLive(state).Draining)
 
 			r.failing = nil
 			out = resumeOn(t, j, plan)
 
 			require.NoError(t, out.err)
-			assert.Equal(t, 2, r.c.get("prepare"), "the node starts again from its first step")
-			assert.Equal(t, 2, r.c.get("stop"))
+			assert.Equal(t, 1, r.c.get("prepare"), "the node carries on from the step that failed")
+			assert.Equal(t, 1, r.c.get("stop"))
 			assert.Equal(t, 2, r.c.get("install"))
 			assert.Equal(t, 1, r.c.get("start"))
 			assert.Equal(t, 1, r.c.get("rollback"))
@@ -222,7 +221,6 @@ func TestDrain_AFailureOutsideTheGroupIsNotHandledUnderAStop(t *testing.T) {
 	assert.Zero(t, r.c.get("stop"), "the group never started")
 	assert.Zero(t, r.c.get("rollback"))
 	assert.Zero(t, r.c.get("cleanup"))
-	assert.Empty(t, kinds(out.events, pipeline.EventGroupReset))
 }
 
 // A stop that comes while a failure is being handled lets the handler
@@ -353,7 +351,6 @@ func TestNewPlan_AHandlerAroundADrainOnStopGroup(t *testing.T) {
 	const want = "handler: the failure handler of a group around a DrainOnStop group needs a Timeout"
 
 	for name, root := range map[string]pipeline.GroupNode{
-		"recovery around it":  pipeline.Group("p", pipeline.Group("node", unit).RecoverOnFailure(handler)),
 		"cleanup around it":   pipeline.Group("p", pipeline.Group("node", unit).OnFailure(handler)),
 		"cleanup on the root": pipeline.Group("p", pipeline.Group("dc", pipeline.Group("node", unit))).OnFailure(handler),
 	} {
@@ -368,7 +365,7 @@ func TestNewPlan_AHandlerAroundADrainOnStopGroup(t *testing.T) {
 	// One with a timeout is accepted, and so is one with none on a group
 	// that has no DrainOnStop group beneath it.
 	_, err := pipeline.NewPlanFromGroup(pipeline.Group("p",
-		pipeline.Group("node", unit).RecoverOnFailure(bounded(handler)),
+		pipeline.Group("node", unit).OnFailure(bounded(handler)),
 		pipeline.Group("other", pipeline.Effect("a", ok())).OnFailure(handler),
 	).OnFailure(bounded(pipeline.Effect("cleanup", ok()))))
 	require.NoError(t, err)

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/observers/terminal"
 )
 
@@ -65,7 +66,7 @@ func observer(format string, w io.Writer) (pipeline.Observer, error) {
 	case "terminal":
 		return terminal.New(w), nil
 	case "plain":
-		return pipeline.NewPlainObserver(w), nil
+		return plain.New(w), nil
 	case "json":
 		return pipeline.NewJSONObserver(w), nil
 	default:
@@ -78,7 +79,7 @@ func observer(format string, w io.Writer) (pipeline.Observer, error) {
 
 func preflight() pipeline.GroupNode {
 	return pipeline.Group("preflight",
-		pipeline.Observe("check-cluster", pipeline.StepFunc(checkCluster)),
+		pipeline.Observe("check-service", pipeline.StepFunc(checkService)),
 		pipeline.Observe("validate-config", pipeline.StepFunc(validateConfig)),
 		pipeline.Observe("toolchain", command{"go", []string{"version"}}).
 			Timeout(10*time.Second),
@@ -126,10 +127,10 @@ func test() pipeline.GroupNode {
 
 // The steps.
 
-func checkCluster(_ context.Context, sc *pipeline.StepContext) error {
-	sc.Info("connecting to cluster...")
+func checkService(_ context.Context, sc *pipeline.StepContext) error {
+	sc.Info("connecting to the service...")
 	sleep()
-	sc.Info("cluster healthy ✓")
+	sc.Info("service healthy ✓")
 
 	return nil
 }

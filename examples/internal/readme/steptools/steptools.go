@@ -1,24 +1,26 @@
-// Package steptools is the README's "What a step has to hand": a step that
+// Package steptools is the guide's "What a step has to hand": a step that
 // names its targets and reports while one long call runs, and a wait on the
-// run's clock. The fleet and the app are stubs; the code the README shows is
+// run's clock. The fleet and the app are stubs; the code the guide shows is
 // real.
 package steptools
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"time"
 
 	"github.com/ruffel/pipeline"
 )
 
-// fleet is a stub of a client that restarts the app on many nodes with one
-// call, and calls back as each node answers.
+// fleet is a stub of a client that restarts the app on many hosts with one
+// call, and calls back as each host answers.
 type fleet struct {
 	answers map[string]error
 }
 
-func (f *fleet) restart(_ context.Context, nodes []string, answered func(node string, err error)) error {
-	for _, n := range nodes {
+func (f *fleet) restart(_ context.Context, hosts []string, answered func(host string, err error)) error {
+	for _, n := range hosts {
 		if err, ok := f.answers[n]; ok {
 			answered(n, err)
 		}
@@ -40,29 +42,52 @@ func (a *app) healthy(context.Context) (bool, error) {
 	return a.err == nil && a.asked >= a.readyAfter, a.err
 }
 
-// restartAll restarts the app on every node with one call, which answers
-// node by node as each comes back.
+// restartAll restarts the app on every host with one call, which answers
+// host by host as each comes back.
 type restartAll struct {
 	fleet *fleet
-	nodes []string
+	hosts []string
 }
 
 func (r restartAll) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	// Every node is shown as pending until it answers.
-	items := sc.NewItems(r.nodes...)
+	// Every host is shown as pending until it answers.
+	items := sc.NewItems(r.hosts...)
 
 	// The call can be silent for minutes: report that it is still running.
-	err := sc.Heartbeat("restart", 30*time.Second, func() error {
-		return r.fleet.restart(ctx, r.nodes, func(node string, err error) {
-			items.Add(node, err, "restarted")
+	err := heartbeat(ctx, sc, "restart", 30*time.Second, func() error {
+		return r.fleet.restart(ctx, r.hosts, func(host string, err error) {
+			items.Add(host, err, "restarted")
 		})
 	})
 	if err != nil {
 		return err
 	}
 
-	// A node that failed, or never answered, fails the step.
+	// A host that failed, or never answered, fails the step.
 	return items.Err()
+}
+
+// heartbeat calls fn and, until it returns, reports every interval that it is
+// still running, so that a call which says nothing for minutes can be told
+// from one that has hung.
+func heartbeat(
+	ctx context.Context, sc *pipeline.StepContext, key string, interval time.Duration, fn func() error,
+) error {
+	ctx, stop := context.WithCancel(ctx)
+
+	var beating sync.WaitGroup
+	defer beating.Wait()
+	defer stop()
+
+	start := sc.Now()
+
+	beating.Go(func() {
+		for sc.Sleep(ctx, interval) == nil {
+			sc.Progress(key, fmt.Sprintf("still running (%s)", sc.Now().Sub(start).Round(time.Second)), 0, 0)
+		}
+	})
+
+	return fn()
 }
 
 // waitHealthy asks the app whether it is healthy every five seconds, until it

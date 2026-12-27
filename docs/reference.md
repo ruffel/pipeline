@@ -1,25 +1,27 @@
 # Reference
 
-The rules in full, for what the [README](../README.md) introduces. The
-examples build on the plan in [Bigger plans](../README.md#bigger-plans).
+The rules in full, for what the [guide](./guide.md) introduces. The
+examples build on the plan in [Bigger plans](./guide.md#bigger-plans).
 [The run model](./model.md) has them in one place: states, tables and what may combine.
 [Recipes](./recipes.md) has steps and wrappers built from these rules, such as
-a step that runs a command with invoke.
+a step that runs a command.
 
+- [Limits](#limits)
 - [Resume rules](#resume-rules)
+- [A plan that changes](#a-plan-that-changes)
 - [Rollback rules](#rollback-rules)
+- [A step that runs when a group fails](#a-step-that-runs-when-a-group-fails)
 - [What a step can do](#what-a-step-can-do)
+- [Secrets](#secrets)
 - [Conditions that skip a check](#conditions-that-skip-a-check)
-- [Classifying errors](#classifying-errors)
-- [A step left standing](#a-step-left-standing)
-- [Typed recorded values and inputs](#typed-recorded-values-and-inputs)
+- [Recorded values and inputs](#recorded-values-and-inputs)
 - [An order decided during the run](#an-order-decided-during-the-run)
 - [A group that finishes before a stop](#a-group-that-finishes-before-a-stop)
 - [Stopping after an element](#stopping-after-an-element)
-- [Changing an input](#changing-an-input)
 - [Keeping an incompatible build out](#keeping-an-incompatible-build-out)
 - [A status command](#a-status-command)
 - [Following a run](#following-a-run)
+- [A run in your own process](#a-run-in-your-own-process)
 - [Reading a journal from another process](#reading-a-journal-from-another-process)
 - [Observers that deliver later](#observers-that-deliver-later)
 - [Logging a run through slog](#logging-a-run-through-slog)
@@ -29,6 +31,42 @@ a step that runs a command with invoke.
 - [What a simulated crash finds](#what-a-simulated-crash-finds)
 - [Golden files of a journal](#golden-files-of-a-journal)
 - [Answering a gate from a terminal](#answering-a-gate-from-a-terminal)
+
+## Limits
+
+Worth knowing before a tool depends on it:
+
+- **One machine.** A journal is a file on one host's disk, and its lock keeps
+  out other writers on that host. Whether the lock holds between machines
+  that share the file depends on the filesystem, and is not to be relied on.
+  To resume a run on another host, copy the journal there while nothing has it
+  open.
+- **One user.** The journal, and the directory beside it that `Approve` and
+  `RequestStop` write to, can be read and written only by the user who started
+  the run. Viewers and approvers run as that user, and the name given with a
+  stop or an approval is whatever the requester says.
+- **One operation per journal.** A journal grows with every attempt and is
+  never rotated or compacted. Once its latest attempt is a run that passed,
+  `Run` refuses it with `ErrAlreadyComplete`: start a new journal for the next
+  operation.
+- **Every attempt records the plan again.** An attempt's `run.started` event
+  holds the whole plan and the inputs, and the inputs alone may come to
+  `MaxInputsBytes`, 4 MiB. A journal resumed again and again grows by that
+  much each time, and `Inspect` reads all of it. Don't have an automated loop
+  resume one journal over and over: stop after a few failed attempts, and
+  leave the rest to an operator.
+- **A plan fixed before it runs.** There are no loops, and nothing adds steps
+  during a run. Anything dynamic is worked out first and passed in with
+  `WithInputs`.
+- **Damage is refused, not repaired.** `OpenJournal` removes the half-written
+  last line a crash can leave. It checks every other line, and refuses one
+  that is not a valid event with `ErrJournalCorrupt`, naming the file and the
+  line, and leaves the file as it was. `Inspect` passes over the contents of
+  output and messages without decoding them, for speed, as `Follow` does with
+  old ones under `HistoryLifecycle` unless `HistoryInclude` lists them, so
+  only `OpenJournal` finds damage there.
+  A journal written by a newer release returns `ErrJournalTooNew`: upgrade the
+  program reading it.
 
 ## Resume rules
 
@@ -51,22 +89,20 @@ attempt that does only what is left:
 | It never started       | `Check`, then `Run` if not done   | `Run`             | Runs                |
 
 An `Ensure` step with a `Check` is checked before each `Run`, like any other.
-`WithResume(ResumeTrust)` skips passed `Effect` steps without calling `Check`.
 
 "Runs again" has one exception of its own: an `Observe` step, or a group of
 nothing but `Observe` steps, with a `SkipWhen` condition. The condition is
 asked each time an attempt reaches the element, before it starts, and a skip
 is recorded as `skipped` with reason `condition`, after an info message with
 the reason the condition gave. It is for checks that are only true before the
-work starts, such as that every node is healthy: after an attempt that took a
-node down and failed, they would fail every resume. Keyed on `Prior` or on a
+work starts, such as that every host is healthy: after an attempt that took a
+host down and failed, they would fail every resume. Keyed on `Prior` or on a
 value an earlier attempt recorded, the condition lets the resume reach the
 work.
 
 - **The condition reads, and writes nothing.** Its `SkipContext` has `Prior`,
-  `Recorded` (as `StepContext.Recorded`, `ErrUnknownPath` and all), `Inputs`,
-  `Attempt`, `Labels` and `Path`, and it reads a `Record[T]` with
-  `FromSkipContext(c)`. A condition that panics fails the element,
+  `Attempt`, `Labels` and `Path`, and `Record[T].Load` and `InputsOf[T]` read
+  from it as they do from a `StepContext`. A condition that panics fails the element,
   with a `PanicError`, without starting it.
 - **A skipped group is skipped whole**, as a settled one is: nothing beneath
   it starts or is recorded, and its children keep what earlier attempts
@@ -90,17 +126,17 @@ work.
 Rule 1 comes first, so "runs again" in the table holds only while the step's
 group is unfinished. An `Ensure` step in a group that has passed is not applied
 again, however many attempts follow. A prelude group that turns off background
-maintenance for an upgrade passes on the first attempt, and a resume after
+maintenance for a deploy passes on the first attempt, and a resume after
 something turns maintenance back on does not turn it off again. Put a setting
 that must hold for the whole run at the root of the plan, which is unfinished
 until the run passes, or in the group whose work needs it. `Describe` marks
 each `Ensure` step inside a group with the group it holds until:
 
 ```text
-upgrade
+deploy
 ├── maintenance-off (ensure)
-└── node1
-    └── drained (ensure, until node1 passes)
+└── web1
+    └── drained (ensure, until web1 passes)
 ```
 
 The journal belongs to one operation and one plan:
@@ -108,13 +144,8 @@ The journal belongs to one operation and one plan:
 - **A changed plan is refused** with `ErrPlanChanged`, if its paths or kinds
   differ. Descriptions, labels, limits, timeouts and retries can change, so a
   rebuilt tool can resume.
-- **`WithPlanChange(MatchByPath)` accepts one**, for a fixed build that adds or
-  removes steps. Elements are matched by path. One in both plans keeps its
-  record, and a changed kind is still refused. A new one has never started, and
-  a group that had settled is entered again for it. A removed one keeps its
-  record and is listed in `State.Removed`; if it ran and had an `Undo`,
-  `Rollback` refuses, because the code to undo it has gone. The journal then
-  belongs to the new plan, so later attempts need no option.
+- **`WithPlanChange()` accepts one**, for a fixed build that adds or
+  removes steps: see [A plan that changes](#a-plan-that-changes).
 - **A finished journal is refused** with `ErrAlreadyComplete`, once its latest
   attempt has passed. Start a new journal for a new operation, or give `Force`
   to run the whole plan again.
@@ -123,34 +154,57 @@ The journal belongs to one operation and one plan:
   To re-apply the settings and repeat the checks of a finished operation
   without redoing its work, don't force it: build a plan of only those
   `Ensure` and `Observe` steps and run it on a new journal.
-- **A gate that nothing can release is refused** with `ErrGateUnreleasable`,
-  before anything runs: on a `MemoryJournal`, which `Approve` can't reach, a
-  gate with no `Approvers` and no `Timeout` could only wait until the run is
-  stopped. The error names every such gate.
-- **A gate whose approvers all withdraw fails**, with `ErrGateUnreleasable`
-  and the gate's path, if it is on a `MemoryJournal` and has no `Timeout`:
-  nothing else could release it. The journal records it failed and not
-  released, and the run fails; a later attempt waits at it again. On a file
-  journal, or with a `Timeout`, it waits on for `Approve` or the timeout.
+- **A gate waits until something releases it.** With no `Timeout`, and no
+  `Approvers` or none that has not withdrawn, that is `Approve`, on a file
+  journal, or the `Journal`'s own `Approve`.
 - **If the journal can't be written, the run stops.**
 
 An attempt that follows one that did not pass says so on its `run.started`,
 in `Event.Resumes`: that attempt's number and run, how it ended, and, if it
 was interrupted, what it was in the middle of, as `AttemptState.InFlight`
 lists it. An observer sees only the attempt it watches, and this is how it
-can tell that the attempt carries on from a crash during `upgrade/apply`,
-before any step finishes `recovered`. `PlainObserver` writes it under the
-run's first line, and `NewSlogObserver` adds it to the `run.started` record:
+can tell that the attempt carries on from a crash during `deploy/apply`,
+before any step finishes `recovered`. The plain observer writes it under
+the run's first line, and the slog one adds it to the `run.started` record:
 
 ```text
-▶ upgrade
-  ↻ resuming after attempt 1, interrupted during upgrade/apply
+▶ deploy
+  ↻ resuming after attempt 1, interrupted during deploy/apply
 ```
 
 An attempt that follows one that passed has none, and nor does a forced one,
 which starts over. A rollback has one after a run that did not pass, whose
 work it undoes, and after a rollback that did not pass, which it finishes.
 `State` takes no notice of it: it has the attempts themselves.
+
+## A plan that changes
+
+`WithPlanChange()` lets `Run` and `Rollback` go ahead with a plan whose shape
+differs from the latest attempt's, for a fixed build of a tool resuming what
+the broken build left unfinished. Elements are matched by path, which is their
+identity:
+
+- **An element in both plans keeps its record.** If its kind differs, the
+  attempt is refused with an error that matches `ErrPlanChanged` and names it:
+  what a passed outcome means depends on the kind.
+- **One only in the new plan has never started.** If it is inside a group that
+  had settled, the group is no longer settled, so a resume enters it and runs
+  the new element. The group's other steps are treated as on any resume.
+- **One only in the old plan keeps its record,** and the values it recorded
+  stay readable. `State.Removed` lists it. A later plan that puts it back
+  carries on from that record, so it must have the kind it had.
+- **A step that moved to another path** is one removed and one added.
+- **A group that has settled an order,** as an `OrderFrom` group does, must
+  still have the children the order names, whether or not the plan still has
+  the option.
+- **A rollback can't undo a removed step,** because its `Undo` went with it. If
+  such a step ran and had an `Undo`, `Rollback` refuses with an error that
+  matches `ErrPlanChanged` and names it.
+
+The attempt records the new plan, and a `plan.changed` event listing what was
+added and removed. Later attempts compare with the new plan, so they need no
+option unless it changes again. A journal whose latest attempt passed is still
+complete: adding a step does not reopen it.
 
 ## Rollback rules
 
@@ -163,19 +217,12 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   attempt ran is undone, even if a later attempt skipped it as done.
 - The steps of an `OrderFrom` group are undone in the reverse of the order
   they ran in, which is not the order the plan lists them in.
-- A step with no `Undo` is skipped and reported, and the rollback still passes.
-  Unless it is marked `NoUndo(reason)`, below, the step keeps its outcome: a
-  later `Run` skips it if it is an `Effect` that passed and has no `Check`,
-  and every later rollback reaches it again. `Describe` shows which steps
-  have an `Undo`, before anything runs.
 - **A rollback with nothing to reach is refused** with
   `ErrNothingToRollBack`, and nothing is written to the journal: one with no
   attempts, or whose attempts called the `Run` of no step that a rollback
   hasn't undone since, because `Check` found everything done, or a rollback
   has passed and undone it all. A rollback that undid nothing would let `Run`
-  start over a journal whose latest attempt passed. A step that ran with no
-  `Undo`, and is not marked `NoUndo`, is still reached, so a journal with one
-  is rolled back, and the step reported, each time. A rollback that hasn't
+  start over a journal whose latest attempt passed. A rollback that hasn't
   finished is never refused this way: calling `Rollback` again finishes it.
 - **Open the journal for a rollback with `OpenExistingJournal`.** It opens
   the journal as `OpenJournal` does, with the same lock and the same checks,
@@ -184,16 +231,20 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   create an empty journal at a mistyped path, and the rollback would then
   report nothing to roll back. Any command that has nothing to do without a
   journal opens it the same way; `run`, which starts one, uses `OpenJournal`.
-- With `WithStrictUndo()`, `Rollback` refuses instead, before it undoes
-  anything, if a step it would reach has no `Undo`. The error matches
-  `ErrNoUndo` and names every such step.
+- **A step it would reach that has no `Undo`, and no `NoUndo` mark, stops it
+  before it undoes anything.** The error matches `ErrNoUndo` and names every
+  such step, and `State.Next()` says so beforehand. `Describe` shows which
+  steps have an `Undo` before anything runs. To roll back a journal whose plan
+  forgot, add the `Undo` or the mark and roll back with that build: neither is
+  part of the plan's shape, so the journal takes it. For a step that a change
+  of plan has removed, use the build that still had it.
 - **Mark a step with nothing of its own to undo** with `NoUndo(reason)`, such
   as an edit to files that an earlier step archived, whose `Undo` restores
-  them whole. `WithStrictUndo()` lets it through, and it is skipped and
-  reported like any step with no `Undo`, after a message that gives the
-  reason. `Describe` shows the reason. Don't give such a step an `Undo` that
-  does nothing instead: the journal would record the step as undone, and
-  forget it, before the `Undo` that really takes its work back has run.
+  them whole, or one that leaves nothing behind. The rollback skips it, after
+  a message that gives the reason, and `Describe` shows it. Don't give such a
+  step an `Undo` that does nothing instead: the journal would record the step
+  as undone, and forget it, before the `Undo` that really takes its work back
+  has run.
   `NewPlan` refuses an empty reason, and the marker on an `Observe` step, a
   step with an `Undo` and an `Irreversible()` one. A step that a change of
   plan removed is let through if the last plan that had it marked it. The
@@ -206,11 +257,10 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   passes, that `Undo` may be still to run, or may have failed, and the step
   keeps its outcome. `Run` is refused until then anyway, and the rollback
   that carries on reaches the step again. A marked step that a change of
-  plan removed is not reached, so it keeps its record. A rollback that
-  reaches a marked step is written as journal schema version 4, which
-  releases before v0.10.0 refuse. One written by such a release left its
-  marked steps done, and reads that way still; to have them done again,
-  roll back once more: the rollback reaches only those steps, undoes
+  plan removed is not reached, so it keeps its record. A rollback
+  written by a release before v0.10.0 left its marked steps done, and reads
+  that way still; to have them done again, roll back once more: the rollback
+  reaches only those steps, undoes
   nothing, and passes.
 - **`NoUndo` relies on the step whose `Undo` covers it having run.** A
   rollback calls only the `Undo` of a step whose `Run` was called. If that
@@ -225,16 +275,15 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   called its `Run`, whether it passed, failed or was interrupted, `Rollback`
   refuses with `ErrIrreversible`, naming the step, and undoes nothing: undoing
   the steps around it would not put the system back where it started. Until
-  then a rollback goes ahead as usual. `State.PointOfNoReturn()` returns the
-  step's path, so a status command can say that rolling back is no longer
-  possible, as `DescribeState` does. `Run` still resumes the journal.
+  then a rollback goes ahead as usual. `State.Next()` has the
+  step's path as its `PointOfNoReturn`, even while the attempt is live, so a
+  status command can say that rolling back is no longer possible, as
+  `cli.DescribeState` does. `Run` still resumes the journal.
 - The journal keeps what a step was when it ran. A later build that takes the
   marker off, gives the step an `Undo`, or takes the step out of the plan is
   refused all the same, and so is one that marks a step that had already run.
   Nothing clears a point of no return.
-- A group's failure handler is undone like any other step, if it ran. A
-  recovery handler's reset of its group doesn't take back an irreversible step
-  that ran in it.
+- A group's failure handler is undone like any other step, if it ran.
 - What an undone step recorded is forgotten.
 - `Rollback` needs the same plan and the same inputs as the run.
 - It is an attempt of its own. If an `Undo` fails, `Run` is refused with
@@ -244,7 +293,24 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
 
 An `Undo` often needs something its `Run` knew, such as where it put a backup.
 Record it before acting, and `Undo` can read it even if `Run` was killed
-part-way: see [Passing values between steps](../README.md#passing-values-between-steps).
+part-way: see [Passing values between steps](./guide.md#passing-values-between-steps).
+
+## A step that runs when a group fails
+
+`OnFailure(step)` names an `Effect` step to run when a group fails, as
+[When a group fails](./guide.md#when-a-group-fails) shows.
+
+- **It runs when the group fails,** at a path of its own under the group, and
+  whenever it fails, even if the step passed in an earlier attempt. It does not
+  run when the group is stopped, or once a stop or cancel has been requested.
+- **The group still fails,** whatever the step does. A step that fails or is
+  interrupted is not run again on a resume: the next attempt carries on with
+  the group's work, and runs it only if the group fails again.
+- **One failure is handled even under a stop:** that of a `DrainOnStop` group
+  beneath this one. The stop waited for that group to end, and its failure is
+  handled as it would have been with no stop pending. The step then needs a
+  `Timeout`, which `NewPlan` checks, and is not tried again.
+- **A group has one.** A second call replaces the first.
 
 ## What a step can do
 
@@ -291,56 +357,49 @@ next try calls `Run`, which says afresh what is wrong, so a warning that every
 try repeats is listed once. An item's result stands until its target's next
 one, whichever try recorded it.
 
-A failure is recorded with its error's message, and with a code and details
-if the error has them, for an operator or a tool to act on without parsing
-the message. An error with an `ErrorCode() string` method, an `ErrorCoder`,
-gives a stable code such as `SSH_AUTH_FAILED`, and one with an
-`ErrorDetails() any` method, an `ErrorDetailer`, gives structured details,
-such as what was checked and what to try next. They are in the journal's
-`error`, and in `ErrorInfo.Code` and `ErrorInfo.Details` on the step's
-`ElementState.Error` and `UndoError`, and `DescribeState` shows the code
-after the message. `Details` is a `DetailsJSON`, the JSON as a string:
-`Decode(&v)` decodes it, and `Raw()` returns it as a `json.RawMessage`.
-Each is found as `errors.As` finds an error, through
-`fmt.Errorf("…: %w", err)` and `errors.Join`, and looked for on its own, so
-a wrapper can add a code to an error that has details. The one closest to
-the outside wins. A code is up to 64 ASCII letters, digits and `_-.:/`,
-and is left out if it isn't one, or if redaction would change it. The
-details are encoded as JSON, up to 4 KiB, and their strings redacted as a
-message is; details that can't be encoded, are too large, or hold an input
-secret in a key or a number are left out. A method that panics leaves the
-failure without what it would have given; the failure itself is always
-recorded. Whatever is left out, a `warn` message at the same path, just
-before the event that records the failure, says why, such as
-`error code dropped: not a valid code (…)`,
+A failure is recorded with its error's message, and with a code and details if
+the error has them, for an operator or a tool to act on without parsing the
+message. An error with an `ErrorCode() string` method, an `ErrorCoder`, gives a
+stable code such as `SSH_AUTH_FAILED`, and one with an `ErrorDetails() any`
+method, an `ErrorDetailer`, gives structured details, such as what was checked
+and what to try next. They are in the journal's `error`, and in
+`ErrorInfo.Code` and `ErrorInfo.Details` on the step's `ElementState.Error` and
+`UndoError`, and `DescribeState` shows the code after the message. `Details` is
+a `DetailsJSON`, the JSON as a string: `Decode(&v)` decodes it, and `Raw()`
+returns it as a `json.RawMessage`. Each is found as `errors.As` finds an error,
+through `fmt.Errorf("…: %w", err)` and `errors.Join`, and looked for on its
+own, so a wrapper can add a code to an error that has details. The one closest
+to the outside wins. A code is up to 64 ASCII letters, digits and `_-.:/`, and
+is left out if it isn't one, or if redaction would change it. The details are
+encoded as JSON, up to 4 KiB, and their strings redacted as a message is;
+details that can't be encoded, are too large, or hold an input secret in a key
+or a number are left out. A method that panics leaves the failure without what
+it would have given; the failure itself is always recorded. Whatever is left
+out, a `warn` message at the same path, just before the event that records the
+failure, says why, such as `error code dropped: not a valid code (…)`,
 `error details dropped: 5120 bytes encoded, over the 4096 limit`,
 `error details dropped: would show an input secret` or
 `error details dropped: could not be encoded: …`. It never holds the code or
-the details, and one about a failed item names the item. A group's and a run's error don't repeat their steps' codes: each
-step's own event has them.
+the details, and one about a failed item names the item. A group's and a run's
+error don't repeat their steps' codes: each step's own event has them.
 
 `StepFunc` turns a plain function into a step with neither `Check` nor `Undo`,
-and `EffectFunc`, `EnsureFunc` and `ObserveFunc` make a plan's step of one:
-`EffectFunc(name, run)` is `Effect(name, StepFunc(run))`.
+as in `Effect(name, StepFunc(run))`.
 `StepFuncs{Run, Check, Undo}.Step()` builds a step from functions: `Run` is
 required, and the step has a `Check` or an `Undo` only if that field is set. A
 nil field is the same as a type without the method. `NewPlan` refuses a step
 whose `Run` is nil.
 
 `Check` and `Undo` are found on the value you give the plan, so a wrapper
-around a step must forward them. `Wrap(inner, run)` builds one that does:
-its `Run` is `run`, called with `inner`'s `Run` as `next`, and it has
-`inner`'s own `Check` and `Undo`, unwrapped, and no others.
-`WrapWith(inner, StepHooks{Run, Check, Undo})` wraps all three: each hook is
-called in place of `inner`'s method, with that method as `next`, and decides
-whether to call it and what to return. The step has a `Check` if and only if
+around a step must forward them. `WrapWith(inner, StepHooks{Run, Check,
+Undo})` builds one that does: each hook is called in place of `inner`'s
+method, with that method as `next`, and decides whether to call it and what
+to return. The step has a `Check` if and only if
 `inner` has one, and an `Undo` if and only if `inner` has one, whatever hooks
 are set: a hook for a method `inner` hasn't got is never called, and adds
 nothing, so one `StepHooks` can wrap every step of a plan. A nil hook leaves
-`inner`'s method as it is. `Wrap(inner, run)` is `WrapWith(inner,
-StepHooks{Run: run})`, except that `NewPlan` refuses a nil `run`. `NewPlan`
-refuses a nil `inner`, and a wrapper of either kind around a step it would
-refuse. `Describe` shows what each step has.
+`inner`'s method as it is. `NewPlan` refuses a nil `inner`, and a wrapper
+around a step it would refuse. `Describe` shows what each step has.
 
 The `StepContext` is the step's way into the run:
 
@@ -349,13 +408,6 @@ The `StepContext` is the step's way into the run:
   step's allowance is dropped. Nothing a later attempt or an `Undo` needs
   goes here. Each `Progress` report says when its task was first reported, so
   a viewer that joins late can show how long it has run.
-- `Heartbeat(key, interval, fn)` calls `fn`, a call that may be silent for
-  minutes, such as applying a configuration or a large schema change, and
-  until it returns reports every interval that it is "still running (2m0s)",
-  as `Progress` on `key` with no total, so it can be told from a hung one. The
-  interval is timed on the run's clock, and zero or less is a minute. It
-  returns `fn`'s error unchanged, and reports nothing once it has returned. A
-  panic in `fn` goes on up to the step.
 - `Now` and `Sleep(ctx, d)` tell the time and wait on the run's clock, for a
   step that polls or waits between tries of its own. `Sleep` returns nil once
   `d` has passed, or the cause of `ctx`'s end if `ctx` ends first, such as
@@ -394,59 +446,51 @@ The `StepContext` is the step's way into the run:
   its keys. Each key and value is redacted before it is quoted, so quoting
   cannot hide a secret from the redactor. The record's time is not used:
   the run's clock stamps the message.
-- `Record` stores a small value durably, and `Recorded` reads it from a later
-  step, a later attempt or an `Undo`, by the path of the step that stored it.
-  `Load` reads the step's own: it is `Recorded(sc.Path(), …)`. Both decode the
-  value as JSON, and report whether there was one. A path that is not a step
-  of the plan, such as a mistyped one or a group's, is an error matching
-  `ErrUnknownPath`, never a value not recorded yet. `RecordOnce` stores one
-  only if the step has none under that key yet, for a value that must be the
-  first one seen, such as what a setting was before the step changed it.
+- A `Record[T]` names a small value that a step stores durably, for a later
+  step, a later attempt or an `Undo`: see
+  [Recorded values and inputs](#recorded-values-and-inputs).
   Everything one step records in one attempt may come to `MaxRecordBytes`,
   64 KiB: counted together and not for each key, over every try of the step,
   and a key recorded again is counted again. A `Record` that would go past it
   returns an error and stores nothing. Record where a large result is kept,
   not the result.
   A `Record[T]` declares a key, its owner and its type once; see
-  [Typed recorded values and inputs](#typed-recorded-values-and-inputs).
-- `Item` records a result for one target of a step that fans out, such as one
-  host, and `PreviousItems` reads them back on a later attempt. It is a record
-  and no more: the run doesn't know which targets a step has, a failed item
-  doesn't fail the step, and what to do about each target next time is the
-  step's to decide. `ItemWith` adds small data of the step's own to a result,
-  such as the host it is about, so that a viewer need not parse it out of the
-  ID or the message.
-- `NewItems` returns a new collector for a step that goes through all its
-  targets and fails at the end if any of them did, safe to share between
-  goroutines. Each call returns a new one that keeps no errors from any
-  other, so call it once and share it.
-  `Add(id, err, msg)` records the target as passed with `msg` if `err` is nil,
-  and otherwise as failed with the error's text, keeping the error prefixed
-  with the ID, so that `errors.Is` and `errors.As` still find it. `Warn` and
-  `Skip` record `ItemWarned` and `ItemSkipped`, and don't fail the step; each
-  has a `…With` form that adds data, as `ItemWith` does. `Err` joins, in the
-  order they were kept, the failures and any error recording a result
-  returned, such as one matching `ErrSecretRecorded` or a journal that can't
-  be written, for the step to return. The items are records like any other:
-  what fails the step is that it returns `Err`. A failed item keeps its
-  error, with its code and details, in `ItemState.Error`.
+  [Recorded values and inputs](#recorded-values-and-inputs).
+- `NewItems` returns a collector for a step that fans out over targets, such
+  as hosts: it records a result for each, durably, and keeps the errors, so
+  that the step goes through all its targets and fails at the end if any of
+  them did. It is safe to share between goroutines. Each call returns a new
+  one that keeps no errors from any other, so call it once and share it.
+  - `Add(id, err, msg)` records the target as passed with `msg` if `err` is
+    nil, and otherwise as failed with the error's text. It keeps the error,
+    prefixed with the ID, so that `errors.Is` and `errors.As` still find it,
+    and records its code and details in `ItemState.Error`.
+  - `Warn` and `Skip` record `ItemWarned` and `ItemSkipped`, and don't fail
+    the step.
+  - `Record(id, status, msg, data)` records any of these with small data of
+    the step's own, such as the host a result is about, so that a viewer need
+    not parse it out of the ID or the message.
+  - `Err` joins, in the order they were kept, the failures and any error
+    recording a result returned, such as one matching `ErrSecretRecorded` or a
+    journal that can't be written, for the step to return.
+  - `Previous` returns the results of earlier attempts, for a retry that skips
+    the targets already done.
+
+  The items are records and no more: the run takes no notice of them. What
+  fails the step is that it returns `Err`, and what to do about each target
+  next time is the step's to decide.
 - `NewItems(ids...)` also names the targets the step is about to act on, for
   a step that has nothing to show until they reply, such as one call that
-  runs on every node at once. They are recorded at once, in one event, as
+  runs on every host at once. They are recorded at once, in one event, as
   `ItemPending`, so `State.Items`, `Follow` and observers have every target
-  before any result: a view can draw "3 of 12 nodes back". `Answered(id)`
-  marks a target `ItemAnswered`: it has replied, and its result is still to
-  be recorded. It records nothing for a target that already has its result,
-  so a reply and its result may race. A result from `Add`, `Warn` or `Skip`
-  replaces either. A target that never gets one stays pending or answered in
-  the journal, and `Err` returns an error matching `ErrNoResult` that names
-  it, so a step that returns `Err` fails if a target never replied; one that
-  returns nil passes, as the run does not act on items. A target named again
+  before any result: a view can draw "3 of 12 hosts back". A target that never
+  gets a result stays pending in the journal, and `Err` returns an error
+  matching `ErrNoResult` that names it, so a step that returns `Err` fails if
+  a target never replied; one that returns nil passes. A target named again
   goes back to pending, whatever an earlier attempt recorded for it, so a
-  retry that reads `PreviousItems` names only the targets it acts on again.
-  There, a pending or answered target is one an earlier attempt gave no
-  result: it was interrupted, or its step ended without one. `Item` refuses
-  `ItemPending` and `ItemAnswered`, which are not results.
+  retry that reads `Previous` names only the targets it acts on again. There,
+  a pending target is one an earlier attempt gave no result: it was
+  interrupted, or its step ended without one.
 - `RecordWarning` records, durably, that something is wrong which does not
   fail the step, and an item can have the status `ItemWarned`. The run takes
   no notice of either. `State.Warnings()` lists those that stand, which is how
@@ -455,15 +499,17 @@ The `StepContext` is the step's way into the run:
   later attempt. When a rollback undoes
   the step, what its `Run` recorded goes with the work, but what its `Undo`
   recorded, warned items included, is about the undoing, and stands.
-- `Inputs` returns what the run was given with `WithInputs`, and
+- `InputsOf[T]` returns what the run was given with `WithInputs`, and
   `InputsOf[T](sc)` returns it as a `T`.
 - `Attempt`, `Path` and `Labels` say which attempt this is, and the step's own
   path and labels.
 - `Prior(path)` says where a group or step stood when this attempt started,
   for a step that brings the system in line with how far an earlier attempt
-  got, such as restoring a setting on the nodes already finished.
+  got, such as restoring a setting on the hosts already finished.
 - `Custom` sends an event of your own to observers, best-effort like a
   message.
+
+## Secrets
 
 Only the secrets among the inputs are known to the run. One that a step makes or
 reads while it runs, such as a generated password or a token in a command's
@@ -476,15 +522,15 @@ The journal is only ever added to, and a status command, a viewer or `Follow`
 reads it all back, so a secret written there stays there, even after a
 rollback forgets the value. Redaction masks the inputs' secrets in what a
 step writes, but a recorded value is stored as it is, so the run refuses
-what it knows to be secret instead. `Record` and `RecordOnce` return an
+what it knows to be secret instead. `Store` and `StoreOnce` return an
 error matching `ErrSecretRecorded`, and record nothing, if the key or the
 value holds the value of an input `Secret` of four bytes or more, however
 JSON escapes it, or if the value holds a
-`Secret` itself, which encodes as `null` and would come back empty. `Item` and
-`ItemWith` refuse an ID that holds an input secret in the same way. The data
+`Secret` itself, which encodes as `null` and would come back empty. `Items`
+refuses an ID that holds an input secret in the same way. The data
 of a custom event, an item and `WithRunData` is masked, string by string,
 but an input secret in an object's key or in a number is not a string
-masking rewrites: `Custom`, `ItemWith` and `Items.AddWith` refuse such data
+masking rewrites: `Custom` and `Items.Record` refuse such data
 with `ErrSecretRecorded`, and `Run` refuses it before it starts the attempt.
 A shorter secret is neither masked nor refused. Record what names the secret,
 such as where it is kept, and not the secret.
@@ -496,81 +542,51 @@ too, through its `LogValue` method, and so does a step's `Logger`. slog does
 not look inside a struct given to `slog.Any`: the JSON handler encodes it as
 JSON, where a `Secret` is `null`, as it is in the journal, and the text
 handler prints it with fmt. A nil `*Secret` is written as `<nil>` by a step's
-`Logger`, and as a "LogValue panicked" message by slog's own handlers.
+`Logger`, and as a "LogValue panicked" message by slog's own handlers. Tools
+that follow pointers themselves, such as deep pretty-printers and debuggers,
+can still reach the value.
+
+Output is masked a line at a time, so each line of a secret that spans
+several, such as a private key, is masked as well. A line is masked before a
+long one is split into pieces, and one of `MaxRedactLine` bytes or more is
+replaced by a notice. A `WithRedactor` function is given text as it is
+written, and each string in an event's data decoded, but not the keys of
+objects. It is not asked about names, paths, labels, item IDs or recorded
+values.
 
 ## Conditions that skip a check
 
 `SkipWhen` gives an `Observe` step, or a group, a condition that skips it, as
-[Prechecks on a resume](../README.md#prechecks-on-a-resume) shows.
+[Prechecks on a resume](./guide.md#prechecks-on-a-resume) shows.
 
 Only an `Observe` step, or a group of nothing but those, can have a
 condition: a step that changes the system would be left undone with nothing
 to say so. A failure handler on the group does not count, since a skipped
 group cannot fail, so the handler does not run. `NewPlan` refuses one
-anywhere else, and in a `DrainOnStop` group. A condition is code, not part of the plan's shape, so a
-fixed build can add one and resume a journal that is stuck on its checks.
+anywhere else, and in a `DrainOnStop` group. A condition is
+code, not part of the plan's shape, so a fixed build can add one and resume a
+journal that is stuck on its checks. [Resume rules](#resume-rules) says what a
+skip does.
+
 For an `Ensure` or `Effect` step that is wrong to run once a later step has
 started, a wrapper can leave its earlier work standing instead: see
 [A step left standing](./recipes.md#a-step-left-standing).
 
-## Classifying errors
+## Recorded values and inputs
 
-A wrapper around every step can give each step's error a code and details
-from the tool's own classifiers, such as `NODE_UNREACHABLE` for a refused
-connection. It is a recipe now: see
-[Classifying errors](./recipes.md#classifying-errors).
-
-## A step left standing
-
-A wrapper can keep an `Ensure` or `Effect` step from running once a later
-step has started, where `SkipWhen` is not allowed. It is a recipe now: see
-[A step left standing](./recipes.md#a-step-left-standing).
-
-## Typed recorded values and inputs
-
-A recorded value is read and written by its key, and a value of another step
-by that step's path too, in every `Check`, `Run` and `Undo` that uses it, and
-in status commands and tests. A `Record[T]` says them once, with the value's
-type. Here the backup step of [Bigger plans](../README.md#bigger-plans) stores the
-archive's path, the restore step loads it, and a status command reads it from
-the journal:
+A `Record[T]` says once, with the value's type, which step records it and
+under which key. The deploy in [Passing values between
+steps](./guide.md#passing-values-between-steps) declares one for its
+backup's archive, and a status command reads it from the journal:
 
 ```go
-// archive is where the backup step put its archive: declared once, with its
-// type, for every step and command that stores or reads it.
-var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
-
-func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	path := filepath.Join(b.dir, "upgrade.tar")
-	if err := archive.Store(sc, path); err != nil {
-		return err
-	}
-
-	return b.archive(ctx, path)
-}
-
-func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	path, found, err := archive.Load(sc)
-	if err != nil {
-		return err
-	}
-
-	if !found {
-		return errors.New("no backup was recorded")
-	}
-
-	return r.restore(ctx, path)
-}
-
-// lastArchive is a status command's: it reads the same Record from the
-// journal.
 func lastArchive(journal string) (string, error) {
 	st, err := pipeline.Inspect(journal)
 	if err != nil {
 		return "", err
 	}
 
-	path, _, err := archive.FromState(st)
+	path, _, err := archive.Load(st)
 
 	return path, err
 }
@@ -578,29 +594,27 @@ func lastArchive(journal string) (string, error) {
 
 - **`Step` is the owner.** Only the step at that path stores the value:
   `Store` and `StoreOnce` from any other step return an error matching
-  `ErrNotOwner`, and record nothing. Every step may load it.
+  `ErrNotOwner`, and record nothing. Anything may load it.
 - **A `Record` with no `Step` is private** to whichever step uses it: each
-  stores and loads its own, at `sc.Path()`. It suits a value only its own step
-  reads, such as how far its `Run` got, and a step type that runs at several
-  paths.
-- **`Load(sc)`** returns the value, whether there was one, and an error. It
-  is `Recorded` at `Step`, or `Load` for a private `Record`, so a `Step` the
-  plan does not have is an error matching `ErrUnknownPath`. A value that does
-  not decode into a `T` is an error too, and comes back as `T`'s zero value.
-- **`Store(sc, v)` and `StoreOnce(sc, v)`** are `Record` and `RecordOnce`,
-  with the same rules: the value is stored before they return, counts towards
-  `MaxRecordBytes`, and is refused if it holds a secret.
-- **`FromSkipContext(c)`** reads the value for a `SkipWhen` condition, as
-  `Load` does for a step: it is `SkipContext.Recorded` at `Step`, with the
-  same errors. A private `Record` is the value of the step the condition is
-  for, as earlier attempts left it, since the condition is asked before the
-  step starts; read by a group's condition it is an error matching
-  `ErrUnknownPath`, as a group records nothing.
-- **`FromState(st)`** reads the value from a `State`, such as the one
-  `Inspect` returns, for a status command or a test. It needs a `Step`. A
-  `Step` that the latest attempt's plan does not have, and where nothing was
-  recorded, is an error matching `ErrUnknownPath`; a journal that has not run
-  yet has no plan, and reports no value.
+  stores and loads its own. It suits a value only its own step reads, such as
+  how far its `Run` got, and a step type that runs at several paths.
+- **`Load(from)`** returns the latest value, whether there was one, and an
+  error. It gives the same answer from a `*StepContext`, a `SkipWhen`
+  condition's `*SkipContext` and a `*State`. A `Step` that is not a step of
+  the plan, such as a mistyped path or a group's, is an error matching
+  `ErrUnknownPath`, never a value not recorded yet. A value that does not
+  decode into a `T` is an error too, and comes back as `T`'s zero value.
+- **A private `Record` is read from whoever asks.** A condition gets the value
+  of the step it is for, as earlier attempts left it, since it is asked
+  before the step starts. A group's condition and a `State` have no value of
+  their own, so they get an error.
+- **`Store(sc, v)`** stores the value before it returns, counts it towards
+  `MaxRecordBytes`, and refuses one that holds a secret.
+- **`StoreOnce(sc, v)`** stores it only if the step has no value for it yet,
+  and reports whether it did. It is for a value that must be the first one
+  seen, such as what a setting was before the step changed it.
+- **A tool's own step context works too.** A type that embeds a
+  `*StepContext` can be given to `Load`, `Store` and `InputsOf` as it is.
 - **An empty `Key`** is an error from every method.
 
 Declaring a `Record` checks nothing: it is two strings until a step or a
@@ -610,20 +624,20 @@ A private `Record[bool]` makes a latch: a mark a step stores once a part of
 its work that must not be done twice is done, so that a later try or
 attempt, after a failure further on, goes past that part. A step that
 archives a directory before it changes the files in it must archive it only
-once: archived again after a failed upgrade, the archive would hold the
-half-upgraded files, not the ones its `Undo` is to restore.
+once: archived again after a failed deploy, the archive would hold the
+half-deployed files, not the ones its `Undo` is to restore.
 
 ```go
 var archived = pipeline.Record[bool]{Key: "archived"}
 
-func (u upgrade) Run(ctx context.Context, sc *pipeline.StepContext) error {
+func (a apply) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	done, _, err := archived.Load(sc)
 	if err != nil {
 		return err
 	}
 
 	if !done {
-		if err := u.archive(ctx); err != nil {
+		if err := a.archive(ctx); err != nil {
 			return err
 		}
 
@@ -632,7 +646,7 @@ func (u upgrade) Run(ctx context.Context, sc *pipeline.StepContext) error {
 		}
 	}
 
-	return u.install(ctx)
+	return a.install(ctx)
 }
 ```
 
@@ -643,34 +657,38 @@ again. So store it straight after that part, before anything that would make
 doing the part again wrong. Here nothing has changed the files yet, so
 archiving them again is harmless. The step's `Undo` can load the mark too, to
 tell whether there is an archive to restore. A rollback that undoes the step
-forgets the mark with the step's other values, and so does a recovery step
-that resets a group around it, so the step's next `Run` starts over. A forced
-attempt keeps it, as it keeps every recorded value.
+forgets the mark with the step's other values, so the step's next `Run` starts
+over. A forced attempt keeps it, as it keeps every recorded value.
 
-The inputs have two helpers of the same kind:
+The inputs are read by type as well:
 
-- **`InputsOf[T](sc)`** is `sc.Inputs().(T)`, but it also accepts inputs
-  given as a `*T`, as `WithInputs(&in)` gives them, and returns the `T` they
-  point to. So a step reads them the same way whichever the tool passed. Like
-  `Inputs`, it returns the inputs themselves, secrets and all. Ask for a `*T`
-  to get the pointer itself.
-- **`DecodeInputsOf[T](st)`** is `State.DecodeInputs` into a new `T`: what
-  the latest attempt recorded, with every `Secret` empty.
+- **`InputsOf[T](from)`** returns the inputs the run was given, from a
+  `*StepContext` or a `*SkipContext`, and whether they are a `T`. Inputs given
+  as a `*T`, as `WithInputs(&in)` gives them, come back as the `T` they point
+  to, so a step reads them the same way whichever the tool passed. They are
+  the inputs themselves, secrets and all. Ask for a `*T` to get the pointer
+  itself.
+- **`DecodeInputsOf[T](st)`** returns what the latest attempt recorded, with
+  every `Secret` empty.
 
 ## An order decided during the run
 
 A plan is fixed when it is built, and sometimes the order of part of it is not
-known until some of it has run: which node holds a service's master, and so
+known until some of it has run: which host holds a service's master, and so
 goes last, can depend on what earlier steps did. `OrderFrom` runs a group's
-children in an order that a step records:
+children in an order that a step records in a `Record[[]string]`:
 
 ```go
-pipeline.Effect("order", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
-	// The node that holds the master goes last.
-	return sc.Record("dc1", []string{"node2", "node3", "node1"})
-})),
-pipeline.Group("dc1", node(c, "node1"), node(c, "node2"), node(c, "node3")).
-	OrderFrom("upgrade/order", "dc1"),
+eu := pipeline.Record[[]string]{Step: "deploy/order", Key: "eu"}
+
+return pipeline.NewPlan("deploy",
+	pipeline.Effect("order", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
+		// The host that holds the master goes last.
+		return eu.Store(sc, []string{"web2", "web3", "web1"})
+	})),
+	pipeline.Group("eu", host("web1"), host("web2"), host("web3")).
+		OrderFrom(eu),
+)
 ```
 
 - **The children are the plan's.** The step decides only their order: a list
@@ -679,31 +697,28 @@ pipeline.Group("dc1", node(c, "node1"), node(c, "node2"), node(c, "node3")).
 - **The order is settled when the group first starts,** and recorded with its
   start. A resume carries on in it, whatever the step has recorded since, and
   `State.Order` returns it.
-- **A group back at never started reads it again:** after a recovery step
-  resets it, a forced attempt, or a rollback that undoes everything in it.
+- **A group back at never started reads it again:** after a forced
+  attempt, or a rollback that undoes everything in it.
 - **With no order it can use, the group fails without starting.** None of its
   children runs, and its own failure handler has nothing to handle.
 - **A rollback goes back the way the group ran,** not the way the plan lists
-  it.
+  it, even after a forced attempt has unsettled the order.
 - **A settled order is the journal's.** A later build that takes the option
   off the group still carries on in it, until the group is back at never
   started. Meanwhile the group's children may not change, and it may not
   become parallel.
-- **The journal is schema version 3** for an attempt whose plan has such a
-  group, which v0.5 and earlier refuse to read. Before a tool starts using
-  `OrderFrom`, upgrade everything else that reads its journal.
 
 `NewPlan` refuses one that is parallel, or whose step may not have run when
 it starts: a step after it, or alongside it in a parallel group.
 
 ## A group that finishes before a stop
 
-A stop takes effect between two steps, which can be the wrong place: a node
-that has been stopped for its upgrade and not yet started again. Mark such a
+A stop takes effect between two steps, which can be the wrong place: a host
+that has been stopped for a deploy and not yet started again. Mark such a
 sequence as one unit:
 
 ```go
-pipeline.Group("node1", stop, install, start, verify).DrainOnStop()
+pipeline.Group("web1", stop, install, start, verify).DrainOnStop()
 ```
 
 - **A stop that finds the group started lets it finish.** The rest of its
@@ -718,24 +733,23 @@ pipeline.Group("node1", stop, install, start, verify).DrainOnStop()
   leave the group part-way: finishing is what a healthy group does, and no
   protection against the process dying.
 - **A group that fails is handled, stop or no stop.** The failure handlers of
-  the groups around it still run, so a `RecoverOnFailure` step on a group
-  around this one puts a failed node back instead of leaving it as it fell.
+  the groups around it still run, so an `OnFailure` step on a group around this
+  one can make a failed host safe instead of leaving it as it fell.
   The stop waits for them too: each needs a `Timeout`, and is not tried again
-  under a stop. A cancel keeps them from starting. The run has failed, and a
-  later attempt starts the node again from its first step.
+  under a stop. A cancel keeps them from starting. The run has failed, unless
+  the stop goes on to keep something else from starting, as in a group that
+  carries on past failures: it has then stopped, with the failure in its error.
 - **Nothing in the group may hold a stop for ever, or end the group early.**
   It is sequential and stops at its first failure, every step in it has a
   `Timeout`, and it has no gate, failure handler or `DrainOnStop` group inside
   it. `NewPlan` reports one that breaks these. A step in it that returns
   `ErrSkipGroup` or `ErrSkipRun` fails.
-- **`State.Draining()` lists the groups a stop is waiting for,** so a status
-  command can say "stopping after node1" instead of "stopped".
+- **`State.Next().Draining` lists the groups a stop is waiting for,** so a status
+  command can say "stopping after web1" instead of "stopped".
+- **On a resume it is a group like any other.** One that was interrupted is
+  entered again, and each step's `Check` says what is left.
 - **A rollback takes no notice of it:** there a stop takes effect between any
   two `Undo`s.
-
-An attempt whose plan has such a group is written as schema version 2. A
-program built with a release before the option refuses that journal, where
-it would otherwise resume it with a plan that stops in the middle of a node.
 
 ## Stopping after an element
 
@@ -743,8 +757,8 @@ it would otherwise resume it with a plan that stops in the middle of a node.
 finished: a tool's `--stop-after prechecks`, or a test that stops a run at
 each element in turn and resumes it each time.
 
-- **The path is in full or from below the root:** `upgrade/dc1/node1` or
-  `dc1/node1`. `Run` refuses, with an error that matches `ErrBadStopAfter`
+- **The path is in full or from below the root:** `deploy/eu/web1` or
+  `eu/web1`. `Run` refuses, with an error that matches `ErrBadStopAfter`
   and a nil `Result`, before it writes anything: a path that names no
   element, or names one in full and another from below the root; the root; a
   gate, whose release is leave to carry on, so name the element before it;
@@ -769,13 +783,13 @@ each element in turn and resumes it each time.
   step's `ErrSkipRun`, ends as it would have. With nothing left to do after
   the element, the run passes.
 
-`StoppedCleanly(res, err)` is true when the outcome is `stopped` and the
-error is `ErrStopped` alone. It is false for a stop whose error also has a
+`res.StoppedCleanly()` is true when the outcome is `stopped` and nothing that
+ran failed. It is false for a stop whose error also has a
 failure in it, such as a parallel sibling that failed while the run stopped;
 for a cancel, whose error matches `ErrStopped` too; for a failure; and for a
 run that passed. It does not say who made the stop.
 
-`StoppedAfter(res, err)` is `StoppedCleanly` and the stop was the one
+`res.StoppedAfter()` is `StoppedCleanly` and the stop was the one
 `WithStopAfter` made. A tool uses it to tell "stopped where you asked" from
 everything that needs someone to look, which includes a clean stop made
 before the run got there: by Ctrl-C through a `Stopper`, by another process
@@ -785,41 +799,6 @@ with `RequestStop`, or by a gate's `TimeoutStop`. Whoever made it, the
 stop counts, so one made after the run stopped after the element changes
 nothing; a cancel outranks it, so `StoppedAfter` is false for a run asked to
 cancel as it stopped.
-
-## Changing an input
-
-The usual fix after a failed run is to correct one input and run again.
-`WithNewInputs` accepts any change, but work already done under the old
-inputs is not done again for it. A change is safe if nothing has used the
-input yet, and `WithInputConsumers`, given to `Run` beside `WithInputs`, says
-what uses what:
-
-```go
-pipeline.WithInputConsumers(map[string][]string{
-	"/hosts/0": {"install/node1"},
-	"/hosts/1": {"install/node2"},
-	"/edition": {"install/activate"},
-})
-```
-
-A field is named by its JSON pointer into the encoded inputs: `/hosts/1` is
-the second of `Hosts`, by its `json` tag, and the step built from it is
-`install/node2`. A pointer covers everything beneath it, so `/hosts` would
-cover every host. On resume, a changed field is accepted if none of its
-consumers has started, and the attempt records which fields changed. If a
-consumer has started, or the field has no consumer declared, `Run` returns
-an `*InputChangeError`, which matches `ErrInputsChanged` and lists each
-field, its old and new value, and the step that used it. A group counts as
-started once anything in it has. For a rule that isn't a list of paths,
-`WithInputChange` takes a function that is given the change and the
-journal's state.
-
-A `Secret` is not compared, so a resume can be given a new password.
-
-A later build of a tool can keep every path and still read what an earlier
-one recorded differently.
-[Keeping an incompatible build out](#keeping-an-incompatible-build-out)
-shows how a tool refuses such a journal.
 
 ## Keeping an incompatible build out
 
@@ -847,39 +826,37 @@ type contracts struct {
 
 - **A build with other contracts is refused** before any `Check`, `Run` or
   `Undo` is called and before anything is written, whether it calls `Run`,
-  `Run` with `Force`, or `Rollback`. The error is `ErrInputsChanged`. If the
-  plan's shape differs as well, the shape is asked about first: the error is
-  `ErrPlanChanged`, and the function below is not called, until
+  `Run` with `Force`, or `Rollback`. The error is `ErrInputsChanged`, and
+  names each contract that differs. If the plan's shape differs as well, the
+  shape is asked about first: the error is `ErrPlanChanged` until
   `WithPlanChange` accepts the shape.
-- **A transition the tool supports is its own to approve**, in a
-  `WithInputChange` function. It is given the old and new inputs, the fields
-  that differ and the journal's state, and its error comes back from `Run`.
-  The attempt's `run.started` then records the new contracts, the name of the
-  migration and the fields that changed, before any step starts. The old ones
-  stay in the attempt before it.
+- **A transition the tool supports is its own to approve.** Before it calls
+  `Run`, it compares the contracts the journal has, from `Journal.State()` and
+  `DecodeInputsOf[T]`, with its own, as in [Checking changed
+  inputs](./recipes.md#checking-changed-inputs), and gives `WithNewInputs` only
+  for a transition it knows. The attempt's `run.started` then records the new
+  contracts, the name of the migration and the fields that changed, before any
+  step starts. The old ones stay in the attempt before it.
 - **A journal with no contracts is refused in the same way**, until the tool
   approves that one: nothing makes a matching identifier up.
 - **It works both ways.** A build from before the tool had contracts brings
   none, and is refused a journal that has them. `WithNewInputs` is the way
-  round all of this, so a tool that relies on it never gives that option to a
-  resume.
+  round all of this, so a tool that relies on it gives that option only to a
+  change it has looked at.
 - **The approval does not outrank the journal.** A rollback past an
-  irreversible step, a step with no `Undo` and no `NoUndo` under
-  `WithStrictUndo` and a changed kind are refused whatever the function says.
+  irreversible step, a step with no `Undo` and no `NoUndo` and a
+  changed kind are refused whatever the tool gives.
 
-The function is asked only when the inputs differ. A check to make on every
-attempt is made by the tool, before it calls `Run`, from the journal it holds
-open: `Journal.State()` is the journal as it stands, and `OpenJournal`'s lock
-keeps every other writer out until the journal is closed. One worth making
-under `WithPlanChange`: a step added to a group that had finished makes a
-resume enter that group again, where its `Ensure` steps run and its `Check`s
-are called. By the time `WithInputChange` is asked, the state it is given
-already has the group as unfinished, so only the tool's own look at
-`Journal.State()` shows that it had finished.
+The tool can check anything else the same way, on every attempt. One worth
+making under `WithPlanChange`: a step added to a group that had finished
+makes a resume enter that group again, where its `Ensure` steps run and its
+`Check`s are called. `Journal.State()`, read before the attempt, shows that
+the group had finished.
 
 ## A status command
 
-`DescribeState(st)` renders a `State` as text for a status command:
+The `cli` package's `DescribeState(st)` renders a `State` as text for a status
+command:
 
 ```text
 attempt 1  run       failed
@@ -907,7 +884,7 @@ next: run resumes it, or rollback undoes it
   children come in the order it settled.
 - **Then the elements a change of plan removed, and the warnings.**
 - **The last line says what comes next,** from the latest attempt, as in the
-  README's table. A rollback is refused there for the point of no return, and
+  guide's table. A rollback is refused there for the point of no return, and
   for a step that ran and that a change of plan removed with its `Undo`. It is
   written from `State.Next()`, below, so the two always agree.
 
@@ -915,7 +892,7 @@ It has no times in it, so the same journal always gives the same text, and a
 test can compare it. A state with no attempts gives `nothing has run yet`.
 
 Four of the statuses an element can have, as
-[Reading the status](../README.md#reading-the-status) lists them, are easy to
+[Reading the status](./guide.md#reading-the-status) lists them, are easy to
 misread:
 
 - **`started` is not the same as running.** When `State.Live` is true, a
@@ -947,11 +924,11 @@ A status or approve command that wants more than the text reads the same
   middle of, and later attempts don't change that. It
   is worked out from the `step.started`, `step.finished`, `undo.started` and
   `undo.finished` events, so journals written before it have it too.
-- **`State.WaitingGates()`** returns the gates that the latest attempt is
-  waiting at for approval, in plan order. An approve command can approve the
-  only one without being told which, and list them when a parallel group has
-  several. Check `State.Live`: if the runner has gone, they wait for nothing
-  until a resume reaches them again.
+- **`State.Next().Gates`** has the gates that a live run is waiting at for
+  approval, in plan order. An approve command can approve the only one without
+  being told which, and list them when a parallel group has several. It is
+  empty once the runner has gone: the gates wait for nothing until a resume
+  reaches them again.
 - **`State.Next()`** says what comes next as a value, so a status command
   can say which of its own commands to run without repeating the decision.
   Its `Situation` is one of:
@@ -974,9 +951,11 @@ A status or approve command that wants more than the text reads the same
   failed. `Rollback` says whether a rollback would start: `undoes` if it
   would, and if not, why: `busy` while an attempt is live, `nothing-to-undo`
   (`ErrNothingToRollBack`), `irreversible`, with the step in
-  `PointOfNoReturn` (`ErrIrreversible`), or `removed-with-undo`, with the
-  steps in `Removed` (`ErrPlanChanged`). Neither can say what depends on the
-  call: a plan of another shape, other inputs, or `WithStrictUndo`. More
+  `PointOfNoReturn` (`ErrIrreversible`), `removed-with-undo`, with the
+  steps in `Removed` (`ErrPlanChanged`), or `undeclared`, with the steps that
+  have no `Undo` and no `NoUndo` mark in `Undeclared` (`ErrNoUndo`). Neither
+  can say what depends on the call: a plan of another shape, or other inputs.
+  More
   situations and verdicts may come in a minor release, so a `switch` over
   either needs a `default`.
 - **`NodeSpec.Element(path)`** finds the element at a path anywhere in a
@@ -985,9 +964,9 @@ A status or approve command that wants more than the text reads the same
   method returned, in the plan the journal keeps. `p.Spec().Element(path)`
   does the same for a `Plan`.
 
-`DescribeSpec(*st.Plan)` draws the plan alone, from the spec the journal
-keeps, for a tool that has the journal but not the steps.
-`DescribeSpec(p.Spec())` is `Describe(p)`.
+`cli.Describe(*st.Plan)` draws the plan alone, from the spec the journal
+keeps, for a tool that has the journal but not the steps. It is the tree that
+`cli.Describe(plan.Spec())` draws for a program that builds the plan.
 
 A run that passed may still have something to say. `State.Warnings()` lists
 what its steps recorded as wrong without failing, with `RecordWarning` or as
@@ -1005,10 +984,10 @@ show the messages and output that the state does not keep, calls
 one reading of the journal, whether or not a run is still writing it.
 
 A rollback that passed has undone each step that ran and has an `Undo`, and
-put each `NoUndo` step that ran back at never started. A step that ran with
-no `Undo`, and is not marked, keeps its outcome: `DescribeState`'s "it is
-undone" is not true of it, and `Run` skips it if it is an `Effect` that
-passed and has no `Check`.
+put each `NoUndo` step that ran back at never started. In a journal from before
+v0.12.0 it may also have passed over a step with neither. That step keeps its
+outcome: `DescribeState`'s "it is undone" is not true of it, and `Run` skips it
+if it is an `Effect` that passed and has no `Check`.
 
 ## Following a run
 
@@ -1062,7 +1041,9 @@ case !errors.Is(err, pipeline.ErrNoJournal):
 	return err
 }
 
-// Start the run in its own process, then follow what it writes.
+// Start the run in a process of its own, then follow what it writes.
+start()
+
 st, err = pipeline.Follow(ctx, journal, pipeline.FollowOptions{After: after, Next: true}, view)
 ```
 
@@ -1134,11 +1115,57 @@ st, err = pipeline.Follow(ctx, journal, pipeline.FollowOptions{
 - **`Seq` is read from every journal,** those written before it was added
   among them: every event has always had its sequence number.
 
+A viewer that is given the events in some other way, such as over a network,
+keeps a `State` of its own: `Apply` replays one event onto it, as `Replay` does
+a slice, and the zero `State` is ready to use.
+
+## A run in your own process
+
+A server that runs operations in the background has the `*Journal` of each,
+and watches and controls it through that. The methods are named after the
+functions that do the same for a journal file, and take the same arguments but
+for its path:
+
+- **`j.Follow`** delivers the events to observers, on whichever goroutine
+  calls it. It does not poll: each write wakes it. A viewer that is slow holds
+  up neither the run nor another viewer. An attempt's `run.finished` is
+  delivered once the attempt is over, its own observers flushed, so a server
+  can start the next one as soon as a viewer has seen it.
+- **`j.State`** is where everything stands now.
+- **`j.Approve`** releases a waiting gate, and **`j.RequestStop`** stops or
+  cancels the run. Each returns once the journal has it, and the journal says
+  who asked. Its `By` is `control`, as for a request from another process, but
+  there is no `UID`.
+
+They work on a `MemoryJournal` too, and differ from the functions in what they
+ask: whether an attempt is in progress on `j`, where the functions ask whether
+any process holds the file.
+
+- **`ErrNotRunning`** comes when no attempt is in progress on `j`, even while
+  it is open.
+- **`j.Follow` returns when the attempt ends,** though `j` stays open, or at
+  once when there is none. Give it `Next`, with `After` the state's `LastSeq`,
+  to be sure of an attempt that another goroutine is about to start, or
+  `KeepFollowing` to stay for every attempt to come. It then returns
+  `ErrJournalClosed` if `j` is closed.
+- **`ErrRunnerGone`** comes when the latest attempt has not finished and
+  nothing is running it: the server was restarted since, say, and the
+  operation is waiting to be resumed.
+- **Don't call them from the run's own observers.** The run waits for its
+  observers, so it could never answer. Call them from another goroutine.
+
+A page that draws only where the steps stand needs no history: it takes
+`j.State()`, then follows on from its `LastSeq`, applying each event to that
+`State`. [examples/06-web](../examples/06-web) does this. One that draws
+progress too follows from the start: see
+[Progress on page load](./recipes.md#progress-on-page-load).
+
 ## Reading a journal from another process
 
-[Watching and controlling from elsewhere](../README.md#watching-and-controlling-from-elsewhere)
-introduces `Follow`, `Inspect`, `Approve` and `RequestStop`. This section
-has what goes around them.
+[Watching and controlling from
+elsewhere](./guide.md#watching-and-controlling-from-elsewhere) introduces
+`Follow`, `Inspect`, `Approve` and `RequestStop`. This section has what goes
+around them.
 
 When there is no journal file at the path, `Inspect`, `ReadEvents` and
 `Follow` return an error that matches `ErrNoJournal`, and `fs.ErrNotExist`
@@ -1151,7 +1178,7 @@ journal to appear instead. `Approve` and `RequestStop` return
 journal.
 
 A viewer often needs something the plan does not say before any step has
-reported, such as the layout of the cluster it is to draw. `WithRunData` records
+reported, such as the layout of the fleet it is to draw. `WithRunData` records
 such data with the attempt, and each of `State.Attempts` has it as `Data`. It is
 the attempt's own: unlike the inputs it binds nothing, and a later attempt may
 be given other data, or none.
@@ -1169,7 +1196,7 @@ user. A journal has one writer at a time: a second `OpenJournal` fails with
 That lock is the journal's and no more. It is held while the journal is open,
 not between attempts, so it reserves nothing for whoever ran the operation
 last. It knows nothing of the system being worked on: two journals are two
-operations, and nothing here keeps them off the same nodes. And it is a lock
+operations, and nothing here keeps them off the same hosts. And it is a lock
 on a file, between processes on one machine: whether it holds between machines
 that share the file depends on the filesystem, and is not to be relied on. A
 tool that needs any of these takes a lock of its own.
@@ -1199,14 +1226,14 @@ delivered it when the attempt ends. Such an observer is a `Flusher`: its
 
 ## Logging a run through slog
 
-`NewSlogObserver` writes each event as a record to a `*slog.Logger`, for a
-program that already ships its logs somewhere:
+The `observers/slogobs` package writes each event as a record to a
+`*slog.Logger`, for a program that already ships its logs somewhere:
 
 ```go
 logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-_, err := pipeline.Run(ctx, plan, journal,
-	pipeline.WithObservers(pipeline.NewSlogObserver(logger, pipeline.SlogOptions{})))
+_, err := pipeline.Run(ctx, plan, j,
+	pipeline.WithObservers(slogobs.New(logger, slogobs.Options{})))
 ```
 
 ```text
@@ -1224,31 +1251,31 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
 - **The level** is Error for a run, group, step or undo that failed or was
   cancelled, and for a failed item; Warn for one that was stopped, a retry, a
   warning, a warned item, a warn message and a change of plan; Debug for
-  `step.running`, custom events, targets that answered, output and progress;
+  `step.running`, custom events, output and progress;
   Info for the rest, a step's targets named as pending among them. The
   handler's level decides what is written, and nothing is built for a record
   it leaves out.
 - **The attributes** are `run`, the attempt, and `path`, then the event's
   fields under their journal names in snake_case, left out when empty as the
-  journal leaves them out: `attempt`, `pid`, `host`, `forced` and `rollback`
-  on `run.started`, with the attempt it resumes as `resumes_run`,
+  journal leaves them out: `attempt`, `pid`, `host`, `forced` and `rollback` on
+  `run.started`, with the attempt it resumes as `resumes_run`,
   `resumes_attempt`, `resumes_rollback`, `resumes_outcome`,
   `resumes_interrupted` and `resumes_in_flight`; `outcome`, `reason`, `skip`
   and `ms` on what finished, and `no_undo`, the reason given, on the
   `undo.finished` of a step marked `NoUndo`; `try` on a retry, on
-  `step.running` and on a warning; `key` on a value; `item`, `item_status` and `message` on an item; `item_status` and
-  `targets` on `targets`; `key`, `message`, `current`, `total` and `started`
-  on progress; `stream` and `continued` on output; `type` and `data` on a
-  custom event; `prompt` and `deadline` on `gate.waiting`; `by`, `who`, `uid`
-  and `policy` on `gate.released`; `mode`, `by`, `who` and `uid` on
-  `stop.requested`; `added` and `removed` on `plan.changed`; `order` on
-  `group.started`. An error, a failed item's included, is `error`, its
-  message, `error_kind`, `error_stack` for a panic, `error_code` from an
-  `ErrorCoder`, `error_permanent` for a `Permanent` error, and
-  `error_details`, an `ErrorDetailer`'s details as JSON, cut to `ValueLimit`
-  bytes. Details are logged by default: they are recorded redacted, and the
-  limit keeps a record small.
-- **`SlogOptions`** turns on `Output` and `Progress`, logged at Debug, and
+  `step.running` and on a warning; `key` on a value; `item`, `item_status` and
+  `message` on an item; `item_status` and `targets` on `targets`; `key`,
+  `message`, `current`, `total` and `started` on progress; `stream` and
+  `continued` on output; `type` and `data` on a custom event; `prompt` and
+  `deadline` on `gate.waiting`; `by`, `who`, `uid` and `policy` on
+  `gate.released`; `mode`, `by`, `who` and `uid` on `stop.requested`; `added`
+  and `removed` on `plan.changed`; `order` on `group.started`. An error, a
+  failed item's included, is `error`, its message, `error_kind`, `error_stack`
+  for a panic, `error_code` from an `ErrorCoder`, `error_permanent` for a
+  `Permanent` error, and `error_details`, an `ErrorDetailer`'s details as JSON,
+  cut to `ValueLimit` bytes. Details are logged by default: they are recorded
+  redacted, and the limit keeps a record small.
+- **`slogobs.Options`** turns on `Output` and `Progress`, logged at Debug, and
   `Values`, which adds a recorded value as JSON, cut to `ValueLimit` bytes:
   300 unless it says otherwise, and no limit if it is negative. The same
   limit cuts a custom event's data and an error's details.
@@ -1271,13 +1298,13 @@ puts the step in its groups, and the plan has another step only at a path
 given to it:
 
 - **`Given(path, key, value)`** puts a step at `path` that records `value`
-  under `key`, so `Recorded` on it finds the value.
-- **`Ran(path)`** puts a step at `path` that records nothing, so `Recorded`
-  on it reports no value and no error, as for a step that ran without
+  under `key`, so loading a `Record` of it finds the value.
+- **`Ran(path)`** puts a step at `path` that records nothing, so loading a
+  `Record` of it reports no value and no error, as for a step that ran without
   recording the key. Use it to test what a step does when an earlier one
   left nothing behind.
-- **Any other path** is not in the plan, so `Recorded` on it fails with
-  `ErrUnknownPath`, as it would in a real plan.
+- **Any other path** is not in the plan, so loading a `Record` of it fails
+  with `ErrUnknownPath`, as it would in a real plan.
 
 The steps given with `Given` and `Ran` run, and pass, before the step under
 test.
@@ -1302,7 +1329,7 @@ in a `t.Cleanup` that the first function registers.
 ## Testing a step against crashes
 
 `pipelinetest.CheckIdempotent` tests the
-[first rule of a step](../README.md#rules-for-a-step). It
+[first rule of a step](./guide.md#rules-for-a-step). It
 crashes the step after every event it writes, resumes it, and fails if the
 resumed run does not pass. Give it a function that makes a fresh system, and
 one that builds the step on it. The first registers a `t.Cleanup` that checks
@@ -1331,7 +1358,7 @@ func TestFile_SurvivesACrash(t *testing.T) {
 }
 ```
 
-This tests the `file` step of the README's tool, in
+This tests the `file` step of the guide's tool, in
 [examples/internal/readme/tool](../examples/internal/readme/tool/main_test.go).
 
 ## What a simulated crash finds
@@ -1373,12 +1400,8 @@ copied from a run or written by a test, and hold the text to a golden file:
   `AsyncObserver` to catch up. The journal holds the events a run's
   observers were given, so an observer shows what it showed live. A panic in
   an observer fails the test rather than being recovered.
-- **`pipelinetest.Golden(t, name, got)`** compares `got` with
-  `testdata/<name>.golden`, byte for byte, and fails the test with a line
-  diff, `-want +got`, if they differ or the file is missing. The name may
-  have slashes, but may not leave `testdata`.
 
-Here a run of the README's publish tool and its rollback are held to what
+Here a run of the guide's publish tool and its rollback are held to what
 the plain view showed and what its `status` command says:
 
 ```go
@@ -1390,10 +1413,10 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 	// What the plain view showed of each attempt: a run, then a rollback.
 	var view bytes.Buffer
 	for _, attempt := range pipeline.SplitAttempts(events) {
-		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&view))
+		pipelinetest.Play(t, attempt, plain.New(&view))
 	}
 
-	pipelinetest.Golden(t, "view", view.Bytes())
+	golden(t, "view", view.Bytes())
 
 	// What the status command says of the journal.
 	st, err := pipeline.Replay(events)
@@ -1401,28 +1424,17 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pipelinetest.Golden(t, "status", []byte(pipeline.DescribeState(st)))
+	golden(t, "status", []byte(cli.DescribeState(st)))
 }
 ```
 
 The test is in
 [examples/internal/readme/tool](../examples/internal/readme/tool/main_test.go).
 
-With `PIPELINETEST_UPDATE` set to a true value, `Golden` writes what the test
-got instead, making the directories it needs, and leaves a file that already
-holds it untouched:
-
-```sh
-PIPELINETEST_UPDATE=1 go test ./...
-```
-
-It is an environment variable rather than a flag. A flag registered by a
-library is defined in every test binary that imports it, and fails one that
-defines its own `-update`; `go test ./...` with a flag fails in the packages
-that don't define it, and an environment variable reaches them all. `go test`
-caches results by the variables a test reads, so a cached pass is not reused
-when it changes. A value that is not a boolean fails the test rather than
-being taken as no.
+`golden` is the test's own: it compares the text with
+`testdata/<name>.golden`, and writes that file instead when the environment
+variable `UPDATE_GOLDEN` is set. A flag would do as well in one package, but
+`go test ./...` with a flag fails in the packages that don't define it.
 
 Golden files and journals are compared byte for byte. Keep a checkout on
 Windows from changing their line ends with a `.gitattributes` beside them:
@@ -1432,15 +1444,15 @@ Windows from changing their line ends with a `.gitattributes` beside them:
 *.jsonl -text
 ```
 
-`DescribeState(Replay(events))` gives the same text for the same journal, and
+`cli.DescribeState` of `Replay(events)` gives the same text for the same journal, and
 the plain observer's text has only the durations the journal recorded, so
 both make stable goldens. A view that shows the time now, or the time since
 an event, needs that time given to it.
 
 ## Answering a gate from a terminal
 
-`StdinApprover` asks on standard error and reads standard input.
-`LineApprover(r, w)` does the same with any reader and writer, such as a
+`cli.StdinApprover` asks on standard error and reads standard input.
+`cli.LineApprover(r, w)` does the same with any reader and writer, such as a
 pseudo-terminal or a socket. A line of `yes` or `y`, in any case, approves.
 Any other line asks again.
 

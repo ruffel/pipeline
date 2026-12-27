@@ -118,7 +118,7 @@ func TestRun_IgnoresNilOptions(t *testing.T) {
 
 	var c calls
 
-	plan := mustPlan(t, pipeline.Effect("a", counted(&c, "a", nil)))
+	plan := mustPlan(t, pipeline.Effect("a", counted(&c, "a", nil)).NoUndo("nothing to undo"))
 
 	for name, attempt := range attempts() {
 		t.Run(name, func(t *testing.T) {
@@ -149,13 +149,8 @@ func TestStopper_ZeroValueStops(t *testing.T) {
 		stopper pipeline.Stopper
 	)
 
-	select {
-	case <-stopper.Done():
-		t.Fatal("a zero Stopper is not stopped")
-	default:
-	}
-
 	plan := mustPlan(t,
+		pipeline.Effect("before", counted(&c, "before", nil)),
 		pipeline.Effect("a", stopsWith(&stopper)),
 		pipeline.Effect("b", counted(&c, "b", nil)),
 	)
@@ -165,13 +160,8 @@ func TestStopper_ZeroValueStops(t *testing.T) {
 
 	require.ErrorIs(t, err, pipeline.ErrStopped)
 	assert.Equal(t, pipeline.OutcomeStopped, res.Outcome)
+	assert.Equal(t, 1, c.get("before"), "a zero Stopper is not stopped until it is asked")
 	assert.Zero(t, c.get("b"), "nothing starts after the stop")
-
-	select {
-	case <-stopper.Done():
-	default:
-		t.Fatal("Done is closed once Stop is called")
-	}
 
 	state, err := j.State()
 	require.NoError(t, err)
@@ -195,11 +185,4 @@ func TestStopper_ZeroValueCancels(t *testing.T) {
 	require.ErrorIs(t, err, pipeline.ErrStopped)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, pipeline.OutcomeCancelled, res.Outcome)
-}
-
-func TestDescribe_NilPlanIsEmpty(t *testing.T) {
-	t.Parallel()
-
-	assert.Empty(t, pipeline.Describe(nil))
-	assert.Empty(t, pipeline.Describe(&pipeline.Plan{}))
 }

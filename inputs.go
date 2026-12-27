@@ -32,47 +32,24 @@ const minMaskedSecret = 4
 // Secret is empty.
 //
 // A Secret is never written to the journal: it encodes as JSON null, so it
-// comes back empty from [State.DecodeInputs], and has to be supplied again
-// on every attempt. It decodes from a string, so a consumer's own
-// configuration can be read straight into one.
+// comes back empty from [DecodeInputsOf], and has to be supplied again on
+// every attempt. It decodes from a string, so a tool's own configuration can
+// be read straight into one. fmt and [log/slog] print it as "[secret]".
 //
-// fmt prints a Secret as "[secret]" with every verb, and never prints the
-// value: not for %p, and not when the Secret is an unexported field of a
-// struct being printed. Tools that follow pointers themselves, such as deep
-// pretty-printers and debuggers, can still reach it.
-//
-// [log/slog] writes a Secret, or a pointer to one, as "[secret]" with every
-// handler, [slog.JSONHandler] among them. slog does not look inside a
-// struct given to [slog.Any]: the JSON handler encodes the struct as JSON,
-// where a Secret is null, and the text handler prints it with fmt. A nil
-// *Secret has no value to log, and slog writes "LogValue panicked" in its
-// place.
-//
-// A Secret must not be used as a map key. [WithInputs] refuses inputs that
-// do.
-//
-// Every occurrence of an input Secret's value (of four bytes or more) is
-// also masked in what steps write: messages, output, errors and the
-// strings in custom event data, item data and run data. Output is recorded
-// a line at a time, so each line of a secret that spans several, such as a
-// private key, is masked as well. Data that holds one where masking does not
-// reach, in an object's key or a number, is refused with an error matching
-// [ErrSecretRecorded].
-//
-// A value given to [StepContext.Record], an item's ID, a label and a path
-// are stored as they are, never masked, so none of them may be secret.
-// Record and Item refuse a key, value or ID that holds the value of an
-// input Secret, one long enough to be masked, and Record refuses a value
-// that holds a Secret itself, which would come back empty. Both return an
-// error matching [ErrSecretRecorded].
+// The value of an input Secret, of four bytes or more, is also masked in what
+// steps write: messages, output, errors, and the strings in the data of
+// custom events, items and [WithRunData]. Where masking can't reach, in a
+// value given to [Record.Store], an item's ID, or an object's key or a number
+// in that data, it is refused with an error matching [ErrSecretRecorded].
+// Labels and paths are neither masked nor checked, so none may be secret.
 //
 // Only the secrets among the inputs are known to the run. One that a step
-// makes or reads while it runs, such as a generated password or a token in
-// a command's output, is masked only where a [WithRedactor] function
-// catches it, and nothing stops a step recording it.
+// makes or reads while it runs is masked only where a [WithRedactor] function
+// catches it.
 //
-// Two Secrets made separately are not equal under ==, whatever they hold.
-// Compare what Reveal returns.
+// A Secret must not be used as a map key, and two made separately are never
+// equal under ==: compare what Reveal returns. The rules in full:
+// https://github.com/ruffel/pipeline/blob/main/docs/reference.md#secrets
 type Secret struct {
 	// A pointer, because fmt prints a struct's fields itself where it cannot
 	// or does not call Format, and prints a pointer as an address.

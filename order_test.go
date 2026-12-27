@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,7 +62,7 @@ func (d *datacenter) took() []string {
 func (d *datacenter) decide() pipeline.StepNode {
 	return pipeline.Observe("decide", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 		if order := d.order(); order != nil {
-			return s.Record("dc1", order)
+			return putValue(s, "dc1", order)
 		}
 
 		return nil
@@ -75,7 +76,7 @@ func (d *datacenter) dc(from string, nodes ...string) pipeline.GroupNode {
 		children = append(children, pipeline.Effect(name, node{d: d, name: name}))
 	}
 
-	return pipeline.Group("dc1", children...).OrderFrom(from, "dc1")
+	return pipeline.Group("dc1", children...).OrderFrom(orderAt(from, "dc1"))
 }
 
 // plan is the tree above.
@@ -317,7 +318,6 @@ func TestOrderFrom_AGroupBackAtNeverStartedReadsItsOrderAgain(t *testing.T) {
 	t.Parallel()
 
 	first, second := []string{"n3", "n1", "n2"}, []string{"n2", "n1", "n3"}
-	restore := pipeline.Effect("restore", ok())
 
 	for name, tc := range map[string]struct {
 		plan func(d *datacenter) []pipeline.Element
@@ -328,20 +328,6 @@ func TestOrderFrom_AGroupBackAtNeverStartedReadsItsOrderAgain(t *testing.T) {
 		between func(t *testing.T, d *datacenter, j *pipeline.Journal, plan *pipeline.Plan)
 		opts    []pipeline.Option
 	}{
-		"its own recovery step reset it": {
-			plan: func(d *datacenter) []pipeline.Element {
-				return []pipeline.Element{d.decide(), d.dc("p/decide", "n1", "n2", "n3").RecoverOnFailure(restore)}
-			},
-			fails: true, dc: "p/dc1",
-		},
-		"the recovery step of a group around it reset it": {
-			plan: func(d *datacenter) []pipeline.Element {
-				return []pipeline.Element{
-					pipeline.Group("region", d.decide(), d.dc("p/region/decide", "n1", "n2", "n3")).RecoverOnFailure(restore),
-				}
-			},
-			fails: true, dc: "p/region/dc1",
-		},
 		"a forced attempt starts over": {
 			plan: func(d *datacenter) []pipeline.Element {
 				return []pipeline.Element{d.decide(), d.dc("p/decide", "n1", "n2", "n3")}
@@ -474,7 +460,7 @@ func TestOrderFrom_ASkipEndsTheGroupInItsOrder(t *testing.T) {
 		d.decide(),
 		pipeline.Group("dc1",
 			pipeline.Effect("a", ok()), pipeline.Effect("b", ok()), pipeline.Effect("c", skips),
-		).OrderFrom("p/decide", "dc1"),
+		).OrderFrom(orderAt("p/decide", "dc1")),
 	)
 
 	out := resumeOn(t, pipeline.MemoryJournal(), plan)
@@ -504,7 +490,7 @@ func TestOrderFrom_AddedToAGroupThatIsPartWayThrough(t *testing.T) {
 		pipeline.Effect("n3", node{d: d, name: "n3"}),
 	)
 	before := mustPlan(t, d.decide(), plain)
-	after := mustPlan(t, d.decide(), plain.OrderFrom("p/decide", "dc1"))
+	after := mustPlan(t, d.decide(), plain.OrderFrom(orderAt("p/decide", "dc1")))
 	j := pipeline.MemoryJournal()
 
 	require.Equal(t, before.Fingerprint(), after.Fingerprint())
@@ -553,7 +539,7 @@ func TestOrderFrom_AChangedPlanKeepsTheChildrenTheOrderNames(t *testing.T) {
 			d, j := start(t)
 			changed := mustPlan(t, d.decide(), d.dc("p/decide", nodes...))
 
-			out := resumeOn(t, j, changed, matchByPath())
+			out := resumeOn(t, j, changed, pipeline.WithPlanChange())
 
 			require.ErrorIs(t, out.err, pipeline.ErrPlanChanged)
 			require.ErrorContains(t, out.err, "the children of p/dc1 are no longer those its order names")
@@ -562,7 +548,7 @@ func TestOrderFrom_AChangedPlanKeepsTheChildrenTheOrderNames(t *testing.T) {
 
 			// A rollback is refused too: for this, or because a child that
 			// ran has gone, and its Undo with it.
-			back := resumeRollback(t, j, changed, matchByPath())
+			back := resumeRollback(t, j, changed, pipeline.WithPlanChange())
 
 			require.ErrorIs(t, back.err, pipeline.ErrPlanChanged)
 			assert.Empty(t, back.events)
@@ -576,7 +562,7 @@ func TestOrderFrom_AChangedPlanKeepsTheChildrenTheOrderNames(t *testing.T) {
 		d, j := start(t)
 		changed := mustPlan(t, d.decide(), d.dc("p/decide", "n1", "n2", "n3"), pipeline.Effect("after", ok()))
 
-		out := resumeOn(t, j, changed, matchByPath())
+		out := resumeOn(t, j, changed, pipeline.WithPlanChange())
 
 		require.NoError(t, out.err)
 		assert.Equal(t, []string{"n1", "n2"}, d.took())
@@ -589,7 +575,7 @@ func TestOrderFrom_AChangedPlanKeepsTheChildrenTheOrderNames(t *testing.T) {
 		d.order = names("n4", "n3", "n2", "n1")
 		changed := mustPlan(t, d.decide(), d.dc("p/decide", "n1", "n2", "n3", "n4"))
 
-		out := resumeOn(t, j, changed, matchByPath(), pipeline.Force())
+		out := resumeOn(t, j, changed, pipeline.WithPlanChange(), pipeline.Force())
 
 		require.NoError(t, out.err)
 		assert.Equal(t, []string{"n4", "n3", "n2", "n1"}, d.took())
@@ -674,7 +660,7 @@ func TestOrderFrom_ASettledOrderStandsWithoutTheOption(t *testing.T) {
 
 		d, j, plain := start(t)
 
-		out := resumeOn(t, j, mustPlan(t, d.decide(), plain("n1", "n2", "n3", "n4")), matchByPath())
+		out := resumeOn(t, j, mustPlan(t, d.decide(), plain("n1", "n2", "n3", "n4")), pipeline.WithPlanChange())
 
 		require.ErrorIs(t, out.err, pipeline.ErrPlanChanged)
 		require.ErrorContains(t, out.err, "the children of p/dc1 are no longer those its order names")
@@ -709,7 +695,7 @@ func TestOrderFrom_ARollbackAfterAForcedAttemptStillGoesBackTheWayItRan(t *testi
 			}
 
 			return nil
-		})),
+		})).NoUndo("nothing to undo"),
 		d.decide(),
 		d.dc("p/decide", "n1", "n2", "n3"),
 	)
@@ -747,64 +733,11 @@ func TestOrderFrom_AGroupWithNoChildrenSettlesNoOrder(t *testing.T) {
 	assert.Nil(t, stateOf(t, j).Order("p/dc1"))
 
 	fails, order = false, []string{"n2", "n1"}
-	out = resumeOn(t, j, mustPlan(t, d.decide(), d.dc("p/decide", "n1", "n2"), after), matchByPath())
+	out = resumeOn(t, j, mustPlan(t, d.decide(), d.dc("p/decide", "n1", "n2"), after), pipeline.WithPlanChange())
 
 	require.NoError(t, out.err)
 	assert.Equal(t, []string{"n2", "n1"}, d.took())
 	assert.Equal(t, []string{"n2", "n1"}, stateOf(t, j).Order("p/dc1"))
-}
-
-// An attempt whose plan has an OrderFrom group is written as version 3,
-// which a program built before the option refuses. So is one that carries on
-// in an order the journal has settled, whatever its own plan asks for. Any
-// other attempt is written as the oldest version that will do.
-func TestOrderFrom_AnAttemptThatNeedsItIsWrittenAsVersion3(t *testing.T) {
-	t.Parallel()
-
-	d := &datacenter{order: names("n3", "n1", "n2")}
-	plan := func(ordered, drain bool) *pipeline.Plan {
-		dc := pipeline.Group("dc1",
-			bounded(pipeline.Effect("n1", node{d: d, name: "n1"})),
-			bounded(pipeline.Effect("n2", node{d: d, name: "n2"})),
-			bounded(pipeline.Effect("n3", node{d: d, name: "n3"})),
-		)
-
-		if ordered {
-			dc = dc.OrderFrom("p/decide", "dc1")
-		}
-
-		if drain {
-			dc = dc.DrainOnStop()
-		}
-
-		return mustPlan(t, d.decide(), dc)
-	}
-
-	version := func(events []pipeline.Event) int {
-		require.NotEmpty(t, events)
-
-		for _, e := range events {
-			require.Equal(t, events[0].V, e.V, "an attempt is written as one version")
-		}
-
-		return events[0].V
-	}
-
-	assert.Equal(t, 1, version(resumeOn(t, pipeline.MemoryJournal(), plan(false, false)).events))
-	assert.Equal(t, 2, version(resumeOn(t, pipeline.MemoryJournal(), plan(false, true)).events))
-	assert.Equal(t, 3, version(resumeOn(t, pipeline.MemoryJournal(), plan(true, false)).events))
-	assert.Equal(t, 3, version(resumeOn(t, pipeline.MemoryJournal(), plan(true, true)).events), "the newest any group needs")
-
-	// One journal holds attempts of several versions.
-	j := pipeline.MemoryJournal()
-	d.failing = map[string]bool{"n1": true}
-
-	assert.Equal(t, 1, version(resumeOn(t, j, plan(false, false)).events), "the plan's own order, and no order settled")
-	assert.Equal(t, 3, version(resumeOn(t, j, plan(true, false)).events))
-	assert.Equal(t, 3, version(resumeOn(t, j, plan(false, false)).events), "it carries on in the settled order, and says so")
-	assert.Equal(t, 3, version(resumeRollback(t, j, plan(true, false)).events), "a rollback's attempt too")
-
-	assert.Len(t, stateOf(t, j).Attempts, 4, "this reader reads them all")
 }
 
 // A viewer in another process reads the order from a file journal.
@@ -858,60 +791,60 @@ func TestNewPlan_OrderFrom(t *testing.T) {
 		want  string
 	}{
 		"no step named": {
-			elems: []pipeline.Element{decide, dc.OrderFrom("", "dc1")},
+			elems: []pipeline.Element{decide, dc.OrderFrom(orderAt("", "dc1"))},
 			want:  "p/dc1: OrderFrom needs the path of a step, and the key it records the order under",
 		},
 		"no key named": {
-			elems: []pipeline.Element{decide, dc.OrderFrom("p/decide", "")},
+			elems: []pipeline.Element{decide, dc.OrderFrom(orderAt("p/decide", ""))},
 			want:  "p/dc1: OrderFrom needs the path of a step, and the key it records the order under",
 		},
 		"parallel": {
-			elems: []pipeline.Element{decide, dc.Parallel(2).OrderFrom("p/decide", "dc1")},
+			elems: []pipeline.Element{decide, dc.Parallel(2).OrderFrom(orderAt("p/decide", "dc1"))},
 			want:  "p/dc1: a group that takes its order from a step may not be parallel",
 		},
 		"a path the plan does not have": {
-			elems: []pipeline.Element{decide, dc.OrderFrom("p/elsewhere", "dc1")},
+			elems: []pipeline.Element{decide, dc.OrderFrom(orderAt("p/elsewhere", "dc1"))},
 			want:  "p/dc1: its order is to come from p/elsewhere" + notAStep,
 		},
 		"a step after it": {
-			elems: []pipeline.Element{dc.OrderFrom("p/decide", "dc1"), decide},
+			elems: []pipeline.Element{dc.OrderFrom(orderAt("p/decide", "dc1")), decide},
 			want:  "p/dc1: its order is to come from p/decide" + notBefore,
 		},
 		"a step inside it": {
-			elems: []pipeline.Element{pipeline.Group("dc1", decide, pipeline.Effect("n1", ok())).OrderFrom("p/dc1/decide", "dc1")},
+			elems: []pipeline.Element{pipeline.Group("dc1", decide, pipeline.Effect("n1", ok())).OrderFrom(orderAt("p/dc1/decide", "dc1"))},
 			want:  "p/dc1: its order is to come from p/dc1/decide" + notBefore,
 		},
 		"a group": {
-			elems: []pipeline.Element{pipeline.Group("prepare", decide), dc.OrderFrom("p/prepare", "dc1")},
+			elems: []pipeline.Element{pipeline.Group("prepare", decide), dc.OrderFrom(orderAt("p/prepare", "dc1"))},
 			want:  "p/dc1: its order is to come from p/prepare" + notAStep,
 		},
 		"a gate": {
-			elems: []pipeline.Element{pipeline.Gate("go", pipeline.GateOptions{}), dc.OrderFrom("p/go", "dc1")},
+			elems: []pipeline.Element{pipeline.Gate("go", pipeline.GateOptions{}), dc.OrderFrom(orderAt("p/go", "dc1"))},
 			want:  "p/dc1: its order is to come from p/go" + notAStep,
 		},
 		"the failure handler of a group around it": {
 			elems: []pipeline.Element{
-				pipeline.Group("region", dc.OrderFrom("p/region/cleanup", "dc1")).OnFailure(pipeline.Effect("cleanup", ok())),
+				pipeline.Group("region", dc.OrderFrom(orderAt("p/region/cleanup", "dc1"))).OnFailure(pipeline.Effect("cleanup", ok())),
 			},
 			want: "p/region/dc1: its order is to come from p/region/cleanup" + notBefore,
 		},
 		// Coming earlier in the plan is not enough: the group that holds
 		// both has to run the step's side first, every time.
 		"a step alongside it in a parallel group": {
-			elems: []pipeline.Element{pipeline.Group("region", decide, dc.OrderFrom("p/region/decide", "dc1")).Parallel(0)},
+			elems: []pipeline.Element{pipeline.Group("region", decide, dc.OrderFrom(orderAt("p/region/decide", "dc1"))).Parallel(0)},
 			want:  "p/region/dc1: its order is to come from p/region/decide" + notYet + "p/region runs its children at once",
 		},
 		"a step in another branch of a parallel group": {
 			elems: []pipeline.Element{pipeline.Group("region",
 				pipeline.Group("prepare", decide),
-				pipeline.Group("nodes", dc.OrderFrom("p/region/prepare/decide", "dc1")),
+				pipeline.Group("nodes", dc.OrderFrom(orderAt("p/region/prepare/decide", "dc1"))),
 			).Parallel(2)},
 			want: "p/region/nodes/dc1: its order is to come from p/region/prepare/decide" + notYet + "p/region runs its children at once",
 		},
 		"a step alongside it in a group whose own order is decided later": {
 			elems: []pipeline.Element{
 				pipeline.Observe("first", ok()),
-				pipeline.Group("region", decide, dc.OrderFrom("p/region/decide", "dc1")).OrderFrom("p/first", "region"),
+				pipeline.Group("region", decide, dc.OrderFrom(orderAt("p/region/decide", "dc1"))).OrderFrom(orderAt("p/first", "region")),
 			},
 			want: "p/region/dc1: its order is to come from p/region/decide" + notYet + "p/region takes its own order from a step",
 		},
@@ -924,11 +857,11 @@ func TestNewPlan_OrderFrom(t *testing.T) {
 		})
 	}
 
-	_, err := pipeline.NewPlanFromGroup(pipeline.Group("p", pipeline.Effect("n1", ok())).OrderFrom("p/decide", "dc1"))
+	_, err := pipeline.NewPlanFromGroup(pipeline.Group("p", pipeline.Effect("n1", ok())).OrderFrom(orderAt("p/decide", "dc1")))
 	require.ErrorContains(t, err, "p: the plan's root may not take its order from a step")
 	require.NotContains(t, err.Error(), "its order is to come from", "one problem is reported once")
 
-	_, err = pipeline.NewPlanFromGroup(pipeline.Group("p", decide, dc.OrderFrom("p/decide", "dc1")).Parallel(0))
+	_, err = pipeline.NewPlanFromGroup(pipeline.Group("p", decide, dc.OrderFrom(orderAt("p/decide", "dc1"))).Parallel(0))
 	require.ErrorContains(t, err, "p/dc1: its order is to come from p/decide"+notYet+"p runs its children at once")
 
 	// What matters is the group where the two part ways. A parallel group
@@ -937,7 +870,7 @@ func TestNewPlan_OrderFrom(t *testing.T) {
 	_, err = pipeline.NewPlan("p", pipeline.Group("regions",
 		pipeline.Group("region1",
 			pipeline.Group("prepare", decide, pipeline.Observe("other", ok())).Parallel(0),
-			pipeline.Group("nodes", dc.OrderFrom("p/regions/region1/prepare/decide", "dc1")).Parallel(0),
+			pipeline.Group("nodes", dc.OrderFrom(orderAt("p/regions/region1/prepare/decide", "dc1"))).Parallel(0),
 		),
 		pipeline.Group("region2", pipeline.Effect("n1", ok())),
 	).Parallel(2))
@@ -952,8 +885,8 @@ func TestNewPlan_OrderFrom(t *testing.T) {
 		nodes := pipeline.Group("dc1", step("n1"), racks).DrainOnStop()
 
 		if ordered {
-			nodes = pipeline.Group("dc1", step("n1"), racks.OrderFrom("p/prepare/decide", "racks")).
-				DrainOnStop().OrderFrom("p/prepare/decide", "dc1")
+			nodes = pipeline.Group("dc1", step("n1"), racks.OrderFrom(orderAt("p/prepare/decide", "racks"))).
+				DrainOnStop().OrderFrom(orderAt("p/prepare/decide", "dc1"))
 		}
 
 		return mustPlan(t, pipeline.Group("prepare", decide), nodes)
@@ -968,5 +901,5 @@ func TestNewPlan_OrderFrom(t *testing.T) {
     └── racks (in the order p/prepare/decide records as "racks")
         ├── r1 (effect, timeout 1m0s)
         └── r2 (effect, timeout 1m0s)
-`, pipeline.Describe(build(true)))
+`, cli.Describe(build(true).Spec()))
 }

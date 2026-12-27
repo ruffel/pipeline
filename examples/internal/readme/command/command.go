@@ -1,4 +1,4 @@
-// Package command is the README's "Running a command": a step that runs a
+// Package command is the guide's "Running a command": a step that runs a
 // program, and a plan's element that uses it. examples/02-demo runs the same
 // step as one of its checks.
 package command
@@ -33,7 +33,7 @@ func (c command) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	return cmd.Run()
 }
 
-// Restart is the README's use of the step.
+// Restart is the guide's use of the step.
 func Restart() pipeline.StepNode {
 	return pipeline.Effect("restart", command{"systemctl", []string{"restart", "app"}}).
 		Timeout(2 * time.Minute)

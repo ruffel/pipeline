@@ -43,7 +43,7 @@ func TestJournal_AppendStampsVersionAndSequence(t *testing.T) {
 
 	assert.Equal(t, int64(1), first.Seq)
 	assert.Equal(t, int64(2), second.Seq)
-	assert.Equal(t, schemaBase, second.V, "the oldest version, unless the attempt needs a newer one")
+	assert.Equal(t, SchemaVersion, second.V)
 
 	events, err := j.Events()
 	require.NoError(t, err)

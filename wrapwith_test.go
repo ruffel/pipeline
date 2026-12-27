@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -154,7 +155,11 @@ func TestWrapWith_KeepsTheInnerStepsMethodsWhateverTheHooks(t *testing.T) {
 					require.NoError(t, err)
 
 					_, err = pipeline.Rollback(t.Context(), plan, j)
-					require.NoError(t, err)
+					if undo {
+						require.NoError(t, err)
+					} else {
+						require.ErrorIs(t, err, pipeline.ErrNoUndo)
+					}
 
 					var want []string
 
@@ -277,21 +282,21 @@ func TestWrapWith_AHookForAMissingMethodAddsNothing(t *testing.T) {
 	_, err := pipeline.NewPlan("p", pipeline.Observe("a", pipeline.WrapWith(noop(), hooks)))
 	require.NoError(t, err)
 
-	// A strict rollback finds no Undo on a step whose inner step has none.
+	// A rollback finds no Undo on a step whose inner step has none.
 	plan := mustPlan(t, pipeline.Effect("a", pipeline.WrapWith(loggedFuncs(log, false, false), hooks)))
 	j := pipeline.MemoryJournal()
 
 	_, err = pipeline.Run(t.Context(), plan, j)
 	require.NoError(t, err)
 
-	_, err = pipeline.Rollback(t.Context(), plan, j, pipeline.WithStrictUndo())
+	_, err = pipeline.Rollback(t.Context(), plan, j)
 	require.ErrorIs(t, err, pipeline.ErrNoUndo)
 	assert.Equal(t, []string{"hook run before", "run", "hook run after: <nil>"}, log.all())
 }
 
-// A strict rollback undoes a wrapped step whose inner step has an Undo, through
+// A rollback undoes a wrapped step whose inner step has an Undo, through
 // the hook.
-func TestWrapWith_StrictRollbackUndoesThroughTheHook(t *testing.T) {
+func TestWrapWith_RollbackUndoesThroughTheHook(t *testing.T) {
 	t.Parallel()
 
 	log := &callLog{}
@@ -302,7 +307,7 @@ func TestWrapWith_StrictRollbackUndoesThroughTheHook(t *testing.T) {
 	_, err := pipeline.Run(t.Context(), plan, j)
 	require.NoError(t, err)
 
-	_, err = pipeline.Rollback(t.Context(), plan, j, pipeline.WithStrictUndo())
+	_, err = pipeline.Rollback(t.Context(), plan, j)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"run", "hook undo before", "undo", "hook undo after: <nil>"}, log.all())
 }
@@ -314,7 +319,7 @@ func TestWrapWith_Nests(t *testing.T) {
 
 	log := &callLog{}
 	inner := pipeline.WrapWith(loggedFuncs(log, true, true), loggedHooks(log, "inner", true, true, true))
-	outer := pipeline.WrapWith(pipeline.Wrap(inner, passOn), loggedHooks(log, "outer", true, true, true))
+	outer := pipeline.WrapWith(pipeline.WrapWith(inner, pipeline.StepHooks{Run: passOn}), loggedHooks(log, "outer", true, true, true))
 
 	plan := mustPlan(t, pipeline.Effect("a", outer))
 	assert.Contains(t, note(t, plan), "a (effect, check, undo)")
@@ -366,8 +371,8 @@ func TestWrapWith_NilInnerIsRefused(t *testing.T) {
 }
 
 // A wrapper around a step that NewPlan refuses is refused too, through any
-// number of wrappers of either kind, but WrapWith with no Run hook is not a
-// step with no Run.
+// number of wrappers, but WrapWith with no Run hook is not a step with no
+// Run.
 func TestWrapWith_InvalidInnerIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -375,12 +380,10 @@ func TestWrapWith_InvalidInnerIsRefused(t *testing.T) {
 	hooks := loggedHooks(&callLog{}, "hook", true, true, true)
 
 	for name, step := range map[string]pipeline.Step{
-		"funcs with no run":          pipeline.WrapWith(pipeline.StepFuncs{Undo: undo}.Step(), hooks),
-		"no run hooks":               pipeline.WrapWith(pipeline.StepFuncs{}.Step(), pipeline.StepHooks{}),
-		"wrap with no run":           pipeline.WrapWith(pipeline.Wrap(noop(), nil), hooks),
-		"wrap of a wrapwith":         pipeline.Wrap(pipeline.WrapWith(pipeline.StepFuncs{}.Step(), hooks), passOn),
-		"wrapwith of a wrapwith":     pipeline.WrapWith(pipeline.WrapWith(pipeline.StepFuncs{}.Step(), hooks), hooks),
-		"wrapwith of a wrap of none": pipeline.WrapWith(pipeline.Wrap(pipeline.StepFuncs{}.Step(), passOn), hooks),
+		"funcs with no run":             pipeline.WrapWith(pipeline.StepFuncs{Undo: undo}.Step(), hooks),
+		"no run hooks":                  pipeline.WrapWith(pipeline.StepFuncs{}.Step(), pipeline.StepHooks{}),
+		"two wrappers":                  pipeline.WrapWith(pipeline.WrapWith(pipeline.StepFuncs{}.Step(), hooks), hooks),
+		"two wrappers, one with a hook": pipeline.WrapWith(pipeline.WrapWith(pipeline.StepFuncs{}.Step(), pipeline.StepHooks{Run: passOn}), hooks),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -476,7 +479,7 @@ func ExampleWrapWith() {
 		return
 	}
 
-	fmt.Print(pipeline.Describe(plan))
+	fmt.Print(cli.Describe(plan.Spec()))
 
 	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal())
 	fmt.Println("error:", err)

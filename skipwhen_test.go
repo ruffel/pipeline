@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -243,7 +244,7 @@ func TestSkipWhen_TheConditionReadsTheRun(t *testing.T) {
 	var (
 		seen        bool
 		path        string
-		labels      pipeline.L
+		labels      pipeline.Labels
 		attempt     int
 		in          any
 		prior       pipeline.ElementState
@@ -254,24 +255,25 @@ func TestSkipWhen_TheConditionReadsTheRun(t *testing.T) {
 	)
 
 	plan := mustPlan(t,
-		pipeline.EffectFunc("prepare", func(_ context.Context, sc *pipeline.StepContext) error {
-			return sc.Record("agent", "stopped")
-		}),
+		pipeline.Effect("prepare", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
+			return putValue(sc, "agent", "stopped")
+		})),
+
 		pipeline.Group("checks",
 			pipeline.Observe("ring", ok()).SkipWhen(func(c *pipeline.SkipContext) (string, bool) {
 				seen = true
-				path, labels, attempt, in = c.Path(), c.Labels(), c.Attempt(), c.Inputs()
+				path, labels, attempt, in = c.Path(), c.Labels(), c.Attempt(), liveInputs(c)
 				prior = c.Prior("p/prepare")
-				found, _ = c.Recorded("p/prepare", "agent", &value)
-				_, unknown = c.Recorded("p/nothing", "agent", &value)
+				found, _ = getValue(c, "p/prepare", "agent", &value)
+				_, unknown = getValue(c, "p/nothing", "agent", &value)
 
 				var number int
 
-				_, undecodable = c.Recorded("p/prepare", "agent", &number)
+				_, undecodable = getValue(c, "p/prepare", "agent", &number)
 
 				return "", false
-			}).Labels(pipeline.L{"check": "ring"}),
-		).Labels(pipeline.L{"dc": "DC2"}),
+			}).Labels(pipeline.Labels{"check": "ring"}),
+		).Labels(pipeline.Labels{"dc": "DC2"}),
 	)
 
 	out := runPlan(t, t.Context(), plan, pipeline.WithInputs(inputs{Cluster: "east"}))
@@ -279,7 +281,7 @@ func TestSkipWhen_TheConditionReadsTheRun(t *testing.T) {
 	require.True(t, seen)
 
 	assert.Equal(t, "p/checks/ring", path)
-	assert.Equal(t, pipeline.L{"dc": "DC2", "check": "ring"}, labels)
+	assert.Equal(t, pipeline.Labels{"dc": "DC2", "check": "ring"}, labels)
 	assert.Equal(t, 1, attempt)
 	assert.Equal(t, inputs{Cluster: "east"}, in)
 	assert.Equal(t, pipeline.StatusNotReached, prior.Status, "Prior is where the attempt started")
@@ -297,12 +299,12 @@ func TestSkipWhen_AZeroSkipContextReadsNothing(t *testing.T) {
 	assert.Empty(t, c.Path())
 	assert.Nil(t, c.Labels())
 	assert.Zero(t, c.Attempt())
-	assert.Nil(t, c.Inputs())
+	assert.Nil(t, liveInputs(&c))
 	assert.Equal(t, pipeline.StatusNotReached, c.Prior("p/a").Status)
 
 	var v string
 
-	found, err := c.Recorded("p/a", "k", &v)
+	found, err := getValue(&c, "p/a", "k", &v)
 	require.Error(t, err)
 	assert.False(t, found)
 }
@@ -318,13 +320,13 @@ func (c *skipWhenCluster) plan(t *testing.T, skip func(*pipeline.SkipContext) (s
 	t.Helper()
 
 	ring := pipeline.Group("prechecks",
-		pipeline.ObserveFunc("ring", func(context.Context, *pipeline.StepContext) error {
+		pipeline.Observe("ring", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 			if c.down.Load() {
 				return errors.New("node7 is down")
 			}
 
 			return nil
-		}),
+		})),
 	)
 	if skip != nil {
 		ring = ring.SkipWhen(skip)
@@ -333,12 +335,13 @@ func (c *skipWhenCluster) plan(t *testing.T, skip func(*pipeline.SkipContext) (s
 	return mustPlan(t,
 		ring,
 		pipeline.Group("node7",
-			pipeline.EffectFunc("stop", func(_ context.Context, sc *pipeline.StepContext) error {
+			pipeline.Effect("stop", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 				c.down.Store(true)
 
-				return sc.Record("stopped", true)
-			}),
-			pipeline.EffectFunc("upgrade", func(context.Context, *pipeline.StepContext) error {
+				return putValue(sc, "stopped", true)
+			})),
+
+			pipeline.Effect("upgrade", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 				if c.upgrades.Add(1) == 1 {
 					return errors.New("mirror unreachable")
 				}
@@ -346,7 +349,7 @@ func (c *skipWhenCluster) plan(t *testing.T, skip func(*pipeline.SkipContext) (s
 				c.down.Store(false)
 
 				return nil
-			}),
+			})),
 		),
 	)
 }
@@ -408,7 +411,7 @@ func TestSkipWhen_LetsAResumeReachTheWorkPastAPrecheck(t *testing.T) {
 		stopped := func(c *pipeline.SkipContext) (string, bool) {
 			var was bool
 
-			found, err := c.Recorded("p/node7/stop", "stopped", &was)
+			found, err := getValue(c, "p/node7/stop", "stopped", &was)
 
 			return "node7 was stopped", err == nil && found && was
 		}
@@ -527,8 +530,8 @@ func TestSkipWhen_DescribeMarksItAndTheFingerprintIgnoresIt(t *testing.T) {
 │   └── disk (observe)
 └── work (effect)
 `
-	assert.Equal(t, want, pipeline.Describe(plan))
-	assert.Equal(t, want, pipeline.DescribeSpec(plan.Spec()))
+	assert.Equal(t, want, cli.Describe(plan.Spec()))
+	assert.Equal(t, want, cli.Describe(plan.Spec()))
 
 	spec := plan.Spec()
 	assert.True(t, spec.Children[0].SkipWhen)
@@ -549,5 +552,5 @@ func TestSkipWhen_DescribeStateShowsTheReason(t *testing.T) {
 		)
 	}, runIt())
 
-	assert.Contains(t, pipeline.DescribeState(st), "skipped      ├── checks  (condition)\n")
+	assert.Contains(t, cli.DescribeState(st), "skipped      ├── checks  (condition)\n")
 }

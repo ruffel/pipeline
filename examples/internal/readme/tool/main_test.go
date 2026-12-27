@@ -8,10 +8,12 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/pipelinetest"
 )
 
-// The README's "Testing" shows the first of these tests whole, and
+// The guide's "Testing" shows the first of these tests whole, and
 // docs/reference.md the other two.
 
 func TestFile_WritesTheFile(t *testing.T) {
@@ -54,6 +56,29 @@ func TestFile_SurvivesACrash(t *testing.T) {
 	})
 }
 
+// golden compares got with testdata/<name>.golden, which a run of the tests
+// with UPDATE_GOLDEN=1 writes.
+func golden(t *testing.T, name string, got []byte) {
+	t.Helper()
+
+	path := filepath.Join("testdata", name+".golden")
+
+	if os.Getenv("UPDATE_GOLDEN") != "" {
+		if err := os.WriteFile(path, got, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want, err := os.ReadFile(path) //nolint:gosec // A file in this package's own testdata.
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Equal(want, got) {
+		t.Errorf("%s differs from what the test got:\n%s", path, got)
+	}
+}
+
 func TestPublish_ShowsARecordedJournal(t *testing.T) {
 	t.Parallel()
 
@@ -62,10 +87,10 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 	// What the plain view showed of each attempt: a run, then a rollback.
 	var view bytes.Buffer
 	for _, attempt := range pipeline.SplitAttempts(events) {
-		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&view))
+		pipelinetest.Play(t, attempt, plain.New(&view))
 	}
 
-	pipelinetest.Golden(t, "view", view.Bytes())
+	golden(t, "view", view.Bytes())
 
 	// What the status command says of the journal.
 	st, err := pipeline.Replay(events)
@@ -73,5 +98,5 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pipelinetest.Golden(t, "status", []byte(pipeline.DescribeState(st)))
+	golden(t, "status", []byte(cli.DescribeState(st)))
 }

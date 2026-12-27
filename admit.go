@@ -1,7 +1,6 @@
 package pipeline
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -9,14 +8,14 @@ import (
 
 // applyPlanChange decides whether an attempt may be made with plan against a
 // journal that stands at prev, and applies the change to prev if the plan
-// has a different shape and how allows it. It returns the change, for the
+// has a different shape and that is allowed. It returns the change, for the
 // attempt to record, or nil if the shape is the same.
-func applyPlanChange(prev *State, plan *Plan, how PlanChange) (*planDiff, error) {
+func applyPlanChange(prev *State, plan *Plan, allowed bool) (*planDiff, error) {
 	if len(prev.Attempts) == 0 || prev.Fingerprint == plan.Fingerprint() {
 		return nil, nil //nolint:nilnil // No change is not an error.
 	}
 
-	if how != MatchByPath || prev.Plan == nil {
+	if !allowed || prev.Plan == nil {
 		return nil, ErrPlanChanged
 	}
 
@@ -49,22 +48,9 @@ func applyPlanChange(prev *State, plan *Plan, how PlanChange) (*planDiff, error)
 // in against a journal that stands at prev. If they differ from the latest
 // attempt's and the change is accepted, it returns the pointers of the
 // fields that changed, for the attempt to record.
-func changedInputsAccepted(prev *State, plan *Plan, in *inputs, cfg config) ([]string, error) {
-	if err := checkConsumers(plan, cfg.inputConsumers); err != nil {
-		return nil, err
-	}
-
+func changedInputsAccepted(prev *State, in *inputs, cfg config) ([]string, error) {
 	if len(prev.Attempts) == 0 || prev.InputsDigest == in.digest {
 		return nil, nil
-	}
-
-	decide := cfg.inputChange
-	if cfg.inputConsumers != nil {
-		decide = append([]func(InputChange) error{consumersHook(cfg.inputConsumers)}, decide...)
-	}
-
-	if len(decide) == 0 && !cfg.newInputs {
-		return nil, ErrInputsChanged
 	}
 
 	changed, err := changedInputs(prev.Inputs, in.encoded)
@@ -72,20 +58,8 @@ func changedInputsAccepted(prev *State, plan *Plan, in *inputs, cfg config) ([]s
 		return nil, err
 	}
 
-	if cfg.newInputs {
-		return changed, nil
-	}
-
-	change := InputChange{Old: prev.Inputs, New: in.encoded, Changed: changed, State: prev}
-
-	for _, fn := range decide {
-		if err := fn(change); err != nil {
-			if errors.Is(err, ErrInputsChanged) {
-				return nil, err
-			}
-
-			return nil, fmt.Errorf("%w: %w", ErrInputsChanged, err)
-		}
+	if !cfg.newInputs {
+		return nil, inputsChangedError(changed)
 	}
 
 	return changed, nil
@@ -127,7 +101,7 @@ func admitted(prev *State, plan *Plan, cfg config, rollback bool) (*State, error
 	case rollback:
 		// A rollback undoes what the journal says ran, however the latest
 		// attempt ended.
-		return prev, canUndo(prev, plan, cfg.strictUndo)
+		return prev, canUndo(prev, plan)
 	case last.Rollback && last.Outcome != OutcomePassed:
 		return nil, ErrRollbackUnfinished
 	case cfg.force:

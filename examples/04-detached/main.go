@@ -17,7 +17,7 @@
 //	go run . status
 //	go run . run
 //
-// Add -fail node3 to the first run to see a node fail while the node beside
+// Add -fail web3 to the first run to see a host fail while the host beside
 // it finishes; run again without it to resume. Ctrl-C in the runner stops it
 // gracefully, and a second Ctrl-C cancels the running steps. Killing a viewer
 // never affects the run. watch exits as the run it followed did: with a
@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/observers/terminal"
 )
 
@@ -44,7 +45,7 @@ import (
 const usage = `usage: detached <command> [flags]
 
 commands:
-  run      run the upgrade, or resume it
+  run      run the deploy, or resume it
   watch    follow the run from another terminal
   approve  approve the gate the run is waiting at
   stop     stop the run (-cancel to cancel its running steps)
@@ -75,7 +76,7 @@ func main() {
 
 func flags(name string) (*flag.FlagSet, *string) {
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
-	journal := fs.String("journal", "upgrade.jsonl", "the run's journal file")
+	journal := fs.String("journal", "deploy.jsonl", "the run's journal file")
 
 	return fs, journal
 }
@@ -84,8 +85,8 @@ func flags(name string) (*flag.FlagSet, *string) {
 // attempt that didn't pass, it resumes: what finished is not done again.
 func run(args []string) error {
 	fs, journal := flags("run")
-	state := fs.String("state", ".detached-state", "directory for the mock upgrade's marker files")
-	fail := fs.String("fail", "", "a node whose packages fail to install, such as node3")
+	state := fs.String("state", ".detached-state", "directory for the mock deploy's marker files")
+	fail := fs.String("fail", "", "a host whose packages fail to install, such as web3")
 	_ = fs.Parse(args)
 
 	if err := os.MkdirAll(*state, 0o700); err != nil {
@@ -125,7 +126,7 @@ func run(args []string) error {
 		}
 	}()
 
-	release := pipeline.HandleSignals(stopper, pipeline.SignalOptions{OnSignal: func(s os.Signal) {
+	release := cli.HandleSignals(stopper, cli.SignalOptions{IgnorePipe: true, OnSignal: func(s os.Signal) {
 		if s == syscall.SIGHUP {
 			return
 		}
@@ -159,7 +160,7 @@ func run(args []string) error {
 		pipeline.WithObservers(view), pipeline.WithStopper(stopper), pipeline.WithRunData(map[string]string{"operator": who()}))
 
 	if errors.Is(err, pipeline.ErrAlreadyComplete) {
-		return fmt.Errorf("%s holds a finished upgrade; remove it and %s to start again", *journal, *state)
+		return fmt.Errorf("%s holds a finished deploy; remove it and %s to start again", *journal, *state)
 	}
 
 	return err
@@ -263,7 +264,7 @@ func waitingGate(journal string) (string, error) {
 		return "", err
 	}
 
-	waiting := st.WaitingGates()
+	waiting := st.Next().Gates
 
 	switch len(waiting) {
 	case 0:
@@ -313,7 +314,7 @@ func status(args []string) error {
 		return err
 	}
 
-	fmt.Print(pipeline.DescribeState(st))
+	fmt.Print(cli.DescribeState(st))
 
 	return nil
 }

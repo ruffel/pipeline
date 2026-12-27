@@ -1,6 +1,6 @@
 // Package standing is the reference's "A step left standing": a wrapper that
 // keeps an Ensure or Effect step from running once a later step has started,
-// and records it as done with its earlier work left standing. The node is a
+// and records it as done with its earlier work left standing. The host is a
 // stub; the code the reference shows is real.
 package standing
 
@@ -10,6 +10,10 @@ import (
 
 	"github.com/ruffel/pipeline"
 )
+
+// standingSince is the attempt a step was first left standing in. It has no
+// Step, so each step that stands has its own.
+var standingSince = pipeline.Record[int]{Key: "standing-since"}
 
 // standing wraps inner so that, once stands says so, it does not run. Its
 // Check says why, records the attempt it first stood in, and finds the work
@@ -25,7 +29,7 @@ func standing(inner pipeline.Step, stands func(sc *pipeline.StepContext) (why st
 	stand := func(sc *pipeline.StepContext, why string) error {
 		sc.Info("left standing: " + why)
 
-		_, err := sc.RecordOnce("standing-since", sc.Attempt())
+		_, err := standingSince.StoreOnce(sc, sc.Attempt())
 
 		return err
 	}
@@ -63,60 +67,61 @@ func standing(inner pipeline.Step, stands func(sc *pipeline.StepContext) (why st
 // finaliseBegun leaves a step standing once an earlier attempt has reached
 // finalise, which archives the previous version.
 func finaliseBegun(sc *pipeline.StepContext) (string, bool, error) {
-	if sc.Prior("upgrade/finalise").Status == pipeline.StatusNotReached {
+	if sc.Prior("deploy/finalise").Status == pipeline.StatusNotReached {
 		return "", false, nil
 	}
 
-	return "finalise has begun, and the states name the version it archives", true, nil
+	return "finalise has begun, and the settings name the version it archives", true, nil
 }
 
-// newPlan applies the node's states, finalises the upgrade and verifies it.
-// The highstate runs on every attempt until finalise has begun.
-func newPlan(n *node) (*pipeline.Plan, error) {
-	return pipeline.NewPlan("upgrade",
-		pipeline.Ensure("highstate", standing(n.highstate(), finaliseBegun)),
-		pipeline.Effect("finalise", pipeline.StepFunc(n.finalise)),
-		pipeline.Observe("verify", pipeline.StepFunc(n.verify)),
+// newPlan applies the host's settings, finalises the deploy and verifies it.
+// The config step runs on every attempt until finalise has begun.
+func newPlan(h *host) (*pipeline.Plan, error) {
+	return pipeline.NewPlan("deploy",
+		pipeline.Ensure("config", standing(h.config(), finaliseBegun)),
+		pipeline.Effect("finalise", pipeline.StepFunc(h.finalise)),
+		pipeline.Observe("verify", pipeline.StepFunc(h.verify)),
 	)
 }
+
+// archived is the version that finalise archived.
+var archived = pipeline.Record[string]{Step: "deploy/finalise", Key: "archived"}
 
 // archivedBefore leaves a step standing once finalise has recorded the
 // version it archived, in any attempt, a forced one included.
 func archivedBefore(sc *pipeline.StepContext) (string, bool, error) {
-	var version string
-
-	ok, err := sc.Recorded("upgrade/finalise", "archived", &version)
+	version, ok, err := archived.Load(sc)
 	if err != nil || !ok {
 		return "", false, err
 	}
 
-	return "finalise has archived " + version + ", which the states name", true, nil
+	return "finalise has archived " + version + ", which the settings name", true, nil
 }
 
-// node is a stub of the system the plan upgrades. Its states name the
-// previous version, so a highstate fails once finalise has archived it.
-type node struct {
+// host is a stub of the system the plan deploys to. Its settings name the
+// previous version, so the config step fails once finalise has archived it.
+type host struct {
 	archived    bool
-	highstates  int
+	applied     int
 	verifyFails int
 }
 
-// errArchived is what a highstate run after finalise fails with.
-var errArchived = errors.New("the states name the previous version, which is archived")
+// errArchived is what the config step, run after finalise, fails with.
+var errArchived = errors.New("the settings name the previous version, which is archived")
 
-func (n *node) highstate() pipeline.Step {
+func (h *host) config() pipeline.Step {
 	return pipeline.StepFuncs{
 		Run: func(context.Context, *pipeline.StepContext) error {
-			if n.archived {
+			if h.archived {
 				return errArchived
 			}
 
-			n.highstates++
+			h.applied++
 
 			return nil
 		},
 		Check: func(context.Context, *pipeline.StepContext) (bool, error) {
-			if n.archived {
+			if h.archived {
 				return false, errArchived
 			}
 
@@ -125,19 +130,19 @@ func (n *node) highstate() pipeline.Step {
 	}.Step()
 }
 
-func (n *node) finalise(_ context.Context, sc *pipeline.StepContext) error {
-	if err := sc.Record("archived", "v1.4.2"); err != nil {
+func (h *host) finalise(_ context.Context, sc *pipeline.StepContext) error {
+	if err := archived.Store(sc, "v1.4.2"); err != nil {
 		return err
 	}
 
-	n.archived = true
+	h.archived = true
 
 	return nil
 }
 
-func (n *node) verify(context.Context, *pipeline.StepContext) error {
-	if n.verifyFails > 0 {
-		n.verifyFails--
+func (h *host) verify(context.Context, *pipeline.StepContext) error {
+	if h.verifyFails > 0 {
+		h.verifyFails--
 
 		return errors.New("the new version is not serving yet")
 	}

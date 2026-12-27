@@ -1,4 +1,4 @@
-// Command checked is the README's "Steps that check their own work": one
+// Command checked is the guide's "Steps that check their own work": one
 // step type, with a Check, in place of the two functions.
 package main
 
@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 )
 
 func main() {
@@ -29,7 +30,7 @@ func main() {
 	}
 
 	_, err = pipeline.Run(context.Background(), plan, j,
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)))
+		pipeline.WithObservers(plain.New(os.Stdout)))
 	j.Close()
 
 	if err != nil {

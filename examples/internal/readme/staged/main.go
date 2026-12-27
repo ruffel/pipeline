@@ -1,4 +1,4 @@
-// Command staged is the README's "Gates" and "Stopping": the publish tool of
+// Command staged is the guide's "Gates" and "Stopping": the publish tool of
 // "A tool around it" with a gate before it publishes the page, a run command
 // that takes --stop-after, and an approve command.
 package main
@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 )
 
 func newPlan() (*pipeline.Plan, error) {
@@ -40,7 +42,7 @@ func main() {
 	_ = flags.Parse(os.Args[2:])
 
 	ctx := context.Background()
-	view := pipeline.NewPlainObserver(os.Stdout)
+	view := plain.New(os.Stdout)
 
 	switch os.Args[1] {
 	case "rollback":
@@ -102,7 +104,7 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopA
 
 	// Ctrl-C stops the run once its running step finishes.
 	stopper := pipeline.NewStopper()
-	defer pipeline.HandleSignals(stopper, pipeline.SignalOptions{})()
+	defer cli.HandleSignals(stopper, cli.SignalOptions{})()
 
 	opts := []pipeline.Option{pipeline.WithObservers(view), pipeline.WithStopper(stopper)}
 	if stopAfter != "" {
@@ -114,7 +116,7 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopA
 	switch {
 	case err == nil:
 		return nil
-	case pipeline.StoppedAfter(res, err): // not Ctrl-C, another process, or a gate's timeout
+	case res.StoppedAfter(): // not Ctrl-C, another process, or a gate's timeout
 		fmt.Println("stopped, and nothing failed: run again to carry on")
 
 		return nil
@@ -163,7 +165,7 @@ func status() error {
 		return err
 	}
 
-	fmt.Print(pipeline.DescribeState(st)) // "nothing has run yet" for an empty journal
+	fmt.Print(cli.DescribeState(st)) // "nothing has run yet" for an empty journal
 
 	return nil
 }
@@ -179,7 +181,7 @@ func approve(ctx context.Context, gate string) error {
 			return err
 		}
 
-		waiting := st.WaitingGates()
+		waiting := st.Next().Gates
 
 		switch len(waiting) {
 		case 0:

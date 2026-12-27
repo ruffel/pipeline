@@ -1,5 +1,5 @@
-// Command first is the README's "A first pipeline": a plan, two steps and a
-// run. The README shows this file whole, so a change to one needs the other.
+// Command first is the guide's "A first pipeline": a plan, two steps and a
+// run. The guide shows this file whole, so a change to one needs the other.
 package main
 
 import (
@@ -8,12 +8,13 @@ import (
 	"os"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 )
 
 func main() {
 	plan, err := pipeline.NewPlan("publish",
-		pipeline.EffectFunc("style.css", style),
-		pipeline.EffectFunc("index.html", index),
+		pipeline.Effect("style.css", pipeline.StepFunc(style)),
+		pipeline.Effect("index.html", pipeline.StepFunc(index)),
 	)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -21,7 +22,7 @@ func main() {
 	}
 
 	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(),
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)))
+		pipeline.WithObservers(plain.New(os.Stdout)))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

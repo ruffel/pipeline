@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ruffel/invoke"
 	"github.com/ruffel/pipeline"
 )
 
@@ -53,11 +52,11 @@ func TestClassify_AStepsErrorGetsItsClass(t *testing.T) {
 	st, runErr := classifyRun(t, &fleet{migrateErr: classifyRefused("10.0.0.7:5432")})
 
 	info := st.Element("deploy/migrate").Error
-	if info == nil || info.Code != "NODE_UNREACHABLE" {
-		t.Fatalf("the migrate step's error is %+v, not NODE_UNREACHABLE", info)
+	if info == nil || info.Code != "HOST_UNREACHABLE" {
+		t.Fatalf("the migrate step's error is %+v, not HOST_UNREACHABLE", info)
 	}
 
-	var d nodeDetails
+	var d hostDetails
 	if err := info.Details.Decode(&d); err != nil || d.Addr != "10.0.0.7:5432" || d.Hint == "" {
 		t.Errorf("the details are %s (%v), not the address and a hint", info.Details, err)
 	}
@@ -71,7 +70,7 @@ func TestClassify_AStepsErrorGetsItsClass(t *testing.T) {
 func TestClassify_ABrokenSessionIsATransportFailure(t *testing.T) {
 	t.Parallel()
 
-	err := &invoke.TransportError{Op: "session", Err: errors.New("ssh: handshake failed")}
+	err := &sessionError{op: "session", err: errors.New("ssh: handshake failed")}
 
 	st, _ := classifyRun(t, &fleet{migrateErr: err})
 
@@ -113,11 +112,11 @@ func TestClassify_FailedItemsGetTheirClass(t *testing.T) {
 		t.Errorf("web1 is %s, not passed", items["web1"].Status)
 	}
 
-	if info := items["web2"].Error; info == nil || info.Code != "NODE_UNREACHABLE" {
-		t.Errorf("web2's error is %+v, not NODE_UNREACHABLE", info)
+	if info := items["web2"].Error; info == nil || info.Code != "HOST_UNREACHABLE" {
+		t.Errorf("web2's error is %+v, not HOST_UNREACHABLE", info)
 	}
 
-	if got := st.Element("deploy/restart").Error.Code; got != "NODE_UNREACHABLE" {
+	if got := st.Element("deploy/restart").Error.Code; got != "HOST_UNREACHABLE" {
 		t.Errorf("the step's code is %q, not web2's", got)
 	}
 }
@@ -147,12 +146,12 @@ func TestClassify_AnUndosErrorGetsItsClass(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if info := st.Element("deploy/migrate").UndoError; info == nil || info.Code != "NODE_UNREACHABLE" {
-		t.Errorf("the Undo's error is %+v, not NODE_UNREACHABLE", info)
+	if info := st.Element("deploy/migrate").UndoError; info == nil || info.Code != "HOST_UNREACHABLE" {
+		t.Errorf("the Undo's error is %+v, not HOST_UNREACHABLE", info)
 	}
 }
 
-// The step's own Timeout is recorded as a timeout, not as a node that can't
+// The step's own Timeout is recorded as a timeout, not as a host that can't
 // be reached, though the step returns context.DeadlineExceeded.
 func TestClassify_TheStepsOwnTimeoutIsNotClassified(t *testing.T) {
 	t.Parallel()

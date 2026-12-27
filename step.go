@@ -1,6 +1,10 @@
 package pipeline
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"reflect"
+)
 
 // Step is the work of one element of a plan.
 //
@@ -36,12 +40,18 @@ type Step interface {
 // finds something Run should not be let loose on, such as work half done by
 // other means, it returns an error. The step then fails with nothing
 // changed.
+//
+// [NewPlan] refuses an Effect or Ensure step with a Check of another signature,
+// as nothing would call it.
 type Checker interface {
 	Check(ctx context.Context, s *StepContext) (bool, error)
 }
 
 // Undoer is implemented by steps whose work can be reversed. Undo must be
 // idempotent, and must cope with a Run that was interrupted part-way.
+//
+// [NewPlan] refuses an Effect or Ensure step with an Undo of another signature,
+// as nothing would call it.
 type Undoer interface {
 	Undo(ctx context.Context, s *StepContext) error
 }
@@ -72,13 +82,19 @@ type StepFuncs struct {
 }
 
 // Step returns the step that f describes. It implements [Checker] only if
-// f.Check is set, and [Undoer] only if f.Undo is set, so [Describe], a run
+// f.Check is set, and [Undoer] only if f.Undo is set, so cli.Describe, a run
 // and a rollback see exactly the functions given.
 //
 // A step whose Run is nil is refused by [NewPlan], with the element's path,
 // rather than failing when it runs.
 func (f StepFuncs) Step() Step {
-	base := funcStep{f}
+	return f.step("")
+}
+
+// step is Step, for a step that wraps one with a method that nothing would
+// call: see uncalled.
+func (f StepFuncs) step(uncalled string) Step {
+	base := funcStep{f, uncalled}
 
 	switch {
 	case f.Check != nil && f.Undo != nil:
@@ -90,27 +106,6 @@ func (f StepFuncs) Step() Step {
 	default:
 		return base
 	}
-}
-
-// Wrap returns a step whose Run is run, called with inner's Run as next. It
-// is for a step that adds something around another, such as logging, a
-// metric or a lock, and decides when, and whether, to call next.
-//
-// The step has a Check if and only if inner has one, and an Undo if and only
-// if inner has one, and they are inner's own: run wraps Run alone. That keeps
-// what the plan finds on the step the same as if inner had been given to it,
-// which a wrapper type of your own does only if it forwards both methods.
-// [WrapWith] wraps Check and Undo as well.
-//
-// A nil inner or a nil run is refused by [NewPlan], and so is a wrapper
-// around a step that NewPlan would refuse, such as a [StepFuncs] with no Run.
-func Wrap(inner Step, run func(ctx context.Context, s *StepContext, next StepFunc) error) Step {
-	if run == nil {
-		// Unlike a hook, run is required: a step with no Run is refused.
-		return wrap(inner, StepHooks{}, false)
-	}
-
-	return WrapWith(inner, StepHooks{Run: run})
 }
 
 // StepHooks are the functions [WrapWith] puts around a step's Run, Check and
@@ -130,26 +125,20 @@ type StepHooks struct {
 }
 
 // WrapWith returns a step that calls h's hooks around inner's Run, Check and
-// Undo, as [Wrap] does around Run alone. It is for a wrapper that needs more
-// than Run, such as one that explains an error from Check, or logs around
-// Undo.
+// Undo. It is for a step that adds something around another, such as logging,
+// a metric or a lock, or that explains an error from Check.
 //
 // The step has a Check if and only if inner has one, and an Undo if and only
 // if inner has one: WrapWith never adds a method or takes one away, so the
-// plan, [Describe] and a rollback find on it what they would find on inner.
-// A hook for a method inner hasn't got is never called. One StepHooks can so
-// wrap every step of a plan, whatever each has; [Describe] shows what that
+// plan, cli.Describe and a rollback find on it what they would find on inner.
+// A wrapper type of your own does that only if it forwards both methods. A
+// hook for a method inner hasn't got is never called. One StepHooks can so
+// wrap every step of a plan, whatever each has; cli.Describe shows what that
 // is.
 //
 // A nil inner is refused by [NewPlan], and so is a wrapper around a step that
 // NewPlan would refuse, such as a [StepFuncs] with no Run.
 func WrapWith(inner Step, h StepHooks) Step {
-	return wrap(inner, h, true)
-}
-
-// wrap is [WrapWith], and [Wrap] when canRun is false: a step whose Run is
-// unset, which NewPlan refuses.
-func wrap(inner Step, h StepHooks, canRun bool) Step {
 	if isNilValue(inner) {
 		return nil
 	}
@@ -158,11 +147,7 @@ func wrap(inner Step, h StepHooks, canRun bool) Step {
 
 	// A wrapper around a step that can't run can't run either: leaving its
 	// Run unset has NewPlan refuse it, through any number of wrappers.
-	if v, ok := inner.(validator); ok && v.invalid() != "" {
-		canRun = false
-	}
-
-	if canRun {
+	if v, ok := inner.(validator); !ok || v.invalid() == "" {
 		f.Run = inner.Run
 
 		if h.Run != nil {
@@ -192,7 +177,52 @@ func wrap(inner Step, h StepHooks, canRun bool) Step {
 		}
 	}
 
-	return f.Step()
+	return f.step(uncalled(inner))
+}
+
+// uncalled returns what is wrong with a step that has a Check or an Undo that
+// is not [Checker]'s or [Undoer]'s, or "" if nothing is. Such a step compiles,
+// but nothing would ever call the method.
+//
+// The names are given to reflect as constants: with any other, the linker has
+// to keep every exported method of the whole program.
+func uncalled(step Step) string {
+	if f, ok := step.(interface{ uncalledInner() string }); ok {
+		return f.uncalledInner()
+	}
+
+	v := reflect.ValueOf(step)
+	ptr := reflect.PointerTo(v.Type())
+
+	if _, ok := step.(Checker); !ok {
+		if m := v.MethodByName("Check"); m.IsValid() {
+			return otherSignature("Check", m.Type(), reflect.TypeFor[func(context.Context, *StepContext) (bool, error)]())
+		}
+
+		if _, ok := ptr.MethodByName("Check"); ok {
+			return pointerMethod("Check", v.Type())
+		}
+	}
+
+	if _, ok := step.(Undoer); !ok {
+		if m := v.MethodByName("Undo"); m.IsValid() {
+			return otherSignature("Undo", m.Type(), reflect.TypeFor[func(context.Context, *StepContext) error]())
+		}
+
+		if _, ok := ptr.MethodByName("Undo"); ok {
+			return pointerMethod("Undo", v.Type())
+		}
+	}
+
+	return ""
+}
+
+func otherSignature(name string, got, want reflect.Type) string {
+	return fmt.Sprintf("nothing would call the step's %s, which is a %s: make it a %s, or give it another name", name, got, want)
+}
+
+func pointerMethod(name string, t reflect.Type) string {
+	return fmt.Sprintf("nothing would call the step's %s, which only a *%s has: give the step as a pointer", name, t)
 }
 
 // validator is implemented by steps that can tell, when the plan is built,
@@ -204,7 +234,12 @@ type validator interface {
 
 // funcStep is a [StepFuncs] step with neither Check nor Undo. The others
 // embed it for its Run.
-type funcStep struct{ f StepFuncs }
+type funcStep struct {
+	f StepFuncs
+	// uncalled is what is wrong with the step this one wraps, if it has a
+	// method that nothing would call.
+	uncalled string
+}
 
 func (s funcStep) Run(ctx context.Context, sc *StepContext) error {
 	return s.f.Run(ctx, sc)
@@ -217,6 +252,8 @@ func (s funcStep) invalid() string {
 
 	return ""
 }
+
+func (s funcStep) uncalledInner() string { return s.uncalled }
 
 // funcCheckStep is a [StepFuncs] step with a Check.
 type funcCheckStep struct{ funcStep }

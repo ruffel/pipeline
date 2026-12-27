@@ -20,15 +20,21 @@ as a module of its own, and the examples together as a third.
 | `examples/`          | Programs people copy, a module of their own, linted like the core  |
 | `testdata/`          | Journals written by earlier releases, which the tests read back    |
 
-The documentation has five parts, each with its own job:
+The documentation has these parts, each with its own job:
 
-- **README.md** teaches: a tutorial, then a tour of the features.
-- **docs/reference.md** has the rules in full.
+- **README.md** says what pipeline is, and gets a newcomer running with two
+  quickstarts. Keep it short: what else there is to say goes in the others.
+- **docs/guide.md** teaches: a tutorial, then a tour of the features.
+- **docs/recipes.md** has steps and wrappers to copy.
+- **docs/reference.md** has the rules in full, and **docs/model.md** has them
+  as tables.
+- **docs/stability.md** says what a release may change.
 - **DESIGN.md** says why it works the way it does, and what it leaves out.
 - **JOURNAL.md** documents the event format for readers outside Go.
   `journal_doc_test.go` fails if it misses an event kind or field.
 - **UPGRADING.md** says what each release changes for a tool built on the
-  one before.
+  one before. Notes for v0.11.0 and earlier are in
+  docs/upgrading-archive.md.
 
 ## Workflow
 
@@ -44,21 +50,26 @@ just example 1             # run an example by its number
 
 ## Changing behaviour
 
-- **Say it where people read it.** Update the godoc, and README.md or
-  docs/reference.md where they cover the behaviour.
+- **Say it where people read it.** Update the godoc, and docs/guide.md or
+  docs/reference.md where they cover the behaviour. Godoc says what a thing
+  does and when to use it. The reasoning, and the rules for rare cases, go in
+  docs/reference.md.
+- **Keep to two running cases** in examples: deploying a service, and
+  importing data. A recipe about something else may use its own words.
 - **Note what a tool has to act on.** A change that a working tool has to
   act on, such as a run that now fails where it passed, gets a note in
   UPGRADING.md under the release it ships in.
 - **Keep the journal readable.** Every release reads journals written by
-  every earlier one. A new event kind or field that only informs viewers
+  v0.11.0 and every one since; `testdata/v0.11.0` has some, and the program
+  that wrote them. A new event kind or field that only informs viewers
   keeps the schema version. One that changes what replay computes needs a
   new one, so that older programs refuse the journal instead of misreading
   it: see `SchemaVersion`. Either way, add it to JOURNAL.md.
 - **Keep the examples working.** They are what people copy, so CI lints them
   with the same rules as the core.
-- **Change the README's code and its compiled copy together.** Every Go
-  block in README.md is compiled from `examples/internal/readme`, and
-  `readme_doc_test.go` fails when a block is not found there as written.
+- **Change a document's code and its compiled copy together.** Every Go
+  block in README.md and docs/ is compiled from `examples/internal/readme`,
+  and `doc_code_test.go` fails when a block is not found there as written.
 
 ### observers/terminal and a core change
 
@@ -83,11 +94,10 @@ a released core with `just terminal-require vX.Y.Z`.
     tool has to act on, such as a fix that changes what a tool sees. It
     needs a note in UPGRADING.md.
     The API Compatibility check lists what a pull request changes in each
-    module's exported API in its job summary. From v1.0.0 an incompatible
-    change fails it: keep the old API working beside the new, or make the
-    change under a new major version's module path, such as `/v2`. So a
-    `!` marks only the changes the README's Stability section allows in a
-    minor release.
+    module's exported API in its job summary. At v0 it only reports. Once
+    the latest release is v1 or later an incompatible change fails it: keep
+    the old API working beside the new, or make the change under a new major
+    version's module path, such as `/v2`.
 - Add tests for behaviour changes; event-sequence assertions preferred.
 - The title is the changelog entry. A workflow labels each pull request
   from its title (`.github/pr-label.sh`), and the labels decide its section

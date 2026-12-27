@@ -7,10 +7,20 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// whileLive says what comes next as it stood while the attempt's runner still
+// held the journal: a state replayed from events is never live.
+func whileLive(st *pipeline.State) pipeline.Next {
+	live := *st
+	live.Live = true
+
+	return live.Next()
+}
 
 func TestNodeSpec_Element(t *testing.T) {
 	t.Parallel()
@@ -22,7 +32,7 @@ func TestNodeSpec_Element(t *testing.T) {
 			pipeline.Group("notify",
 				pipeline.Effect("email", ok()),
 			).OnFailure(pipeline.Effect("page", ok())),
-		).RecoverOnFailure(pipeline.Effect("restore", ok())),
+		).OnFailure(pipeline.Effect("restore", ok())),
 	).Spec()
 
 	for _, path := range []string{
@@ -60,7 +70,7 @@ func TestNodeSpec_Element(t *testing.T) {
 func TestWaitingGates_NoneWhenNothingWaits(t *testing.T) {
 	t.Parallel()
 
-	assert.Empty(t, newStateWithoutAttempts(t).WaitingGates())
+	assert.Empty(t, whileLive(newStateWithoutAttempts(t)).Gates)
 
 	j := pipeline.MemoryJournal()
 	_, err := pipeline.Run(context.Background(), namedPlan(t, "p",
@@ -71,7 +81,7 @@ func TestWaitingGates_NoneWhenNothingWaits(t *testing.T) {
 
 	st, err := j.State()
 	require.NoError(t, err)
-	assert.Empty(t, st.WaitingGates(), "the gate was released")
+	assert.Empty(t, whileLive(st).Gates, "the gate was released")
 }
 
 func newStateWithoutAttempts(t *testing.T) *pipeline.State {
@@ -99,7 +109,7 @@ func TestWaitingGates_OneGateACrashLeftWaiting(t *testing.T) {
 	st, err := crash.Journal.State()
 	require.NoError(t, err)
 
-	gates := st.WaitingGates()
+	gates := whileLive(st).Gates
 	require.Len(t, gates, 1)
 	assert.Equal(t, "upgrade/approve", gates[0].Path)
 	assert.Equal(t, "Upgrade?", gates[0].Prompt)
@@ -115,7 +125,7 @@ func TestWaitingGates_OneGateACrashLeftWaiting(t *testing.T) {
 
 	st, err = crash.Journal.State()
 	require.NoError(t, err)
-	assert.Empty(t, st.WaitingGates())
+	assert.Empty(t, whileLive(st).Gates)
 }
 
 func TestWaitingGates_SeveralInAParallelGroup(t *testing.T) {
@@ -170,7 +180,7 @@ func TestWaitingGates_SeveralInAParallelGroup(t *testing.T) {
 	st, err := crash.Journal.State()
 	require.NoError(t, err)
 
-	gates := st.WaitingGates()
+	gates := whileLive(st).Gates
 	require.Len(t, gates, 2)
 	assert.Equal(t, "roll/approvals/east", gates[0].Path, "in plan order")
 	assert.Equal(t, "roll/approvals/west", gates[1].Path)
@@ -194,7 +204,7 @@ func TestWaitingGates_NotAGateAnEarlierAttemptLeftWaiting(t *testing.T) {
 		started("r1", "upgrade/approve"),
 		pipeline.Event{Kind: pipeline.EventGateWaiting, Run: "r1", Path: "upgrade/approve"},
 	)
-	require.Len(t, st.WaitingGates(), 1)
+	require.Len(t, whileLive(st).Gates, 1)
 
 	// A second attempt that has not reached the gate yet is not waiting at
 	// it.
@@ -204,7 +214,7 @@ func TestWaitingGates_NotAGateAnEarlierAttemptLeftWaiting(t *testing.T) {
 		pipeline.Event{Kind: pipeline.EventGateWaiting, Run: "r1", Path: "upgrade/approve"},
 		pipeline.Event{Kind: pipeline.EventRunStarted, Run: "r2", Attempt: 2, Path: "upgrade", Plan: &spec},
 	)
-	assert.Empty(t, st.WaitingGates())
+	assert.Empty(t, whileLive(st).Gates)
 }
 
 func TestAttemptState_InFlight(t *testing.T) {
@@ -232,8 +242,8 @@ passed       ├── a
 started      ├── b
 not-reached  └── c
 
-next: run resumes it, or rollback undoes it
-`, pipeline.DescribeState(st))
+next: run resumes it; rollback is refused: p/b, p/a have no Undo, and give no reason
+`, cli.DescribeState(st))
 
 	// The resume finishes everything, and the attempt that crashed still
 	// says what it was in the middle of.
@@ -247,7 +257,7 @@ next: run resumes it, or rollback undoes it
 	require.Len(t, st.Attempts, 2)
 	assert.Equal(t, []string{"p/b"}, st.Attempts[0].InFlight)
 	assert.Empty(t, st.Attempts[1].InFlight)
-	assert.Contains(t, pipeline.DescribeState(st), "attempt 1  run       interrupted during p/b\nattempt 2  run       passed\n")
+	assert.Contains(t, cli.DescribeState(st), "attempt 1  run       interrupted during p/b\nattempt 2  run       passed\n")
 }
 
 func TestAttemptState_InFlightOfARollback(t *testing.T) {
@@ -271,7 +281,7 @@ func TestAttemptState_InFlightOfARollback(t *testing.T) {
 	assert.Empty(t, st.Attempts[0].InFlight, "the run finished")
 	assert.True(t, st.Attempts[1].Rollback)
 	assert.Equal(t, []string{"p/b"}, st.Attempts[1].InFlight, "the undo that was under way")
-	assert.Contains(t, pipeline.DescribeState(st), "attempt 2  rollback  interrupted during p/b\n")
+	assert.Contains(t, cli.DescribeState(st), "attempt 2  rollback  interrupted during p/b\n")
 }
 
 func TestAttemptState_InFlightInStartOrder(t *testing.T) {
@@ -287,9 +297,72 @@ func TestAttemptState_InFlightInStartOrder(t *testing.T) {
 		started("r0", "p/g/d"),
 	)
 	assert.Equal(t, []string{"p/g/c", "p/g/b"}, st.Attempts[0].InFlight)
-	assert.Contains(t, pipeline.DescribeState(st), "attempt 1  run       interrupted during p/g/c, p/g/b\n")
+	assert.Contains(t, cli.DescribeState(st), "attempt 1  run       interrupted during p/g/c, p/g/b\n")
 
 	// While its process holds the journal, it is running, not interrupted.
 	st.Live = true
-	assert.Contains(t, pipeline.DescribeState(st), "attempt 1  run       running\n")
+	assert.Contains(t, cli.DescribeState(st), "attempt 1  run       running\n")
+}
+
+// shownStep is a step for the status tests: its Run fails with runErr, and
+// records warn as a warning, and its Undo fails with undoErr.
+type shownStep struct {
+	runErr, undoErr error
+	warn            string
+}
+
+func (s shownStep) Run(_ context.Context, sc *pipeline.StepContext) error {
+	if s.warn != "" {
+		if err := sc.RecordWarning(s.warn); err != nil {
+			return err
+		}
+	}
+
+	return s.runErr
+}
+
+func (s shownStep) Undo(context.Context, *pipeline.StepContext) error { return s.undoErr }
+
+// doneStep is a step whose Check finds its work already done, or fails with
+// checkErr, so its Run is never called.
+type doneStep struct{ checkErr error }
+
+func (doneStep) Run(context.Context, *pipeline.StepContext) error { return nil }
+
+func (s doneStep) Check(context.Context, *pipeline.StepContext) (bool, error) {
+	return s.checkErr == nil, s.checkErr
+}
+
+func (doneStep) Undo(context.Context, *pipeline.StepContext) error { return nil }
+
+// shownState runs plan on a memory journal once for each entry of runs,
+// which says whether the attempt rolls back, and returns the journal's state.
+func shownState(t *testing.T, plan func(attempt int) *pipeline.Plan, attempts ...func(*pipeline.Plan, *pipeline.Journal)) *pipeline.State {
+	t.Helper()
+
+	j := pipeline.MemoryJournal()
+
+	for i, a := range attempts {
+		a(plan(i+1), j)
+	}
+
+	st, err := j.State()
+	require.NoError(t, err)
+
+	return st
+}
+
+func runIt(opts ...pipeline.Option) func(*pipeline.Plan, *pipeline.Journal) {
+	return func(p *pipeline.Plan, j *pipeline.Journal) {
+		_, _ = pipeline.Run(context.Background(), p, j, opts...)
+	}
+}
+
+func namedPlan(t *testing.T, name string, elems ...pipeline.Element) *pipeline.Plan {
+	t.Helper()
+
+	p, err := pipeline.NewPlan(name, elems...)
+	require.NoError(t, err)
+
+	return p
 }

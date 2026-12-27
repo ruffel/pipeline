@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/pipelinetest"
 )
 
@@ -30,7 +31,7 @@ func ExampleRan() {
 	restore := pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		var archive string
 
-		found, err := sc.Recorded("upgrade/backup", "archive", &archive)
+		found, err := getValue(sc, "upgrade/backup", "archive", &archive)
 		if err != nil {
 			return err
 		}
@@ -76,7 +77,7 @@ func ExamplePlay() {
 	attempts := pipeline.SplitAttempts(events)
 	fmt.Println(len(attempts), "attempts")
 
-	pipelinetest.Play(t, attempts[1], pipeline.NewPlainObserver(os.Stdout))
+	pipelinetest.Play(t, attempts[1], plain.New(os.Stdout))
 	// Output:
 	// 2 attempts
 	// ▶ deploy

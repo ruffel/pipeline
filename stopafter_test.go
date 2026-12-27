@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -84,7 +85,7 @@ func TestStopAfter_AStepStopsTheRunAndAResumeCarriesOn(t *testing.T) {
 			assert.Equal(t, pipeline.ErrStopped, first.err, "nothing failed, so the stop is the whole error")
 			require.NotNil(t, first.res)
 			assert.Equal(t, pipeline.OutcomeStopped, first.res.Outcome)
-			assert.True(t, pipeline.StoppedCleanly(first.res, first.err))
+			assert.True(t, first.res.StoppedCleanly())
 			assert.Equal(t, []string{
 				"group.started p/g",
 				"step.started p/g/a",
@@ -96,9 +97,9 @@ func TestStopAfter_AStepStopsTheRunAndAResumeCarriesOn(t *testing.T) {
 
 			st := state(t, j)
 			assert.Equal(t, &pipeline.StopRequest{Mode: pipeline.StopGraceful, By: "stop-after", Who: "p/g/a"}, st.Attempts[0].Stop)
-			assert.True(t, st.Unfinished())
+			assert.Equal(t, pipeline.SituationResume, st.Next().Situation)
 			assert.Equal(t, pipeline.StatusNotReached, st.Element("p/g/b").Status)
-			assert.Contains(t, pipeline.DescribeState(st), "asked to stop after p/g/a")
+			assert.Contains(t, cli.DescribeState(st), "asked to stop after p/g/a")
 
 			// A resume without the option does the rest.
 			second := resumeOn(t, j, plan)
@@ -142,7 +143,7 @@ func TestStopAfter_ANestedGroupFinishesFirst(t *testing.T) {
 	out := runPlan(t, t.Context(), plan, pipeline.WithStopAfter("dc1/node1"))
 
 	assert.Equal(t, pipeline.ErrStopped, out.err)
-	assert.True(t, pipeline.StoppedCleanly(out.res, out.err))
+	assert.True(t, out.res.StoppedCleanly())
 	assert.Equal(t, []string{
 		"group.started p/dc1",
 		"group.started p/dc1/node1",
@@ -202,13 +203,13 @@ func TestStopAfter_SkippedCounts(t *testing.T) {
 			j := pipeline.MemoryJournal()
 
 			first := resumeOn(t, j, plan, pipeline.WithStopAfter(tt.path))
-			require.True(t, pipeline.StoppedCleanly(first.res, first.err), "%v", first.err)
+			require.True(t, first.res.StoppedCleanly(), "%v", first.err)
 
 			c.reset()
 
 			again := resumeOn(t, j, plan, pipeline.WithStopAfter(tt.path))
 
-			require.True(t, pipeline.StoppedCleanly(again.res, again.err), "%v", again.err)
+			require.True(t, again.res.StoppedCleanly(), "%v", again.err)
 			assert.Equal(t, tt.want, stopAfterTrace(again.events)[len(stopAfterTrace(again.events))-2:])
 			assert.Equal(t, 0, c.get("a")+c.get("b")+c.get("d"), "nothing ran again, or past the element")
 			assert.Equal(t, pipeline.StatusNotReached, state(t, j).Element("p/d").Status)
@@ -225,7 +226,7 @@ func TestStopAfter_AnElementItsGroupSkipped(t *testing.T) {
 
 	plan := mustPlan(t,
 		pipeline.Group("g",
-			pipeline.EffectFunc("a", func(context.Context, *pipeline.StepContext) error { return pipeline.ErrSkipGroup }),
+			pipeline.Effect("a", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return pipeline.ErrSkipGroup })),
 			pipeline.Effect("b", counted(&c, "b", nil)),
 		),
 		pipeline.Effect("c", counted(&c, "c", nil)),
@@ -233,7 +234,7 @@ func TestStopAfter_AnElementItsGroupSkipped(t *testing.T) {
 
 	out := runPlan(t, t.Context(), plan, pipeline.WithStopAfter("g/b"))
 
-	assert.True(t, pipeline.StoppedCleanly(out.res, out.err), "%v", out.err)
+	assert.True(t, out.res.StoppedCleanly(), "%v", out.err)
 	assert.Equal(t, []string{
 		"group.started p/g",
 		"step.started p/g/a",
@@ -342,7 +343,7 @@ func TestStopAfter_StartsNoSiblingInAParallelGroup(t *testing.T) {
 
 	out := runPlan(t, t.Context(), plan, pipeline.WithStopAfter("par/a"))
 
-	assert.True(t, pipeline.StoppedCleanly(out.res, out.err), "%v", out.err)
+	assert.True(t, out.res.StoppedCleanly(), "%v", out.err)
 	assert.Equal(t, []string{
 		"group.started p/par",
 		"step.started p/par/a",
@@ -377,7 +378,7 @@ func TestStopAfter_ARunningSiblingFinishes(t *testing.T) {
 	out := runPlan(t, t.Context(), plan, pipeline.WithStopAfter("par/a"), pipeline.WithObservers(seen))
 
 	assert.Equal(t, pipeline.ErrStopped, out.err)
-	assert.True(t, pipeline.StoppedCleanly(out.res, out.err))
+	assert.True(t, out.res.StoppedCleanly())
 	assert.Equal(t, 1, c.get("x"), "x was running, and finished")
 	assert.Equal(t, 0, c.get("y"), "y would have started after the element finished")
 	assert.Equal(t, pipeline.StatusPassed, out.state.Element("p/par/node/x").Status)
@@ -413,7 +414,7 @@ func TestStopAfter_ASiblingThatFailsIsNoCleanStop(t *testing.T) {
 	require.ErrorIs(t, out.err, pipeline.ErrStopped)
 	require.ErrorContains(t, out.err, "p/par/node/x: boom")
 	assert.Equal(t, pipeline.OutcomeStopped, out.res.Outcome)
-	assert.False(t, pipeline.StoppedCleanly(out.res, out.err))
+	assert.False(t, out.res.StoppedCleanly())
 	assert.Equal(t, 0, c.get("y"))
 }
 
@@ -434,7 +435,7 @@ func TestStopAfter_ADrainingGroupFinishesFirst(t *testing.T) {
 
 	out := runPlan(t, t.Context(), plan, pipeline.WithStopAfter("node/stop"))
 
-	assert.True(t, pipeline.StoppedCleanly(out.res, out.err), "%v", out.err)
+	assert.True(t, out.res.StoppedCleanly(), "%v", out.err)
 	assert.Equal(t, 1, c.get("start"), "the group runs to its end")
 	assert.Equal(t, 0, c.get("next"))
 	assert.Equal(t, pipeline.StatusPassed, out.state.Element("p/node").Status)
@@ -443,7 +444,7 @@ func TestStopAfter_ADrainingGroupFinishesFirst(t *testing.T) {
 func TestStopAfter_ChangesNothingUnlessTheElementPasses(t *testing.T) {
 	t.Parallel()
 
-	skipRun := pipeline.EffectFunc("a", func(context.Context, *pipeline.StepContext) error { return pipeline.ErrSkipRun })
+	skipRun := pipeline.Effect("a", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return pipeline.ErrSkipRun }))
 
 	tests := []struct {
 		name    string
@@ -485,7 +486,7 @@ func TestStopAfter_ChangesNothingUnlessTheElementPasses(t *testing.T) {
 
 			assert.Equal(t, tt.outcome, out.res.Outcome)
 			require.NotErrorIs(t, out.err, pipeline.ErrStopped)
-			assert.False(t, pipeline.StoppedCleanly(out.res, out.err))
+			assert.False(t, out.res.StoppedCleanly())
 			assert.NotContains(t, stopAfterTrace(out.events), "stop.requested p")
 		})
 	}
@@ -500,7 +501,7 @@ func TestStopAfter_TheLastElementPasses(t *testing.T) {
 
 	require.NoError(t, out.err)
 	assert.Equal(t, pipeline.OutcomePassed, out.res.Outcome)
-	assert.False(t, pipeline.StoppedCleanly(out.res, out.err))
+	assert.False(t, out.res.StoppedCleanly())
 }
 
 // Stopping after every element in turn, and carrying on each time, does
@@ -540,7 +541,7 @@ func TestStopAfter_EveryElementInTurn(t *testing.T) {
 
 	for _, path := range paths[:len(paths)-1] {
 		res, err := pipeline.Run(t.Context(), plan, j, pipeline.WithStopAfter(path))
-		require.True(t, pipeline.StoppedCleanly(res, err), "after %s: %v", path, err)
+		require.True(t, res.StoppedCleanly(), "after %s: %v", path, err)
 
 		st := state(t, j)
 		assert.True(t, st.Element(path).Done || st.Element(path).Status == pipeline.StatusPassed, "after %s", path)
@@ -554,7 +555,7 @@ func TestStopAfter_EveryElementInTurn(t *testing.T) {
 	}
 }
 
-func TestStoppedCleanly(t *testing.T) {
+func TestResult_StoppedCleanly(t *testing.T) {
 	t.Parallel()
 
 	stopper := pipeline.NewStopper()
@@ -585,15 +586,13 @@ func TestStoppedCleanly(t *testing.T) {
 			t.Parallel()
 
 			res, err := pipeline.Run(tt.ctx, tt.plan, pipeline.MemoryJournal(), tt.opts...)
-			assert.Equal(t, tt.want, pipeline.StoppedCleanly(res, err), "%v", err)
+			assert.Equal(t, tt.want, res.StoppedCleanly(), "%v", err)
 		})
 	}
 
-	// What Run never returns, and what was not returned as it was.
-	assert.False(t, pipeline.StoppedCleanly(nil, pipeline.ErrStopped), "no attempt")
-	assert.False(t, pipeline.StoppedCleanly(&pipeline.Result{Outcome: pipeline.OutcomeStopped}, nil))
-	assert.False(t, pipeline.StoppedCleanly(&pipeline.Result{Outcome: pipeline.OutcomeStopped},
-		errors.Join(pipeline.ErrStopped, &pipeline.StepError{Path: "p/a", Err: errors.New("boom")})))
-	assert.True(t, pipeline.StoppedCleanly(&pipeline.Result{Outcome: pipeline.OutcomeStopped},
-		errors.Join(pipeline.ErrStopped, pipeline.ErrStopped)))
+	// Run returns no Result when it refuses to start.
+	var refused *pipeline.Result
+
+	assert.False(t, refused.StoppedCleanly())
+	assert.False(t, refused.StoppedAfter())
 }

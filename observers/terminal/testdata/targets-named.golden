@@ -9,19 +9,19 @@
 ✓ drain · 1 passed, 1 warned
 · packages
 │ ◌ 12 targets pending
-│ ✓ node3 · 2 of 12 back — 2.4 installed
-│ ✓ node1 · 3 of 12 back
-│ ✓ node2 · 4 of 12 back
-│ ✓ node4 · 5 of 12 back
-│ ✗ node5 · 6 of 12 back — dpkg was interrupted
-│ ✓ node6 · 7 of 12 back
-│ ✓ node8 · 8 of 12 back
-│ ⊘ node9 · 9 of 12 back — already on 2.4
-│ ✓ node10 · 10 of 12 back
-│ ✓ node11 · 11 of 12 back
-│ ✓ node12 · 12 of 12 back
+│ ✓ node3 · 1 of 12 back — 2.4 installed
+│ ✓ node1 · 2 of 12 back
+│ ✓ node2 · 3 of 12 back
+│ ✓ node4 · 4 of 12 back
+│ ✗ node5 · 5 of 12 back — dpkg was interrupted
+│ ✓ node6 · 6 of 12 back
+│ ✓ node8 · 7 of 12 back
+│ ⊘ node9 · 8 of 12 back — already on 2.4
+│ ✓ node10 · 9 of 12 back
+│ ✓ node11 · 10 of 12 back
+│ ✓ node12 · 11 of 12 back
 ✗ packages — node5: dpkg was interrupted
-  pipeline: no result for node7 · 9 passed, 1 failed, 1 skipped, 1 answered
+  pipeline: no result for node7 · 9 passed, 1 failed, 1 skipped, 1 pending
 ╭────────────────────────────────────────────────────────────────────────╮
 │ Pipeline failed                                                        │
 │                                                                        │

@@ -24,7 +24,7 @@ func TestRunData_IsEachAttemptsOwn(t *testing.T) {
 	t.Parallel()
 
 	fails := true
-	plan := mustPlan(t, pipeline.Effect("a", counted(&calls{}, "a", &fails)))
+	plan := mustPlan(t, pipeline.Effect("a", counted(&calls{}, "a", &fails)).NoUndo("nothing to undo"))
 	inputs := pipeline.WithInputs(map[string]string{"version": "8.2"})
 	j := pipeline.MemoryJournal()
 

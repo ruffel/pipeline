@@ -26,12 +26,12 @@ func TestItems_RecordsEachResult(t *testing.T) {
 	out, _ := recordInStep(t, nil, func(s *pipeline.StepContext) error {
 		items := s.NewItems()
 		items.Add("node1", nil, "upgraded")
-		items.AddWith("node2", nil, "upgraded", hostKey{Node: "node2"})
+		items.Record("node2", pipeline.ItemPassed, "upgraded", hostKey{Node: "node2"})
 		items.Add("node3", errors.New("unreachable\nafter 3 tries"), "upgraded")
 		items.Warn("node4", "upgraded, but the old package is still cached")
-		items.WarnWith("node5", "upgraded, slowly", hostKey{Node: "node5"})
+		items.Record("node5", pipeline.ItemWarned, "upgraded, slowly", hostKey{Node: "node5"})
 		items.Skip("node6", "already on the latest version")
-		items.SkipWith("node7", "drained", hostKey{Node: "node7"})
+		items.Record("node7", pipeline.ItemSkipped, "drained", hostKey{Node: "node7"})
 		errs = items.Err()
 
 		return nil
@@ -143,12 +143,12 @@ func TestItems_KeepsAnErrorRecordingAResult(t *testing.T) {
 	t.Parallel()
 
 	for name, add := range map[string]func(*pipeline.Items, string){
-		"Add":      func(items *pipeline.Items, id string) { items.Add(id, nil, "ok") },
-		"AddWith":  func(items *pipeline.Items, id string) { items.AddWith(id, nil, "ok", hostKey{Node: "db"}) },
-		"Warn":     func(items *pipeline.Items, id string) { items.Warn(id, "slow") },
-		"WarnWith": func(items *pipeline.Items, id string) { items.WarnWith(id, "slow", nil) },
-		"Skip":     func(items *pipeline.Items, id string) { items.Skip(id, "drained") },
-		"SkipWith": func(items *pipeline.Items, id string) { items.SkipWith(id, "drained", nil) },
+		"Add":  func(items *pipeline.Items, id string) { items.Add(id, nil, "ok") },
+		"Warn": func(items *pipeline.Items, id string) { items.Warn(id, "slow") },
+		"Skip": func(items *pipeline.Items, id string) { items.Skip(id, "drained") },
+		"Record": func(items *pipeline.Items, id string) {
+			items.Record(id, pipeline.ItemPassed, "ok", hostKey{Node: "db"})
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -174,15 +174,15 @@ func TestItems_KeepsAnErrorRecordingAResult(t *testing.T) {
 func TestItems_KeepsAFailureItCouldNotRecord(t *testing.T) {
 	t.Parallel()
 
-	_, errs := recordInStep(t, nil, func(s *pipeline.StepContext) error {
+	_, errs := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
 		items := s.NewItems()
-		items.AddWith("node1", fs.ErrNotExist, "", func() {})
+		items.Add("host-"+adminPassword, fs.ErrNotExist, "")
 
 		return items.Err()
 	})
 
 	require.ErrorIs(t, errs, fs.ErrNotExist)
-	require.ErrorContains(t, errs, "node1: file does not exist\npipeline: item \"node1\": ")
+	require.ErrorIs(t, errs, pipeline.ErrSecretRecorded)
 }
 
 // Items is safe for many goroutines at once, and loses no result.

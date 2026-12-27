@@ -23,11 +23,11 @@ func (w work) Check(context.Context, *pipeline.StepContext) (bool, error) { retu
 func (w work) Run(_ context.Context, s *pipeline.StepContext) error {
 	*w.runs++
 
-	if err := s.Record("k", "v"); err != nil {
+	if err := putValue(s, "k", "v"); err != nil {
 		return err
 	}
 
-	return s.Item("n", pipeline.ItemPassed, "")
+	return passItem(s, "n", "")
 }
 
 func tenSteps(t *testing.T, runs *int) *pipeline.Plan {
@@ -75,7 +75,7 @@ func TestCrashAfter_EveryPointOfATenStepPlan(t *testing.T) {
 
 				state, err := crash.Journal.State()
 				require.NoError(t, err)
-				assert.True(t, state.Unfinished())
+				assert.Equal(t, pipeline.SituationResume, state.Next().Situation)
 
 				for j := range 10 {
 					el := state.Element(fmt.Sprintf("p/g/s%d", j))
@@ -285,11 +285,11 @@ func (w realWork) Run(_ context.Context, s *pipeline.StepContext) error {
 	w.sys.done[w.name]++
 	w.sys.mu.Unlock()
 
-	if err := s.Record("k", "v"); err != nil {
+	if err := putValue(s, "k", "v"); err != nil {
 		return err
 	}
 
-	return s.Item("n", pipeline.ItemPassed, "")
+	return passItem(s, "n", "")
 }
 
 // Whatever point a run crashes at, resuming it finishes the plan with every
@@ -338,7 +338,7 @@ func TestCrashAfter_ResumeFromEveryPoint(t *testing.T) {
 
 				state, err := crash.Journal.State()
 				require.NoError(t, err)
-				assert.False(t, state.Unfinished())
+				assert.Equal(t, pipeline.SituationFinished, state.Next().Situation)
 
 				// The step that was mid-Run when the process died is recorded
 				// as recovered: its Check found the work done.

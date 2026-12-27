@@ -1,7 +1,6 @@
 package pipeline
 
 import (
-	"context"
 	"maps"
 	"slices"
 	"time"
@@ -48,9 +47,9 @@ const (
 	FailureContinue FailurePolicy = "continue"
 )
 
-// L is a set of labels, such as {"dc": "DC2", "node": "node7"}. An element
+// Labels is a set of labels, such as {"region": "eu", "host": "web7"}. An element
 // inherits its parents' labels, and its own value for a key wins.
-type L map[string]string
+type Labels map[string]string
 
 // Element is a group or a step in a plan. Build one with [Group], [Effect],
 // [Ensure], [Observe] or [Gate].
@@ -63,7 +62,7 @@ type Element interface {
 type GroupNode struct {
 	name        string
 	description string
-	labels      L
+	labels      Labels
 	parallel    bool
 	limit       int
 	// cancel and cont say which of CancelOnError and ContinueOnError was
@@ -77,9 +76,8 @@ type GroupNode struct {
 	// step decides it.
 	order *OrderSource
 
-	// The failure handler, if any: cleanup or recovery.
-	cleanup  *StepNode
-	recovery *StepNode
+	// The failure handler, if any.
+	cleanup *StepNode
 
 	// skipWhen is the group's SkipWhen condition, if it has one.
 	skipWhen *skipCondition
@@ -125,116 +123,46 @@ func (g GroupNode) ContinueOnError() GroupNode {
 
 // OnFailure names a cleanup step: an Effect step run when the group fails,
 // to put back what the group changed around its work, such as turning a
-// service's monitoring back on. It leaves the group's work, and the record
-// of it, alone: a later attempt resumes the group from where it failed.
+// service's monitoring back on. The group still fails, whatever the step
+// does, and a later attempt resumes the group from where it failed.
 //
-// The step runs, at a path of its own under the group, when the group fails
-// during a run; not when it is stopped, or once a stop or cancel has been
-// requested. It runs whenever the group fails, even if it passed in an
-// earlier attempt. The group still fails, whatever the step does. A step
-// that fails or is interrupted is not run again on resume: the next attempt
-// carries on, and runs it again only if the group fails again.
-//
-// One failure is handled even once a stop has been requested: that of a
-// [GroupNode.DrainOnStop] group beneath this one. The stop waited for that
-// group to end, and its failure is handled as it would have been with no
-// stop pending. DrainOnStop says what that asks of the step.
+// The step runs, at a path of its own under the group, only when the group
+// fails: not when it is stopped, or once a stop or cancel has been requested.
+// A group has one failure handler: a second call replaces the first.
 //
 // Because the group's record is left alone, a step of the group that the
 // handler reverses is still recorded as passed. If that step is an Effect
 // with no Check, a later attempt skips it: make it an Ensure step, or give it
 // a Check.
 //
-// A group has one failure handler: OnFailure or [GroupNode.RecoverOnFailure].
+// The rules in full, with those for a [GroupNode.DrainOnStop] group:
+// https://github.com/ruffel/pipeline/blob/main/docs/reference.md#a-step-that-runs-when-a-group-fails
 func (g GroupNode) OnFailure(step StepNode) GroupNode {
 	g.cleanup = &step
 
 	return g
 }
 
-// RecoverOnFailure names a recovery step: an Effect step run when the group
-// fails, to take the group back to where it started, such as putting a node
-// back on its old version. It runs as a [GroupNode.OnFailure] step does,
-// except that the group is reset first: everything in it goes back to never
-// started, its recorded values and items are forgotten, and a later attempt
-// runs the whole group again.
-//
-// The reset is recorded when the step starts, not when it passes: once
-// recovery has begun, what state the group is in is unknown, whatever
-// becomes of the step, so the only safe resume is from the group's first
-// step. The group's steps must tolerate what a failed recovery leaves.
-//
-// The reset is where the step starts: a stop requested after it, even by an
-// observer of the reset, lets the step finish, as it does any running step.
-//
-// Around a [GroupNode.DrainOnStop] group, a recovery step is what puts back
-// a unit that failed part-way. It runs even if a stop is pending, and a
-// later attempt starts the unit again from its first step.
-func (g GroupNode) RecoverOnFailure(step StepNode) GroupNode {
-	g.recovery = &step
-
-	return g
-}
-
 // DrainOnStop makes the group one unit to a graceful stop: once the group
-// has started, a stop does not keep the rest of it from starting. The group
-// runs on to its end and the stop takes effect after it: nothing else
-// starts, and the run finishes as stopped. It is for a sequence that must
-// not be left half done while it is healthy, such as a node's stop, install,
-// start and verify.
+// has started, it runs on to its end, and the stop takes effect after it. It
+// is for a sequence that must not be left half done while it is healthy, such
+// as a host's stop, install, start and verify.
 //
-// A stop requested before the group starts keeps it from starting, as it
-// does any element. And only a stop is put off. A step that fails, panics or
-// passes its timeout fails the group at once, and the rest of it does not
-// run. Cancelling the run cancels the step that is running and starts
-// nothing more. A step that fails once a stop is pending is not tried
-// again, however many tries it has left: the group has failed, and so has
-// the run. A journal that can't be written stops the run. So a stop can
-// still find the group failed, part-way through: finishing it is what a
-// healthy group does, not a promise, and it is no protection against the
-// process dying. [State.Draining] says which groups a stop is waiting for.
+// Only a stop is put off. A step that fails, or a cancel, ends the group
+// where it is, and so does the process dying: a step that fails once a stop is
+// pending is not tried again. [Next.Draining] says which groups a stop is
+// waiting for.
 //
-// A stop that comes while a step is waiting to be tried again ends the
-// wait, and the step has failed in the same way. When the stop came makes
-// no difference: the group has failed, and so has the run. A stop that ends
-// such a wait in any other group leaves the run stopped, with the failure
-// in its error.
+// So that a stop never waits for ever, the group, and every group in it, is
+// sequential and stops at its first failure, every step in it has a
+// [StepNode.Timeout], and so does the [GroupNode.OnFailure] step of any group
+// around it. It holds no gate, failure handler, SkipWhen condition or other
+// DrainOnStop group, and the plan's root may not drain. [NewPlan] reports a
+// group that breaks these. A step in it that returns [ErrSkipGroup] or
+// [ErrSkipRun] fails.
 //
-// A group that fails is handled as it would be with no stop pending: the
-// failure handlers of the groups around it run, the nearest first. So a
-// [GroupNode.RecoverOnFailure] step around the group puts back a unit that
-// failed, where the stop would otherwise leave it as it fell, and a later
-// attempt starts it again from its first step. The stop waits for those
-// handlers as it waited for the group. Each of them needs a
-// [StepNode.Timeout], which [NewPlan] checks, and under a stop is not tried
-// again, however many tries it has left. A cancel keeps them from starting,
-// as it does any step. Only this failure is handled under a stop: a step
-// outside the group that fails once a stop has been requested is handled as
-// in any group, which is not at all.
-//
-// The stop still holds for what would come next. Where every group around
-// the failure stops at its first failure, nothing else starts and the run
-// finishes as failed. A group that carries on past failures has its next
-// child kept from starting, and the run finishes as stopped, with the
-// failure in its error.
-//
-// Nothing in the group may keep a stop waiting for ever, or end the group
-// early as passed. So the group, and every group in it, is sequential and
-// stops at the first failure; every step in it has a [StepNode.Timeout]; it
-// has no gate, failure handler or DrainOnStop group inside it; and a step in
-// it whose Run returns [ErrSkipGroup] or [ErrSkipRun] fails. [NewPlan]
-// reports a group that breaks these. A step elsewhere that ends the run
-// early with ErrSkipRun does not cut the group short either. The plan's
-// root may not drain.
-//
-// On resume the group is like any other: one that passed is settled and
-// skipped, and one that was interrupted is entered again, where each step's
-// Check says what is left. [Rollback] takes no notice of it: there a stop
-// takes effect between any two Undos.
-//
-// An attempt whose plan has such a group is written as schema version 2,
-// so that a program built before the option existed refuses the journal,
-// and does not resume it with a plan that stops in the middle of the group.
+// The rules in full:
+// https://github.com/ruffel/pipeline/blob/main/docs/reference.md#a-group-that-finishes-before-a-stop
 func (g GroupNode) DrainOnStop() GroupNode {
 	g.drain = true
 
@@ -249,59 +177,31 @@ type OrderSource struct {
 	Key  string `json:"key"`
 }
 
-// OrderFrom runs the group's children in an order that is decided during the
-// run, not when the plan is built: the order a step has recorded. It is for
-// work whose order depends on what earlier steps find or change, such as the
-// nodes of a datacenter, upgraded with the one that holds a service's master
-// last.
+// OrderFrom runs the group's children in the order that an earlier step has
+// recorded, for work whose order is only known during the run, such as the
+// hosts of a region, with the one that holds a service's master last.
 //
-// The children are the plan's, as for any group: which they are does not
-// change. path names a step, and key the value it records with
-// [StepContext.Record]: a list of the children's names, each of them once.
-// The group runs them in that order.
+// order holds the names of the group's children, each of them once. If the
+// step has recorded no such list, the group fails without starting.
 //
-// The step has to have run by the time the group starts. So it comes before
-// the group in the plan, and the group that holds them both runs its side
-// first, every time: the step may not be alongside the group in a parallel
-// group, or in one whose own order is decided during the run. [NewPlan]
-// reports a step that may not have run, and a group that is parallel, or is
-// the plan's root.
+// The order is read when the group first starts, and settled from then on: a
+// later attempt resumes in it, whatever the step has recorded since, and
+// [Rollback] undoes the steps in the reverse of it. [State.Order] returns it.
 //
-// The order is read when the group first starts, and recorded with the
-// group's start, so it is settled from then on: a later attempt resumes in
-// the same order, whatever the step has recorded since. It is forgotten only
-// when the group goes back to never started: when a recovery step resets it,
-// a forced attempt starts over, or a rollback undoes everything in it. The
-// group then reads the order again when it next starts. [State.Order] returns
-// the order a group has settled. A group with no children settles none.
+// The step has to have run by the time the group starts, so it comes before
+// the group in the plan. [NewPlan] reports one that may not have, and a group
+// that is parallel, or is the plan's root.
 //
-// If the step has recorded no such value, or one that is not a list naming
-// every child exactly once, the group fails without starting. None of its
-// children runs, and its own failure handler does not run either, there
-// being nothing to handle. [Rollback] undoes the group's steps in the reverse
-// of the order they ran in, even after a forced attempt has unsettled it.
-//
-// A settled order is the journal's, and outlives the option. A later build
-// that takes the option off the group still carries on, and rolls back, in
-// the order the group settled, until it goes back to never started. While it
-// is settled, an attempt is refused with an error that matches
-// [ErrPlanChanged] if the group's children are no longer those the order
-// names, or the group has been made parallel.
-//
-// The order is no part of the plan's shape: [Plan.Fingerprint] covers the
-// children in the order the plan lists them, so list them the same way on
-// every attempt. An attempt whose plan has such a group, or that carries on
-// in an order one has settled, is written as schema version 3, so that a
-// program built before the option existed refuses the journal, and does not
-// resume it in the plan's own order.
-func (g GroupNode) OrderFrom(path, key string) GroupNode {
-	g.order = &OrderSource{Path: path, Key: key}
+// The rules in full:
+// https://github.com/ruffel/pipeline/blob/main/docs/reference.md#an-order-decided-during-the-run
+func (g GroupNode) OrderFrom(order Record[[]string]) GroupNode {
+	g.order = &OrderSource{Path: order.Step, Key: order.Key}
 
 	return g
 }
 
 // Labels sets labels on the group. Its descendants inherit them.
-func (g GroupNode) Labels(l L) GroupNode {
+func (g GroupNode) Labels(l Labels) GroupNode {
 	g.labels = maps.Clone(l)
 
 	return g
@@ -323,7 +223,7 @@ type StepNode struct {
 	description string
 	kind        Kind
 	step        Step
-	labels      L
+	labels      Labels
 	tries       int
 	backoff     time.Duration
 	timeout     time.Duration
@@ -348,7 +248,7 @@ func Effect(name string, step Step) StepNode {
 // attempts. It is applied again on every attempt that enters its group. A
 // group that has passed is not entered again, so an Ensure step inside one
 // holds only until that group passes: put a setting that must hold for the
-// whole run at the root of the plan. [Describe] marks the difference.
+// whole run at the root of the plan. cli.Describe marks the difference.
 func Ensure(name string, step Step) StepNode {
 	return newStepNode(name, KindEnsure, step)
 }
@@ -358,24 +258,6 @@ func Ensure(name string, step Step) StepNode {
 // Undo.
 func Observe(name string, step Step) StepNode {
 	return newStepNode(name, KindObserve, step)
-}
-
-// EffectFunc returns an [Effect] step that runs run, for a step that needs
-// neither Check nor Undo. It is Effect(name, [StepFunc](run)).
-func EffectFunc(name string, run func(ctx context.Context, s *StepContext) error) StepNode {
-	return Effect(name, StepFunc(run))
-}
-
-// EnsureFunc returns an [Ensure] step that runs run, for a step that needs
-// neither Check nor Undo. It is Ensure(name, [StepFunc](run)).
-func EnsureFunc(name string, run func(ctx context.Context, s *StepContext) error) StepNode {
-	return Ensure(name, StepFunc(run))
-}
-
-// ObserveFunc returns an [Observe] step that runs run. It is
-// Observe(name, [StepFunc](run)).
-func ObserveFunc(name string, run func(ctx context.Context, s *StepContext) error) StepNode {
-	return Observe(name, StepFunc(run))
 }
 
 func newStepNode(name string, kind Kind, step Step) StepNode {
@@ -412,7 +294,7 @@ func (s StepNode) Timeout(d time.Duration) StepNode {
 // its Run, whether that Run passed, failed or was interrupted, [Rollback]
 // refuses the journal with [ErrIrreversible], and undoes nothing, because
 // undoing the steps around it would not put the system back where it
-// started. [State.PointOfNoReturn] says whether that point has been passed.
+// started. [State.Next] says whether that point has been passed.
 //
 // Until the step runs, a rollback goes ahead as usual. Once it has, the
 // journal says so for good: a later build that takes the marker off, or
@@ -425,42 +307,25 @@ func (s StepNode) Irreversible() StepNode {
 	return s
 }
 
-// NoUndo marks a step that has nothing of its own to undo, saying why: its
-// work is undone with another step's, such as an edit to files that an
-// earlier step archived and whose Undo restores the archive whole.
+// NoUndo marks a step that has nothing of its own to undo, and says why:
+// it leaves nothing behind, or another step's Undo takes its work back, such
+// as an edit to files that an earlier step archived. [Rollback] refuses to
+// reach a step that has no Undo and is not marked.
 //
-// A rollback reaches it as it does any step without an Undo, and records it
-// as skipped, with reason [ReasonNoUndo] and the reason given here. Until the
-// rollback passes, the step keeps its outcome: the Undo that takes its work
-// back may not have run yet, or may fail. Once it passes, every Undo in it
-// has, and the step goes back to never started, as one undone does: the
-// next [Run] does it again, with the step whose Undo took its work back. A
-// step with no Undo that is not marked keeps its outcome.
+// A rollback records the step as skipped, with reason [ReasonNoUndo], after a
+// message that gives the reason. Once the rollback passes, the step goes back
+// to never started, as one undone does, so the next [Run] does it again.
 //
-// The marker relies on that other step having run. A rollback calls only
-// the Undo of a step whose Run an attempt called: if the other step's Check
-// found it done when it was first reached, its Undo is not called, and a
-// rollback that passes still puts the marked step back at never started,
-// with its work left in place. So give the step whose Undo takes back a
-// marked step's work no Check that can skip it, and make its Run safe to
-// call again instead: an Effect with no Check that passed is not run again
-// when a later attempt resumes.
+// Where another step's Undo covers this one, that step's Run has to have been
+// called, or its Undo is not: give it no Check that can skip it. And mark a
+// step rather than give it an Undo that does nothing, which would record its
+// work as gone before it is.
 //
-// [WithStrictUndo] refuses a rollback that would reach a step with no Undo,
-// unless the step is marked. The reason is shown by [Describe], and in a
-// message when a rollback reaches the step.
+// [NewPlan] refuses an empty reason, and the marker on an Observe step, on a
+// step that has an Undo, and on an [StepNode.Irreversible] step.
 //
-// Mark the step instead of giving it an Undo that does nothing: such an Undo
-// is recorded as having undone the step, and the journal then says the step's
-// work is gone before the Undo that takes it away has run.
-//
-// A rollback that reaches a marked step is written as journal schema version
-// 4 (see [SchemaVersion]), which releases before v0.10.0 refuse.
-//
-// [NewPlan] refuses an empty reason, and the marker on an Observe step, which
-// changes nothing, on a step that has an Undo, and on an [StepNode.Irreversible]
-// step. The reason is not part of the plan's shape: rewording it does not
-// change [Plan.Fingerprint].
+// The rules in full:
+// https://github.com/ruffel/pipeline/blob/main/docs/reference.md#rollback-rules
 func (s StepNode) NoUndo(reason string) StepNode {
 	s.noUndo = true
 	s.noUndoReason = reason
@@ -469,7 +334,7 @@ func (s StepNode) NoUndo(reason string) StepNode {
 }
 
 // Labels sets labels on the step.
-func (s StepNode) Labels(l L) StepNode {
+func (s StepNode) Labels(l Labels) StepNode {
 	s.labels = maps.Clone(l)
 
 	return s

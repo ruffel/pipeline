@@ -1,7 +1,7 @@
 // Package classify is the reference's "Classifying errors": a wrapper that
 // gives a step's error, when it has no code of its own, the code and details
 // of the first of the tool's classifiers that recognises it, so that the
-// journal records them with the failure. The nodes are stubs; the code the
+// journal records them with the failure. The hosts are stubs; the code the
 // reference shows is real.
 package classify
 
@@ -10,7 +10,6 @@ import (
 	"errors"
 	"net"
 
-	"github.com/ruffel/invoke"
 	"github.com/ruffel/pipeline"
 )
 
@@ -33,7 +32,7 @@ type Classifiers []Classifier
 // it gives, or err as it is: nil, an error with a code of its own, one that
 // no classifier recognises, and one that came once ctx had ended. That last
 // is the step's own Timeout, or a cancel, which the journal records as such:
-// not something the node did.
+// not something the host did.
 func (cs Classifiers) Classify(ctx context.Context, err error) error {
 	if err == nil || ctx.Err() != nil || hasCode(err) {
 		return err
@@ -104,45 +103,54 @@ func hasCode(err error) bool {
 	return errors.As(err, &c) && c.ErrorCode() != ""
 }
 
-// nodeDetails are what an operator is told about a node that a step could
+// hostDetails are what an operator is told about a host that a step could
 // not reach.
-type nodeDetails struct {
+type hostDetails struct {
 	Addr string `json:"addr,omitempty"`
 	Hint string `json:"hint"`
 }
 
 // unreachable classifies a connection that was refused or timed out, and a
-// call that ran out of time of its own, as a node that can't be reached.
+// call that ran out of time of its own, as a host that can't be reached.
 func unreachable(err error) (Class, bool) {
-	hint := "check that the node is up and that its port is open to this host"
+	hint := "check that the host is up and that its port is open to this host"
 
 	var op *net.OpError
 	if errors.As(err, &op) && op.Op == "dial" {
-		d := nodeDetails{Hint: hint}
+		d := hostDetails{Hint: hint}
 		if op.Addr != nil {
 			d.Addr = op.Addr.String()
 		}
 
-		return Class{Code: "NODE_UNREACHABLE", Details: d}, true
+		return Class{Code: "HOST_UNREACHABLE", Details: d}, true
 	}
 
 	if errors.Is(err, context.DeadlineExceeded) {
-		return Class{Code: "NODE_UNREACHABLE", Details: nodeDetails{Hint: hint}}, true
+		return Class{Code: "HOST_UNREACHABLE", Details: hostDetails{Hint: hint}}, true
 	}
 
 	return Class{}, false
 }
 
-// transport classifies a session that broke before a command started, as
-// invoke reports it over SSH: the handshake failed, or the connection was
-// lost.
+// sessionError stands for the error an SSH library returns for a session that
+// broke before its command started: the handshake failed, or the connection
+// was lost.
+type sessionError struct {
+	op  string
+	err error
+}
+
+func (e *sessionError) Error() string { return e.op + ": " + e.err.Error() }
+func (e *sessionError) Unwrap() error { return e.err }
+
+// transport classifies a session that broke before a command started.
 func transport(err error) (Class, bool) {
-	var t *invoke.TransportError
-	if !errors.As(err, &t) {
+	var s *sessionError
+	if !errors.As(err, &s) {
 		return Class{}, false
 	}
 
-	return Class{Code: "TRANSPORT_FAILED", Details: map[string]string{"op": t.Op}}, true
+	return Class{Code: "TRANSPORT_FAILED", Details: map[string]string{"op": s.op}}, true
 }
 
 // classifiers are the tool's, most precise first.
@@ -167,7 +175,7 @@ func restartAll(cs Classifiers, hosts []string, restart func(context.Context, st
 func newPlan(f *fleet) (*pipeline.Plan, error) {
 	return pipeline.NewPlan("deploy",
 		classifiers.Effect("migrate", f.migrate()),
-		classifiers.Effect("restart", restartAll(classifiers, f.hosts, f.restart)),
+		classifiers.Effect("restart", restartAll(classifiers, f.hosts, f.restart)).NoUndo("a restart changes nothing"),
 	)
 }
 

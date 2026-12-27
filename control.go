@@ -340,18 +340,13 @@ func RequestStop(ctx context.Context, journal string, mode StopMode, who string)
 	return awaitAnswer(ctx, q.step)
 }
 
-// newRequest encodes a request, refusing one too big for the run to read,
-// and returns the journal's path made absolute: OpenJournal fixes it the
-// same way, and the control directory is named after it.
+// newRequest encodes a request, and returns the journal's path made absolute:
+// OpenJournal fixes it the same way, and the control directory is named
+// after it.
 func newRequest(path string, req controlRequest) (string, []byte, error) {
-	data, err := json.Marshal(req)
+	data, err := encodeRequest(req)
 	if err != nil {
 		return "", nil, err
-	}
-
-	// The run would throw away a request too big to read, and never answer.
-	if len(data) > maxControlRequest {
-		return "", nil, fmt.Errorf("who is too long: the request is %d bytes, at most %d", len(data), maxControlRequest)
 	}
 
 	path, err = filepath.Abs(path)
@@ -360,6 +355,21 @@ func newRequest(path string, req controlRequest) (string, []byte, error) {
 	}
 
 	return path, data, nil
+}
+
+// encodeRequest encodes a request, refusing one too big for a run to read:
+// the run would throw it away, and never answer.
+func encodeRequest(req controlRequest) ([]byte, error) {
+	data, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(data) > maxControlRequest {
+		return nil, fmt.Errorf("who is too long: the request is %d bytes, at most %d", len(data), maxControlRequest)
+	}
+
+	return data, nil
 }
 
 // notRunning returns [ErrNotRunning], for a journal that missing, if it is
@@ -548,7 +558,7 @@ func writeRequest(dir, name string, data []byte) error {
 }
 
 // Approve approves the gate at the path gate (such as
-// "upgrade/region1/continue-DC2") in the run in progress on the journal file
+// "deploy/region1/continue-eu") in the run in progress on the journal file
 // named by journal, from this or any other process. who says who approved; it
 // is recorded in the journal, with the user that wrote the approval.
 //

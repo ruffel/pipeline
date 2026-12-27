@@ -55,8 +55,8 @@ func TestResultStop_ACancelAsTheWorkEndsIsRecorded(t *testing.T) {
 	assert.Equal(t, OutcomeStopped, res.Outcome, "the cancel came too late to cut anything")
 	assert.Equal(t, &StopRequest{Mode: StopCancel, By: byStopper, Who: "bob"}, res.Stop)
 	assert.Equal(t, recorded, res.Stop)
-	assert.True(t, StoppedCleanly(res, err))
-	assert.False(t, StoppedAfter(res, err), "a cancel outranks the stop after a")
+	assert.True(t, res.StoppedCleanly())
+	assert.False(t, res.StoppedAfter(), "a cancel outranks the stop after a")
 }
 
 // A request made as the work ends is treated the same, stop or cancel: each

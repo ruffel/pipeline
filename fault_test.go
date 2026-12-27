@@ -164,9 +164,9 @@ func TestRun_TheRecordLimitIsTheStepsForTheAttempt(t *testing.T) {
 		var over error
 
 		out := runPlan(t, t.Context(), mustPlan(t, record(func(s *pipeline.StepContext) error {
-			over = s.Record("over", encoded(pipeline.MaxRecordBytes+1))
+			over = putValue(s, "over", encoded(pipeline.MaxRecordBytes+1))
 
-			return s.Record("whole", encoded(pipeline.MaxRecordBytes))
+			return putValue(s, "whole", encoded(pipeline.MaxRecordBytes))
 		})))
 		require.NoError(t, out.err)
 		require.ErrorContains(t, over, "would exceed 65536 bytes")
@@ -186,12 +186,12 @@ func TestRun_TheRecordLimitIsTheStepsForTheAttempt(t *testing.T) {
 
 		out := runPlan(t, t.Context(), mustPlan(t, record(func(s *pipeline.StepContext) error {
 			for i := range pipeline.MaxRecordBytes / kib {
-				if err := s.Record(fmt.Sprintf("node%d", i), encoded(kib)); err != nil {
+				if err := putValue(s, fmt.Sprintf("node%d", i), encoded(kib)); err != nil {
 					return err
 				}
 			}
 
-			last = s.Record("one-more", "")
+			last = putValue(s, "one-more", "")
 
 			return nil
 		})))
@@ -206,7 +206,7 @@ func TestRun_TheRecordLimitIsTheStepsForTheAttempt(t *testing.T) {
 
 		out := runPlan(t, t.Context(), mustPlan(t, record(func(s *pipeline.StepContext) error {
 			for range 3 {
-				errs = append(errs, s.Record("state", encoded(pipeline.MaxRecordBytes/2)))
+				errs = append(errs, putValue(s, "state", encoded(pipeline.MaxRecordBytes/2)))
 			}
 
 			return nil
@@ -223,7 +223,7 @@ func TestRun_TheRecordLimitIsTheStepsForTheAttempt(t *testing.T) {
 		var errs []error
 
 		out := runPlan(t, t.Context(), mustPlan(t, record(func(s *pipeline.StepContext) error {
-			errs = append(errs, s.Record("progress", encoded(pipeline.MaxRecordBytes/2)))
+			errs = append(errs, putValue(s, "progress", encoded(pipeline.MaxRecordBytes/2)))
 
 			return errors.New("try again")
 		}).Tries(3, 0)))
@@ -240,7 +240,7 @@ func TestRun_TheRecordLimitIsTheStepsForTheAttempt(t *testing.T) {
 		fails := true
 		full := func(name string) pipeline.StepNode {
 			return pipeline.Effect(name, pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
-				if err := s.Record("all", encoded(pipeline.MaxRecordBytes)); err != nil {
+				if err := putValue(s, "all", encoded(pipeline.MaxRecordBytes)); err != nil {
 					return err
 				}
 
@@ -321,7 +321,7 @@ func (p posting) Check(context.Context, *pipeline.StepContext) (bool, error) {
 }
 
 func (p posting) Run(_ context.Context, s *pipeline.StepContext) error {
-	if err := s.Record("request", p.id); err != nil {
+	if err := putValue(s, "request", p.id); err != nil {
 		return err
 	}
 
@@ -367,7 +367,7 @@ func TestResume_KilledAroundItsEffectChild(t *testing.T) {
 			return
 		}
 
-		if err := s.Record("reached", reached); err != nil {
+		if err := putValue(s, "reached", reached); err != nil {
 			panic(err)
 		}
 

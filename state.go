@@ -26,8 +26,8 @@ const (
 	// children from starting, when none of those that ran failed, or a
 	// waiting gate from being released. The plan's root has the run's
 	// outcome, which is [OutcomeStopped] whenever a stop kept anything from
-	// starting, even with a failed child beneath it: [StoppedCleanly] tells
-	// the two apart.
+	// starting, even with a failed child beneath it: [Result.StoppedCleanly]
+	// tells the two apart.
 	StatusStopped Status = "stopped"
 )
 
@@ -51,8 +51,11 @@ type State struct {
 	// planned, without its children. [State.Element] still says where each
 	// one stood, and what it recorded stays readable.
 	Removed []NodeSpec
-	// Live reports whether a process held the journal open for writing when
-	// [Inspect] read it. It is false for states from other sources.
+	// Live reports whether the latest attempt may still be going on, as it
+	// was when the journal was read. From [Inspect], [ReadEvents] and
+	// [Follow] it says that a process holds the journal open for writing, and
+	// from [Journal.State] and [Journal.Follow] that an attempt is in
+	// progress on that Journal. It is false for a state from [Replay].
 	Live bool
 
 	elements map[string]ElementState
@@ -65,8 +68,8 @@ type State struct {
 	// gates are the paths of the gates that have waited.
 	gates map[string]bool
 	// ran is the first attempt that called the Run of each step, by path.
-	// Unlike RunCalled, a group's reset does not forget it: a recovery step
-	// can't take back what an irreversible step did. Only an Undo that
+	// Unlike RunCalled, a group's reset does not forget it: putting a group
+	// back can't take back what an irreversible step did. Only an Undo that
 	// passes does.
 	ran map[string]int
 	// noReturn are the steps whose Run an attempt called while that attempt's
@@ -132,7 +135,7 @@ type AttemptState struct {
 	Forced bool
 	// InputsChanged are the fields of the inputs that differ from the
 	// attempt before, as JSON pointers, when the attempt accepted a change:
-	// under [WithInputConsumers], [WithInputChange] or [WithNewInputs].
+	// under [WithNewInputs].
 	InputsChanged []string
 	// Data is what the attempt was given with [WithRunData], encoded, if
 	// anything: its own, whatever the attempts around it were given.
@@ -188,7 +191,7 @@ type ElementState struct {
 type stepWarning struct {
 	message, run, item string
 	// undo marks a warning that an Undo which passed recorded, which only a
-	// step's next Run, a recovery handler's reset or a forced attempt
+	// step's next Run, a group.reset or a forced attempt
 	// forgets.
 	undo bool
 	// try is the try that recorded it, or 0 if the journal does not say:
@@ -211,15 +214,14 @@ type Warning struct {
 
 // ItemState is the latest result recorded for one target of a step, or,
 // for a target named with [StepContext.NewItems] that has had no result
-// since, that it is [ItemPending] or [ItemAnswered], with no message, data
-// or error.
+// since, that it is [ItemPending], with no message, data or error.
 type ItemState struct {
 	Status  ItemStatus
 	Message string
-	// Data is what the step gave with [StepContext.ItemWith], if anything.
+	// Data is what the step gave with [Items.Record], if anything.
 	Data json.RawMessage
-	// Error is the error of a failed item recorded with [Items.Add] or
-	// [Items.AddWith]: its code and details, if it has them.
+	// Error is the error of a failed item recorded with [Items.Add]: its
+	// code and details, if it has them.
 	Error *ErrorInfo
 	Run   string
 }
@@ -231,7 +233,7 @@ func Replay(events []Event) (*State, error) {
 	s := newState()
 
 	for _, e := range events {
-		if err := s.add(e); err != nil {
+		if err := s.Apply(e); err != nil {
 			return nil, err
 		}
 	}
@@ -268,20 +270,10 @@ func SplitAttempts(events []Event) [][]Event {
 }
 
 func newState() *State {
-	return &State{
-		elements: map[string]ElementState{},
-		kinds:    map[string]Kind{},
-		marked:   map[string]bool{},
-		values:   map[string]map[string]json.RawMessage{},
-		items:    map[string]map[string]ItemState{},
-		gates:    map[string]bool{},
-		ran:      map[string]int{},
-		noReturn: map[string]noReturn{},
-		begun:    map[string]bool{},
-		orders:   map[string][]string{},
-		ranIn:    map[string][]string{},
-		warnings: map[string][]stepWarning{},
-	}
+	s := &State{}
+	s.init()
+
+	return s
 }
 
 // Element returns where the element at path stands. An element no attempt
@@ -325,8 +317,8 @@ func (s *State) Values(path string) map[string]json.RawMessage {
 // and whose second passed, what the second said stands, and what the first
 // said does not. So a step that an earlier attempt finished with a warning
 // still has it after the attempts that skipped it as done. Both are
-// forgotten with the step's other records: when a rollback undoes it, a
-// recovery step resets its group, or a forced attempt starts over. What
+// forgotten with the step's other records: when a rollback undoes it, or a
+// forced attempt starts over. What
 // the Undo that undid it recorded is about the undoing, and stands: its own
 // warnings, and then its warned items, by target, as warnings of the step's
 // own, as the step has no items once undone. They stand until an attempt
@@ -383,7 +375,7 @@ func (s *State) Warnings() []Warning {
 
 // Items returns the latest result for each target of the step at path. A
 // target the step named with [StepContext.NewItems] and that has had no
-// result since is [ItemPending] or [ItemAnswered]: in the attempt running
+// result since is [ItemPending]: in the attempt running
 // now, still to come, and in one that has ended, never recorded.
 func (s *State) Items(path string) map[string]ItemState {
 	out := make(map[string]ItemState, len(s.items[path]))
@@ -401,24 +393,57 @@ func (s *State) Order(path string) []string {
 	return slices.Clone(s.orders[path])
 }
 
-// DecodeInputs decodes into v the inputs the latest attempt recorded, and
-// reports whether there were any. A tool resuming a run calls it on the
-// state from [Inspect] to get back the answers the plan was built from,
-// instead of asking again. Every [Secret] comes back empty and has to be
-// supplied again.
-func (s *State) DecodeInputs(v any) (bool, error) {
-	if len(s.Inputs) == 0 {
-		return false, nil
+// Apply replays one more event, as [Replay] does each of its events. The
+// zero State is ready to use. It is for a viewer that is given events one at
+// a time, such as an [Observer]: it keeps a State beside what it shows, and
+// asks it what stands, with [State.Element], [State.Warnings] or
+// [State.Next].
+//
+// A viewer that joins late starts from the State that [Inspect] or
+// [Journal.State] returns, and applies the events after its LastSeq. One
+// given a single attempt's events, as a run's own observers are, has a State
+// of that attempt alone.
+//
+// Apply refuses an event from a newer schema version, or whose sequence
+// number is not greater than LastSeq, and then changes nothing. It leaves
+// Live as it is, as no event says whether the runner is still there: a
+// viewer that knows it is sets it, so that Next says what a live run is
+// doing rather than how to resume one that is gone.
+//
+// A State is not safe for concurrent use: a viewer that applies events on
+// one goroutine and reads on another guards it with a lock.
+func (s *State) Apply(e Event) error {
+	if err := s.follows(e.V, e.Seq); err != nil {
+		return err
 	}
 
-	if err := json.Unmarshal(s.Inputs, v); err != nil {
-		return true, fmt.Errorf("pipeline: decode inputs: %w", err)
+	if s.elements == nil {
+		s.init()
 	}
 
-	return true, nil
+	s.LastSeq = e.Seq
+	s.apply(e)
+
+	return nil
 }
 
-// Draining returns the [GroupNode.DrainOnStop] groups that a graceful stop
+// init makes the maps that applying an event writes to.
+func (s *State) init() {
+	s.elements = map[string]ElementState{}
+	s.kinds = map[string]Kind{}
+	s.marked = map[string]bool{}
+	s.values = map[string]map[string]json.RawMessage{}
+	s.items = map[string]map[string]ItemState{}
+	s.gates = map[string]bool{}
+	s.ran = map[string]int{}
+	s.noReturn = map[string]noReturn{}
+	s.begun = map[string]bool{}
+	s.orders = map[string][]string{}
+	s.ranIn = map[string][]string{}
+	s.warnings = map[string][]stepWarning{}
+}
+
+// draining returns the [GroupNode.DrainOnStop] groups that a graceful stop
 // is waiting for, in plan order: those that had started when the latest
 // attempt was asked to stop, and have not finished. The stop takes effect
 // when they end.
@@ -427,7 +452,7 @@ func (s *State) DecodeInputs(v any) (bool, error) {
 // when the run was asked to cancel, which waits for nothing. If the
 // attempt's runner has gone, it died part-way through them, and nothing is
 // finishing them; see [State.Live].
-func (s *State) Draining() []string {
+func (s *State) draining() []string {
 	n := len(s.Attempts)
 	if n == 0 || s.Plan == nil {
 		return nil
@@ -449,18 +474,16 @@ func (s *State) Draining() []string {
 	return groups
 }
 
-// WaitingGates returns the gates of the latest attempt's plan that are
+// waitingGates returns the gates of the latest attempt's plan that are
 // waiting for approval in the latest attempt, as [ElementState.Waiting]
-// says, in plan order, each without its children. A tool that approves gates
-// can pick the gate to approve when only one is waiting, and list them when a
-// parallel group has several.
+// says, in plan order, each without its children.
 //
 // A gate is waiting from its gate.waiting event until it is released or
 // finishes. One that an earlier attempt left waiting is not listed: the
 // latest attempt has not reached it yet. If the latest attempt's runner has
 // gone, its gates are waiting for nothing until a resume reaches them again;
 // see [State.Live].
-func (s *State) WaitingGates() []NodeSpec {
+func (s *State) waitingGates() []NodeSpec {
 	if s.Plan == nil {
 		return nil
 	}
@@ -476,41 +499,16 @@ func (s *State) WaitingGates() []NodeSpec {
 	return gates
 }
 
-// Unfinished reports whether the latest attempt did anything but pass: it is
-// still running, crashed, failed, was stopped or was cancelled. Any of these
-// can leave the system part-way through the plan.
-func (s *State) Unfinished() bool {
-	if len(s.Attempts) == 0 {
-		return false
-	}
-
-	return s.Attempts[len(s.Attempts)-1].Outcome != OutcomePassed
-}
-
-// PointOfNoReturn returns the path of the first step that keeps [Rollback]
-// from going back, or "" if there is none. Once there is one, Rollback
-// refuses the journal with [ErrIrreversible], so a status command can say
-// that rolling back is no longer possible without trying it.
+// pointOfNoReturn returns the first step that keeps a rollback of plan from
+// starting, or "", and the attempt that made it one: the first in plan order, then
+// among the steps a change of plan removed.
 //
 // A step is one if an attempt called its Run while that attempt's plan
 // marked it [StepNode.Irreversible]. The journal remembers that whatever
 // comes after: a later plan that drops the marker, or the step, does not
-// move the point back, and neither does a group's reset by its recovery
-// step. What an irreversible step did is still done. A step that ran before
-// the latest plan marked it counts too.
-//
-// The first is the first in the order of the latest attempt's plan, and
-// then of the steps that a change of plan removed.
-func (s *State) PointOfNoReturn() string {
-	path, _, _ := s.pointOfNoReturn(s.Plan)
-
-	return path
-}
-
-// pointOfNoReturn returns the first step that keeps a rollback of plan from
-// starting, and the attempt that made it one: the first in plan order, then
-// among the steps a change of plan removed.
-func (s *State) pointOfNoReturn(plan *NodeSpec) (string, noReturn, bool) {
+// move the point back. What an irreversible step did is still done. A step
+// that ran before the latest plan marked it counts too.
+func (s *State) pointOfNoReturn(plan *NodeSpec) (string, noReturn) {
 	var specs []NodeSpec
 
 	if plan != nil {
@@ -526,30 +524,29 @@ func (s *State) pointOfNoReturn(plan *NodeSpec) (string, noReturn, bool) {
 		case held && !at.unplanned:
 			// What the journal says outright comes first, so the attempt
 			// named is the same whatever plan is asking.
-			return n.Path, at, true
+			return n.Path, at
 		case ran && n.Irreversible:
 			// A step the plan marks now, that ran before it did: nothing
 			// says its Run was any easier to undo then.
-			return n.Path, noReturn{attempt: attempt}, true
+			return n.Path, noReturn{attempt: attempt}
 		case held:
-			return n.Path, at, true
+			return n.Path, at
 		}
 	}
 
 	// Only a journal without its plans has a step that neither names.
 	if rest := slices.Sorted(maps.Keys(s.noReturn)); len(rest) > 0 {
-		return rest[0], s.noReturn[rest[0]], true
+		return rest[0], s.noReturn[rest[0]]
 	}
 
-	return "", noReturn{}, false
+	return "", noReturn{}
 }
 
 // waitingNow reports whether the gate at path is waiting for approval in the
 // latest attempt: [ElementState.Waiting] says so, and the latest attempt is
 // the one that last started it. Waiting alone stays true from an earlier
 // attempt that was waiting at the gate when its runner died, until an
-// attempt reaches the gate again. [State.WaitingGates] and [DescribeState]
-// both go by this, so they agree.
+// attempt reaches the gate again.
 func (s *State) waitingNow(path string) bool {
 	n := len(s.Attempts)
 	if n == 0 {
@@ -559,32 +556,6 @@ func (s *State) waitingNow(path string) bool {
 	el := s.elements[path]
 
 	return el.Waiting && el.Run == s.Attempts[n-1].Run
-}
-
-// started reports whether the step or gate at path, or any beneath it, has
-// been started by an attempt and not taken back since: by an Undo, or by its
-// group's reset. One that was only recorded as skipped, because its group or
-// the run ended before reaching it, has not.
-func (s *State) started(path string) bool {
-	for p := range s.begun {
-		if p == path || strings.HasPrefix(p, path+"/") {
-			return true
-		}
-	}
-
-	return false
-}
-
-// add replays one more event, which must follow the last one.
-func (s *State) add(e Event) error {
-	if err := s.follows(e.V, e.Seq); err != nil {
-		return err
-	}
-
-	s.LastSeq = e.Seq
-	s.apply(e)
-
-	return nil
 }
 
 // follows checks an event's version and place in the sequence.
@@ -620,7 +591,7 @@ func (s *State) addLine(line []byte) error {
 		return err
 	}
 
-	return s.add(e)
+	return s.Apply(e)
 }
 
 func (s *State) apply(e Event) {
@@ -665,11 +636,12 @@ func (s *State) apply(e Event) {
 }
 
 // item applies a result for one of a step's targets, or some of its
-// targets becoming pending or answered: each replaces what was recorded for
+// targets becoming pending: each replaces what was recorded for
 // its target before. Targets with a status this release doesn't know change
-// nothing.
+// nothing. One that had answered, which v0.11 and earlier marked, still has
+// no result.
 func (s *State) item(e Event) {
-	if e.Kind == EventTargets && e.ItemStatus != ItemPending && e.ItemStatus != ItemAnswered {
+	if e.Kind == EventTargets && e.ItemStatus != ItemPending && e.ItemStatus != itemAnswered {
 		return
 	}
 
@@ -686,7 +658,7 @@ func (s *State) item(e Event) {
 	}
 
 	for _, id := range e.Targets {
-		s.items[e.Path][id] = ItemState{Status: e.ItemStatus, Run: e.Run}
+		s.items[e.Path][id] = ItemState{Status: ItemPending, Run: e.Run}
 	}
 }
 
@@ -965,10 +937,10 @@ func (s *State) startOver() {
 	clear(s.orders)
 }
 
-// reset applies a group's reset: everything beneath it goes back to never
+// reset applies a group.reset: everything beneath it goes back to never
 // started, as if no attempt had touched it. Unlike a forced attempt, it also
 // forgets that Runs were called and the values they recorded, so a later
-// rollback leaves the group to its recovery handler. The group has nothing
+// rollback leaves the group to its failure handler. The group has nothing
 // left of what it did, so the order it settled goes too, with those of the
 // groups beneath it: each reads its order again when it next starts.
 //

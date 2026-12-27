@@ -29,7 +29,7 @@ type undoable struct {
 func (u undoable) Run(_ context.Context, sc *pipeline.StepContext) error {
 	u.c.add(u.name)
 
-	if err := sc.Record("previous", u.name+"-old"); err != nil {
+	if err := putValue(sc, "previous", u.name+"-old"); err != nil {
 		return err
 	}
 
@@ -46,7 +46,7 @@ func (u undoable) Undo(ctx context.Context, sc *pipeline.StepContext) error {
 	if u.seen != nil {
 		var prev string
 
-		if ok, err := sc.Recorded(sc.Path(), "previous", &prev); err == nil && ok {
+		if ok, err := getValue(sc, sc.Path(), "previous", &prev); err == nil && ok {
 			u.seen.Store(u.name, prev)
 		}
 	}
@@ -80,7 +80,7 @@ func TestRollback_UndoesWhatRanInReversePlanOrder(t *testing.T) {
 		pipeline.Effect("a", undoable{c: &c, name: "a"}),
 		pipeline.Group("g",
 			pipeline.Ensure("b", undoable{c: &c, name: "b"}),
-			pipeline.Effect("c", ok()),
+			pipeline.Effect("c", ok()).NoUndo("nothing to undo"),
 		),
 		pipeline.Observe("d", ok()),
 		pipeline.Effect("e", undoable{c: &c, name: "e", runFails: &fails}),
@@ -110,9 +110,9 @@ func TestRollback_UndoesWhatRanInReversePlanOrder(t *testing.T) {
 
 	s := state(t, j)
 	assert.True(t, s.Attempts[1].Rollback)
-	assert.False(t, s.Unfinished())
+	assert.Equal(t, pipeline.SituationRolledBack, s.Next().Situation)
 
-	for _, path := range []string{"p/a", "p/g/b", "p/e"} {
+	for _, path := range []string{"p/a", "p/g/b", "p/g/c", "p/e"} {
 		el := s.Element(path)
 		assert.Equal(t, pipeline.StatusNotReached, el.Status, path)
 		assert.False(t, el.RunCalled, path)
@@ -121,9 +121,8 @@ func TestRollback_UndoesWhatRanInReversePlanOrder(t *testing.T) {
 		assert.False(t, recorded, "%s's values are forgotten", path)
 	}
 
-	assert.Equal(t, pipeline.StatusPassed, s.Element("p/g/c").Status, "a step without Undo keeps its outcome")
 	assert.False(t, s.Element("p/g").Done, "a group with an undone step is no longer settled")
-	assert.Equal(t, pipeline.StatusPassed, s.Element("p/d").Status)
+	assert.Equal(t, pipeline.StatusNotReached, s.Element("p/d").Status, "nothing done is left around it")
 }
 
 // eventsOf returns the events the attempt run wrote.
@@ -224,7 +223,7 @@ func TestRollback_StopsAtAFailedUndoAndCarriesOn(t *testing.T) {
 	assert.Equal(t, "p/b", stepErr.Path)
 	assert.Equal(t, pipeline.OutcomeFailed, first.res.Outcome)
 	assert.Zero(t, c.get("undo a"), "nothing before the failure in plan order is undone")
-	assert.True(t, state(t, j).Unfinished())
+	assert.Equal(t, pipeline.SituationFinishRollback, state(t, j).Next().Situation)
 
 	_, err := pipeline.Run(t.Context(), plan, j)
 	require.ErrorIs(t, err, pipeline.ErrRollbackUnfinished)
@@ -416,28 +415,6 @@ func TestRollback_PlanAndEmptyJournal(t *testing.T) {
 	assert.Nil(t, res)
 }
 
-// A recovery handler's reset takes its group's steps out of what a rollback
-// undoes; the handler itself ran, so it is undone.
-func TestRollback_LeavesARecoveredGroupToItsHandler(t *testing.T) {
-	t.Parallel()
-
-	var c calls
-
-	fails := true
-	plan := mustPlan(t,
-		pipeline.Group("node",
-			pipeline.Effect("apply", undoable{c: &c, name: "apply", runFails: &fails}),
-		).RecoverOnFailure(pipeline.Effect("recover", undoable{c: &c, name: "recover"})),
-	)
-	j := pipeline.MemoryJournal()
-
-	require.Error(t, resumeOn(t, j, plan).err)
-	require.NoError(t, resumeRollback(t, j, plan).err)
-
-	assert.Zero(t, c.get("undo apply"))
-	assert.Equal(t, 1, c.get("undo recover"))
-}
-
 // A rollback is given the run's inputs, and Run is happy with them after.
 func TestRollback_KeepsTheInputs(t *testing.T) {
 	t.Parallel()
@@ -458,9 +435,7 @@ func TestRollback_KeepsTheInputs(t *testing.T) {
 	require.NoError(t, resumeRollback(t, j, plan, in).err)
 	require.NoError(t, resumeOn(t, j, plan, in).err)
 
-	var got inputs
-
-	ok, err := state(t, j).DecodeInputs(&got)
+	got, ok, err := pipeline.DecodeInputsOf[inputs](state(t, j))
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "8.1", got.Version)
@@ -518,28 +493,4 @@ func TestRollback_AnUndoThatReturnsAfterACancelFails(t *testing.T) {
 
 	_, err = pipeline.Run(t.Context(), plan, j)
 	require.ErrorIs(t, err, pipeline.ErrRollbackUnfinished)
-}
-
-func TestPlainObserver_ARollback(t *testing.T) {
-	t.Parallel()
-
-	var (
-		c calls
-		b strings.Builder
-	)
-
-	plan := mustPlan(t,
-		pipeline.Effect("backup", undoable{c: &c, name: "backup"}),
-		pipeline.Effect("apply", ok()),
-	)
-	j := pipeline.MemoryJournal()
-
-	require.NoError(t, resumeOn(t, j, plan).err)
-	require.NoError(t, resumeRollback(t, j, plan, pipeline.WithObservers(pipeline.NewPlainObserver(&b))).err)
-
-	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
-	assert.Equal(t, "▶ p (rollback)", lines[0])
-	assert.Equal(t, "  ⊘ apply not undone — no-undo", lines[1])
-	assert.True(t, strings.HasPrefix(lines[2], "  ↶ backup undone"), lines[2])
-	assert.True(t, strings.HasPrefix(lines[3], "✓ p rolled back"), lines[3])
 }

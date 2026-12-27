@@ -3,7 +3,6 @@ package pipeline_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +23,7 @@ type prior struct {
 }
 
 func (p prior) Run(_ context.Context, s *pipeline.StepContext) error {
-	recorded, err := s.RecordOnce("prior", *p.version)
+	recorded, err := putValueOnce(s, "prior", *p.version)
 	if err != nil {
 		return err
 	}
@@ -49,7 +48,7 @@ func valueOf(t *testing.T, j *pipeline.Journal, path, key string) string {
 	return string(raw)
 }
 
-// RecordOnce keeps the first value a step sees under a key: a later call,
+// StoreOnce keeps the first value a step sees under a key: a later call,
 // try or attempt records nothing, and the value stands.
 func TestRecordOnce_KeepsTheFirstValue(t *testing.T) {
 	t.Parallel()
@@ -93,7 +92,7 @@ func TestRecordOnce_OneOfManyGoroutinesRecords(t *testing.T) {
 				wg.Go(func() {
 					var ok bool
 
-					if ok, errs[i] = s.RecordOnce("prior", i); ok {
+					if ok, errs[i] = putValueOnce(s, "prior", i); ok {
 						recorded.Add(1)
 					}
 				})
@@ -120,21 +119,21 @@ func TestRecordOnce_CountsOnlyWhatItRecords(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
-			if recorded, err := s.RecordOnce("prior", half); err != nil || !recorded {
+			if recorded, err := putValueOnce(s, "prior", half); err != nil || !recorded {
 				return errors.Join(err, errors.New("the first was not recorded"))
 			}
 
 			for range 8 {
-				if recorded, err := s.RecordOnce("prior", half); err != nil || recorded {
+				if recorded, err := putValueOnce(s, "prior", half); err != nil || recorded {
 					return errors.Join(err, errors.New("recorded again"))
 				}
 			}
 
-			if err := s.Record("other", strings.Repeat("x", pipeline.MaxRecordBytes/4)); err != nil {
+			if err := putValue(s, "other", strings.Repeat("x", pipeline.MaxRecordBytes/4)); err != nil {
 				return err
 			}
 
-			_, over = s.RecordOnce("more", half)
+			_, over = putValueOnce(s, "more", half)
 
 			return nil
 		}))))
@@ -147,8 +146,8 @@ func TestRecordOnce_CountsOnlyWhatItRecords(t *testing.T) {
 	assert.False(t, ok, "a value that is refused is not recorded")
 }
 
-// A recorded value lasts until its step is undone or its group is reset,
-// and through a forced attempt. RecordOnce records again once it is gone.
+// A recorded value lasts until its step is undone, and through a forced
+// attempt. StoreOnce records again once it is gone.
 func TestRecordOnce_RecordsAgainOnceTheValueIsForgotten(t *testing.T) {
 	t.Parallel()
 
@@ -156,12 +155,10 @@ func TestRecordOnce_RecordsAgainOnceTheValueIsForgotten(t *testing.T) {
 		// fails is whether the first attempt fails, between what comes
 		// between the two attempts, and opts what the second is given.
 		fails   bool
-		recover bool
 		between func(t *testing.T, j *pipeline.Journal, plan *pipeline.Plan)
 		opts    []pipeline.Option
 		again   bool
 	}{
-		"a recovery step reset its group": {fails: true, recover: true, again: true},
 		"a rollback undid the step": {
 			again: true,
 			between: func(t *testing.T, j *pipeline.Journal, plan *pipeline.Plan) {
@@ -182,10 +179,6 @@ func TestRecordOnce_RecordsAgainOnceTheValueIsForgotten(t *testing.T) {
 
 			version, fails := "1.0", tc.fails
 			group := pipeline.Group("g", pipeline.Effect("a", prior{version: &version, fails: &fails, recorded: &recorded}))
-
-			if tc.recover {
-				group = group.RecoverOnFailure(pipeline.Effect("restore", ok()))
-			}
 
 			plan, j := mustPlan(t, group), pipeline.MemoryJournal()
 
@@ -210,7 +203,7 @@ func TestRecordOnce_RecordsAgainOnceTheValueIsForgotten(t *testing.T) {
 	}
 }
 
-// RecordOnce refuses what Record refuses.
+// StoreOnce refuses what Store refuses.
 func TestRecordOnce_Refusals(t *testing.T) {
 	t.Parallel()
 
@@ -223,8 +216,8 @@ func TestRecordOnce_Refusals(t *testing.T) {
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
 			kept = s
-			_, empty = s.RecordOnce("", 1)
-			_, unstored = s.RecordOnce("fn", func() {})
+			_, empty = putValueOnce(s, "", 1)
+			_, unstored = putValueOnce(s, "fn", func() {})
 
 			return nil
 		}))))
@@ -234,14 +227,14 @@ func TestRecordOnce_Refusals(t *testing.T) {
 	require.ErrorContains(t, unstored, `record "fn"`)
 	assert.Empty(t, kinds(out.events, pipeline.EventValue))
 
-	_, err := kept.RecordOnce("late", 1)
+	_, err := putValueOnce(kept, "late", 1)
 	require.ErrorIs(t, err, pipeline.ErrStepReturned)
 
 	var zero pipeline.StepContext
 
-	_, err = zero.RecordOnce("k", 1)
+	_, err = putValueOnce(&zero, "k", 1)
 	require.ErrorIs(t, err, pipeline.ErrStepReturned)
-	require.ErrorIs(t, zero.Record("k", 1), pipeline.ErrStepReturned)
+	require.ErrorIs(t, putValue(&zero, "k", 1), pipeline.ErrStepReturned)
 }
 
 // Values is every key a step has recorded, each with its latest value.
@@ -250,7 +243,7 @@ func TestState_ValuesAreEveryKeyOfAStep(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
-			return errors.Join(s.Record("count", 1), s.Record("name", "node7"), s.Record("count", 2))
+			return errors.Join(putValue(s, "count", 1), putValue(s, "name", "node7"), putValue(s, "count", 2))
 		}))))
 
 	require.NoError(t, out.err)
@@ -266,59 +259,4 @@ func TestState_ValuesAreEveryKeyOfAStep(t *testing.T) {
 
 	assert.NotNil(t, out.state.Values("p/nowhere"))
 	assert.Empty(t, out.state.Values("p/nowhere"))
-}
-
-// A recovery step's reset forgets what was recorded beneath its group, the
-// recovery step's own values of an earlier attempt among them. RecordOnce
-// goes by what the journal holds now, so a recovery step that runs again
-// records again, where Recorded still reads what the attempt started with.
-func TestRecordOnce_SeesAResetMadeInThisAttempt(t *testing.T) {
-	t.Parallel()
-
-	type call struct {
-		before   string
-		found    bool
-		recorded []bool
-	}
-
-	var calls []call
-
-	attempt := 0
-	restore := pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
-		var c call
-
-		found, err := s.Recorded(s.Path(), "restored", &c.before)
-		if err != nil {
-			return err
-		}
-
-		c.found = found
-
-		for range 2 {
-			recorded, err := s.RecordOnce("restored", fmt.Sprintf("attempt %d", attempt))
-			if err != nil {
-				return err
-			}
-
-			c.recorded = append(c.recorded, recorded)
-		}
-
-		calls = append(calls, c)
-
-		return nil
-	}))
-	plan := mustPlan(t, pipeline.Group("node", pipeline.Effect("a", fail("boom"))).RecoverOnFailure(restore))
-	j := pipeline.MemoryJournal()
-
-	for attempt = 1; attempt <= 3; attempt++ {
-		require.ErrorContains(t, resumeOn(t, j, plan).err, "boom")
-		assert.Equal(t, fmt.Sprintf(`"attempt %d"`, attempt), valueOf(t, j, "p/node/restore", "restored"),
-			"the journal holds what this attempt's recovery recorded")
-	}
-
-	assert.Equal(t, []call{
-		{recorded: []bool{true, false}},
-		{before: "attempt 1", found: true, recorded: []bool{true, false}},
-		{before: "attempt 2", found: true, recorded: []bool{true, false}},
-	}, calls)
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -116,7 +117,7 @@ func TestResume_DoesOnlyWhatIsLeft(t *testing.T) {
 	state, err := j.State()
 	require.NoError(t, err)
 	require.Len(t, state.Attempts, 2)
-	assert.False(t, state.Unfinished())
+	assert.Equal(t, pipeline.SituationFinished, state.Next().Situation)
 	assert.True(t, state.Element("p/a").Done)
 }
 
@@ -295,56 +296,34 @@ func TestResume_AFinishedGroupIsNotEnteredAgain(t *testing.T) {
 	assert.False(t, sys.is("auto-repair"))
 }
 
-func TestResume_VerifyRunsCheckAgainAndTrustDoesNot(t *testing.T) {
+// A finished Effect step with a Check is checked, not trusted: drift between
+// attempts is found, and its Run applied again.
+func TestResume_AFinishedStepIsCheckedForDrift(t *testing.T) {
 	t.Parallel()
 
-	for name, tc := range map[string]struct {
-		mode      pipeline.ResumeMode
-		wantTrace []string
-		wantRuns  int
-	}{
-		"verify finds the drift and applies again": {
-			mode: pipeline.ResumeVerify,
-			wantTrace: []string{
-				"step.started p/config", "step.running p/config", "step.finished p/config passed",
-				"step.started p/after", "step.running p/after", "step.finished p/after passed",
-			},
-			wantRuns: 2,
-		},
-		"trust skips without checking": {
-			mode: pipeline.ResumeTrust,
-			wantTrace: []string{
-				"step.finished p/config skipped/earlier-attempt",
-				"step.started p/after", "step.running p/after", "step.finished p/after passed",
-			},
-			wantRuns: 1,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	sys, c := &system{}, &calls{}
+	failing := true
 
-			sys, c := &system{}, &calls{}
-			failing := true
+	plan := mustPlan(t,
+		pipeline.Effect("config", setter{sys: sys, c: c, label: "config", name: "config", want: true}),
+		pipeline.Effect("after", counted(c, "after", &failing)),
+	)
+	j := pipeline.MemoryJournal()
 
-			plan := mustPlan(t,
-				pipeline.Effect("config", setter{sys: sys, c: c, label: "config", name: "config", want: true}),
-				pipeline.Effect("after", counted(c, "after", &failing)),
-			)
-			j := pipeline.MemoryJournal()
+	require.Error(t, resumeOn(t, j, plan).err)
 
-			require.Error(t, resumeOn(t, j, plan).err)
+	sys.set("config", false) // drift between attempts
+	c.reset()
 
-			sys.set("config", false) // drift between attempts
-			c.reset()
+	failing = false
 
-			failing = false
-
-			second := resumeOn(t, j, plan, pipeline.WithResume(tc.mode))
-			require.NoError(t, second.err)
-			assert.Equal(t, tc.wantTrace, trace(second.events))
-			assert.Equal(t, tc.wantRuns-1, c.get("run config"))
-		})
-	}
+	second := resumeOn(t, j, plan)
+	require.NoError(t, second.err)
+	assert.Equal(t, []string{
+		"step.started p/config", "step.running p/config", "step.finished p/config passed",
+		"step.started p/after", "step.running p/after", "step.finished p/after passed",
+	}, trace(second.events))
+	assert.Equal(t, 1, c.get("run config"))
 }
 
 func TestResume_AVerifiedStepThatIsStillDoneIsSkipped(t *testing.T) {
@@ -406,7 +385,7 @@ func TestResume_ReplaysASkippedStepsSignal(t *testing.T) {
 	assert.Zero(t, c.get("rest"), "the signal still ends the group, without running the step that gave it")
 }
 
-func TestResume_PriorAndPreviousItems(t *testing.T) {
+func TestResume_PriorAndPreviousResults(t *testing.T) {
 	t.Parallel()
 
 	type seen struct {
@@ -423,7 +402,7 @@ func TestResume_PriorAndPreviousItems(t *testing.T) {
 		pipeline.Ensure("reconcile", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 			var dir string
 
-			_, err := s.Recorded("p/nodes/node1/work", "dir", &dir)
+			_, err := getValue(s, "p/nodes/node1/work", "dir", &dir)
 
 			got = append(got, seen{node1: s.Prior("p/nodes/node1"), node2: s.Prior("p/nodes/node2"), dir: dir})
 
@@ -431,22 +410,22 @@ func TestResume_PriorAndPreviousItems(t *testing.T) {
 		})),
 		pipeline.Group("nodes",
 			pipeline.Group("node1", pipeline.Effect("work", pipeline.StepFunc(
-				func(_ context.Context, s *pipeline.StepContext) error { return s.Record("dir", "/backups/1") }))),
+				func(_ context.Context, s *pipeline.StepContext) error { return putValue(s, "dir", "/backups/1") }))),
 			pipeline.Group("node2", pipeline.Effect("work", pipeline.StepFunc(
 				func(_ context.Context, s *pipeline.StepContext) error {
-					got[len(got)-1].items = s.PreviousItems()
+					got[len(got)-1].items = s.NewItems().Previous()
 
-					if err := s.Item("disk1", pipeline.ItemPassed, ""); err != nil {
+					if err := putItem(s, "disk1", pipeline.ItemPassed, "", nil); err != nil {
 						return err
 					}
 
 					if busy {
-						_ = s.Item("disk2", pipeline.ItemFailed, "busy")
+						_ = putItem(s, "disk2", pipeline.ItemFailed, "busy", nil)
 
 						return errors.New("disk2 busy")
 					}
 
-					return s.Item("disk2", pipeline.ItemPassed, "")
+					return putItem(s, "disk2", pipeline.ItemPassed, "", nil)
 				}))),
 		),
 	)
@@ -495,13 +474,13 @@ func TestResume_AfterAForcedAttemptThatFailed(t *testing.T) {
 				return errors.New("first failed")
 			}
 
-			return s.Record("dir", "/backups/1")
+			return putValue(s, "dir", "/backups/1")
 		})),
 		pipeline.Group("g",
 			pipeline.Effect("work", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 				c.add("work")
 
-				return s.Item("disk1", pipeline.ItemPassed, "")
+				return putItem(s, "disk1", pipeline.ItemPassed, "", nil)
 			})),
 		),
 	)
@@ -623,7 +602,7 @@ func TestResume_AnEnsureStepInASettledGroupIsNotAppliedAgain(t *testing.T) {
 ├── prelude
 │   └── in-group (ensure, until prelude passes)
 └── node1 (effect)
-`, pipeline.Describe(plan))
+`, cli.Describe(plan.Spec()))
 }
 
 // Force runs the whole plan again, and Check decides each step: an Effect

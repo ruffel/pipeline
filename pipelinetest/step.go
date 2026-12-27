@@ -31,7 +31,7 @@ type given struct {
 }
 
 // Under runs the step inside the groups of parent, such as
-// "upgrade/nodes/node1", so its path is parent's plus its own name, as in
+// "deploy/hosts/web1", so its path is parent's plus its own name, as in
 // the real plan. The default parent is "test".
 func Under(parent string) StepOption {
 	return func(c *stepConfig) {
@@ -40,10 +40,10 @@ func Under(parent string) StepOption {
 }
 
 // Given has the step at path record value under key before the step under
-// test runs, so the step under test can read it with Recorded. The path must
+// test runs, so the step under test can load it. The path must
 // be in the same plan as the step under test: it starts with the same group
 // as [Under]'s parent. The plan has no step at a path nothing is given for,
-// so Recorded refuses such a path with [pipeline.ErrUnknownPath]; use [Ran]
+// so loading it fails with [pipeline.ErrUnknownPath]; use [Ran]
 // for a step that is there but recorded nothing.
 func Given(path, key string, value any) StepOption {
 	return func(c *stepConfig) {
@@ -52,9 +52,9 @@ func Given(path, key string, value any) StepOption {
 }
 
 // Ran has a step at path run before the step under test and record nothing,
-// so Recorded on it reports no value and no error, as it does in a real plan
-// for a step that ran without recording the key. Without it, or a [Given],
-// the plan has no step at path, and Recorded refuses it with
+// so loading a record of it reports no value and no error, as it does in a
+// real plan for a step that ran without recording the key. Without it, or a [Given],
+// the plan has no step at path, and loading from there fails with
 // [pipeline.ErrUnknownPath]. The path must fit as Given's does. Giving the
 // same path values too is allowed: the step then records them.
 func Ran(path string) StepOption {
@@ -351,7 +351,9 @@ func (t *tree) elements() []pipeline.Element {
 		case c.step != nil:
 			out = append(out, *c.step)
 		case c.values != nil:
-			out = append(out, pipeline.Effect(c.name, record(c.values)))
+			// Marked, so that a rollback of the step under test isn't refused
+			// for it.
+			out = append(out, pipeline.Effect(c.name, record(c.values)).NoUndo("it stands in for the real step"))
 		default:
 			out = append(out, pipeline.Group(c.name, c.elements()...))
 		}
@@ -370,7 +372,7 @@ func record(values []given) pipeline.StepFunc {
 				continue
 			}
 
-			errs = append(errs, sc.Record(v.key, v.value))
+			errs = append(errs, pipeline.Record[any]{Key: v.key}.Store(sc, v.value))
 		}
 
 		return errors.Join(errs...)

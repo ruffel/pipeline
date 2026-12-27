@@ -46,8 +46,8 @@ func ExampleGroupNode_SkipWhen() {
 	}
 
 	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.Group("prechecks", pipeline.ObserveFunc("ring", ring)).SkipWhen(begun),
-		pipeline.Group("node7", pipeline.EffectFunc("packages", upgrade)),
+		pipeline.Group("prechecks", pipeline.Observe("ring", pipeline.StepFunc(ring))).SkipWhen(begun),
+		pipeline.Group("node7", pipeline.Effect("packages", pipeline.StepFunc(upgrade))),
 	)
 	if err != nil {
 		fmt.Println(err)

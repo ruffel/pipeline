@@ -148,7 +148,7 @@ func TestRun_FlushesEveryFlusherAfterTheLastEvent(t *testing.T) {
 	t.Parallel()
 
 	first, second := &flusher{panics: true}, &flusher{}
-	plan := mustPlan(t, pipeline.Effect("a", ok()))
+	plan := mustPlan(t, pipeline.Effect("a", ok()).NoUndo("nothing to undo"))
 
 	j := pipeline.MemoryJournal()
 

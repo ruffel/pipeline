@@ -15,7 +15,7 @@ func TestTyped_RestoreLoadsWhatBackupStored(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	journal := filepath.Join(dir, "upgrade.journal")
+	journal := filepath.Join(dir, "deploy.journal")
 
 	var restored string
 
@@ -37,7 +37,7 @@ func TestTyped_RestoreLoadsWhatBackupStored(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := filepath.Join(dir, "upgrade.tar")
+	want := filepath.Join(dir, "deploy.tar")
 	if restored != want {
 		t.Fatalf("restored %q, want %q", restored, want)
 	}
@@ -58,13 +58,13 @@ func TestTyped_OnlyBackupStoresTheArchive(t *testing.T) {
 
 	var refused error
 
-	plan, err := pipeline.NewPlan("upgrade",
+	plan, err := pipeline.NewPlan("deploy",
 		pipeline.Effect("backup", backup{t.TempDir()}),
-		pipeline.EffectFunc("restore", func(_ context.Context, sc *pipeline.StepContext) error {
+		pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			refused = archive.Store(sc, "/tmp/other.tar")
 
 			return nil
-		}),
+		})),
 	)
 	if err != nil {
 		t.Fatal(err)

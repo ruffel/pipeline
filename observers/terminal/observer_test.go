@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -13,7 +15,6 @@ import (
 
 	"github.com/ruffel/pipeline"
 	"github.com/ruffel/pipeline/observers/terminal"
-	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -97,7 +98,7 @@ func TestObserver_SequentialRun(t *testing.T) {
 		},
 	)
 
-	pipelinetest.Golden(t, "sequential-run", []byte(out))
+	golden(t, "sequential-run", []byte(out))
 }
 
 func rolling() *pipeline.NodeSpec {
@@ -387,7 +388,7 @@ func TestObserver_TheClosingBoxListsWarnings(t *testing.T) {
 		pipeline.Event{Kind: pipeline.EventRunFinished, Path: "upgrade", Outcome: pipeline.OutcomeFailed, DurationMs: 400},
 	)
 
-	pipelinetest.Golden(t, "closing-box-warnings", []byte(out[strings.LastIndex(out, "╭"):]))
+	golden(t, "closing-box-warnings", []byte(out[strings.LastIndex(out, "╭"):]))
 }
 
 // A rollback's closing box lists what each Undo that passed recorded: it is
@@ -661,7 +662,10 @@ func TestObserver_ARealRun(t *testing.T) {
 	plan, err := pipeline.NewPlan("deploy",
 		pipeline.Group("hosts",
 			pipeline.Effect("web1", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
-				return sc.Item("disk0", pipeline.ItemPassed, "")
+				items := sc.NewItems()
+				items.Add("disk0", nil, "")
+
+				return items.Err()
 			})),
 			pipeline.Effect("web2", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 				return errors.New("unreachable")
@@ -774,4 +778,20 @@ func TestObserver_WithPaletteChangesTheIcons(t *testing.T) {
 	assert.Contains(t, out, "OK node1")
 	assert.NotContains(t, out, "✓")
 	assert.NotContains(t, out, "✗")
+}
+
+// golden compares got with testdata/<name>.golden, which a run of the tests
+// with UPDATE_GOLDEN=1 writes.
+func golden(t *testing.T, name string, got []byte) {
+	t.Helper()
+
+	path := filepath.Join("testdata", name+".golden")
+
+	if os.Getenv("UPDATE_GOLDEN") != "" {
+		require.NoError(t, os.WriteFile(path, got, 0o600))
+	}
+
+	want, err := os.ReadFile(path) //nolint:gosec // A file in this package's own testdata.
+	require.NoError(t, err)
+	assert.Equal(t, string(want), string(got))
 }

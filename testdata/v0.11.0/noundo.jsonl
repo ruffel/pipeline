@@ -1,0 +1,21 @@
+{"v":1,"seq":1,"ts":"2026-12-27T10:59:40.960698628Z","kind":"run.started","run":"52ef0f9772537eb9","path":"p","attempt":1,"plan":{"name":"p","path":"p","kind":"group","failure":"stop","children":[{"name":"archive","path":"p/archive","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"edit","path":"p/edit","kind":"effect","tries":1,"timeout":60000000000,"noUndo":"the archive's Undo restores the config"},{"name":"notify","path":"p/notify","kind":"effect","tries":1,"timeout":60000000000}]},"fingerprint":"sha256:34ea63d40f13186132f993c31e1f2ff6290e5e038d19e8d82b7cc9c9156e1b3a","pid":4242,"host":"builder"}
+{"v":1,"seq":2,"ts":"2026-12-27T10:59:40.96095383Z","kind":"step.started","run":"52ef0f9772537eb9","path":"p/archive"}
+{"v":1,"seq":3,"ts":"2026-12-27T10:59:40.96118008Z","kind":"step.running","run":"52ef0f9772537eb9","path":"p/archive","try":1}
+{"v":1,"seq":4,"ts":"2026-12-27T10:59:40.961382788Z","kind":"value","run":"52ef0f9772537eb9","path":"p/archive","key":"previous","value":"archive-old"}
+{"v":1,"seq":5,"ts":"2026-12-27T10:59:40.961605565Z","kind":"step.finished","run":"52ef0f9772537eb9","path":"p/archive","outcome":"passed"}
+{"v":1,"seq":6,"ts":"2026-12-27T10:59:40.961835151Z","kind":"step.started","run":"52ef0f9772537eb9","path":"p/edit"}
+{"v":1,"seq":7,"ts":"2026-12-27T10:59:40.962122061Z","kind":"step.running","run":"52ef0f9772537eb9","path":"p/edit","try":1}
+{"v":1,"seq":8,"ts":"2026-12-27T10:59:40.962317967Z","kind":"value","run":"52ef0f9772537eb9","path":"p/edit","key":"previous","value":"edit-old"}
+{"v":1,"seq":9,"ts":"2026-12-27T10:59:40.962507374Z","kind":"step.finished","run":"52ef0f9772537eb9","path":"p/edit","outcome":"passed"}
+{"v":1,"seq":10,"ts":"2026-12-27T10:59:40.962765798Z","kind":"step.started","run":"52ef0f9772537eb9","path":"p/notify"}
+{"v":1,"seq":11,"ts":"2026-12-27T10:59:40.9629382Z","kind":"step.running","run":"52ef0f9772537eb9","path":"p/notify","try":1}
+{"v":1,"seq":12,"ts":"2026-12-27T10:59:40.963131863Z","kind":"value","run":"52ef0f9772537eb9","path":"p/notify","key":"previous","value":"notify-old"}
+{"v":1,"seq":13,"ts":"2026-12-27T10:59:40.963280927Z","kind":"step.finished","run":"52ef0f9772537eb9","path":"p/notify","outcome":"passed"}
+{"v":1,"seq":14,"ts":"2026-12-27T10:59:40.96341023Z","kind":"run.finished","run":"52ef0f9772537eb9","path":"p","outcome":"passed","ms":2}
+{"v":4,"seq":15,"ts":"2026-12-27T10:59:40.964058943Z","kind":"run.started","run":"afa077bab60d4242","path":"p","attempt":2,"plan":{"name":"p","path":"p","kind":"group","failure":"stop","children":[{"name":"archive","path":"p/archive","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"edit","path":"p/edit","kind":"effect","tries":1,"timeout":60000000000,"noUndo":"the archive's Undo restores the config"},{"name":"notify","path":"p/notify","kind":"effect","tries":1,"timeout":60000000000}]},"fingerprint":"sha256:34ea63d40f13186132f993c31e1f2ff6290e5e038d19e8d82b7cc9c9156e1b3a","rollback":true,"pid":4242,"host":"builder"}
+{"v":4,"seq":16,"ts":"2026-12-27T10:59:40.964326317Z","kind":"undo.finished","run":"afa077bab60d4242","path":"p/notify","outcome":"skipped","reason":"no-undo"}
+{"v":4,"seq":17,"ts":"2026-12-27T10:59:40.964449168Z","kind":"message","run":"afa077bab60d4242","path":"p/edit","level":"info","message":"no undo: the archive's Undo restores the config"}
+{"v":4,"seq":18,"ts":"2026-12-27T10:59:40.964471787Z","kind":"undo.finished","run":"afa077bab60d4242","path":"p/edit","outcome":"skipped","reason":"no-undo","noUndo":"the archive's Undo restores the config"}
+{"v":4,"seq":19,"ts":"2026-12-27T10:59:40.964616035Z","kind":"undo.started","run":"afa077bab60d4242","path":"p/archive"}
+{"v":4,"seq":20,"ts":"2026-12-27T10:59:40.964765706Z","kind":"undo.finished","run":"afa077bab60d4242","path":"p/archive","outcome":"undone"}
+{"v":4,"seq":21,"ts":"2026-12-27T10:59:40.96496588Z","kind":"run.finished","run":"afa077bab60d4242","path":"p","outcome":"passed"}

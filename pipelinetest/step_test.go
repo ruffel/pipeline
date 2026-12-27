@@ -27,7 +27,7 @@ func TestRunStep_ReturnsWhatTheStepRecorded(t *testing.T) {
 			_, _ = fmt.Fprintln(sc.Stdout(), long)
 			_, _ = fmt.Fprintln(sc.Stderr(), "E: oops")
 
-			if err := sc.Item("node1", pipeline.ItemPassed, "ok"); err != nil {
+			if err := passItem(sc, "node1", "ok"); err != nil {
 				return err
 			}
 
@@ -35,7 +35,7 @@ func TestRunStep_ReturnsWhatTheStepRecorded(t *testing.T) {
 				return err
 			}
 
-			return sc.Record("version", "8.2")
+			return putValue(sc, "version", "8.2")
 		})))
 
 	require.NoError(t, r.Err)
@@ -156,11 +156,11 @@ func TestRunStep_UnderAndGiven(t *testing.T) {
 	step := pipeline.Effect("restart", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		var archive, version string
 
-		if found, err := sc.Recorded("upgrade/backup", "archive", &archive); err != nil || !found {
+		if found, err := getValue(sc, "upgrade/backup", "archive", &archive); err != nil || !found {
 			return fmt.Errorf("archive: found %v, %w", found, err)
 		}
 
-		if found, err := sc.Recorded("upgrade/nodes/node1/packages", "version", &version); err != nil || !found {
+		if found, err := getValue(sc, "upgrade/nodes/node1/packages", "version", &version); err != nil || !found {
 			return fmt.Errorf("version: found %v, %w", found, err)
 		}
 
@@ -187,7 +187,7 @@ func TestRunStep_GivenStepsRunFirst(t *testing.T) {
 	step := pipeline.Effect("x", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		var v int
 
-		found, err := sc.Recorded("upgrade/late", "v", &v)
+		found, err := getValue(sc, "upgrade/late", "v", &v)
 		if err != nil || !found {
 			return fmt.Errorf("found %v, %w", found, err)
 		}
@@ -211,7 +211,7 @@ func TestRunStep_RanGivesAStepThatRecordedNothing(t *testing.T) {
 	step := pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		archive := "none"
 
-		found, err := sc.Recorded("upgrade/backup", "archive", &archive)
+		found, err := getValue(sc, "upgrade/backup", "archive", &archive)
 		if err != nil {
 			return err
 		}
@@ -299,7 +299,7 @@ func TestRunStep_PassesRunOptions(t *testing.T) {
 	type inputs struct{ Token pipeline.Secret }
 
 	step := pipeline.Effect("login", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
-		in, ok := sc.Inputs().(inputs)
+		in, ok := pipeline.InputsOf[inputs](sc)
 		if !ok {
 			return errors.New("no inputs")
 		}

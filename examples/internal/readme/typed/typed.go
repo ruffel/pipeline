@@ -1,5 +1,4 @@
-// Package typed is the README's typed recorded value, in "Passing values
-// between steps": a Record declared once, which one step stores, another
+// Package typed is the reference's "Recorded values and inputs": a Record declared once, which one step stores, another
 // loads and a status command reads from the journal. Making and restoring
 // the archive are stubs.
 package typed
@@ -18,7 +17,7 @@ type (
 )
 
 func newPlan(dir string, restored *string) (*pipeline.Plan, error) {
-	return pipeline.NewPlan("upgrade",
+	return pipeline.NewPlan("deploy",
 		pipeline.Effect("backup", backup{dir}),
 		pipeline.Effect("restore", restore{restored}),
 	)
@@ -26,10 +25,10 @@ func newPlan(dir string, restored *string) (*pipeline.Plan, error) {
 
 // archive is where the backup step put its archive: declared once, with its
 // type, for every step and command that stores or reads it.
-var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
+var archive = pipeline.Record[string]{Step: "deploy/backup", Key: "archive"}
 
 func (b backup) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	path := filepath.Join(b.dir, "upgrade.tar")
+	path := filepath.Join(b.dir, "deploy.tar")
 	if err := archive.Store(sc, path); err != nil {
 		return err
 	}
@@ -50,15 +49,15 @@ func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	return r.restore(ctx, path)
 }
 
-// lastArchive is a status command's: it reads the same Record from the
-// journal.
+// lastArchive is from "Recorded values and inputs": a status command reads
+// the same Record from the journal.
 func lastArchive(journal string) (string, error) {
 	st, err := pipeline.Inspect(journal)
 	if err != nil {
 		return "", err
 	}
 
-	path, _, err := archive.FromState(st)
+	path, _, err := archive.Load(st)
 
 	return path, err
 }

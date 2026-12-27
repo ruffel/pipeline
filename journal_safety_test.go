@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -221,7 +222,7 @@ func TestInspect_AMissingJournalIsNotAnEmptyOne(t *testing.T) {
 	require.NoError(t, err, "an empty journal is an empty state")
 	assert.Empty(t, state.Attempts)
 	assert.False(t, state.Live)
-	assert.Equal(t, "nothing has run yet\n", pipeline.DescribeState(state))
+	assert.Equal(t, "nothing has run yet\n", cli.DescribeState(state))
 
 	events, state, err = pipeline.ReadEvents(path)
 	require.NoError(t, err)

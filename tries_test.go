@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -71,7 +71,7 @@ func TestTries_IsTheNumberOfTriesWithBackoffBetween(t *testing.T) {
 	events, err := j.Events()
 	require.NoError(t, err)
 	assert.Equal(t, []int{1, 2}, retries(events))
-	assert.Contains(t, pipeline.Describe(plan), "a (effect, 3 tries, 1h0m0s apart)")
+	assert.Contains(t, cli.Describe(plan.Spec()), "a (effect, 3 tries, 1h0m0s apart)")
 }
 
 // A permanent error is the step's last try, with tries left, and the step
@@ -255,27 +255,11 @@ func TestPermanent_InAFailureHandler(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t,
 		pipeline.Group("g", pipeline.Effect("a", fail("down"))).
-			RecoverOnFailure(pipeline.Effect("recover", failsWith(&calls, func(int32) error {
-				return pipeline.Permanent(errors.New("cannot recover"))
+			OnFailure(pipeline.Effect("cleanup", failsWith(&calls, func(int32) error {
+				return pipeline.Permanent(errors.New("cannot clean up"))
 			})).Tries(3, 0)),
 	))
 
-	require.ErrorContains(t, out.err, "cannot recover")
+	require.ErrorContains(t, out.err, "cannot clean up")
 	assert.Equal(t, int32(1), calls.Load())
-}
-
-// The plain observer shows a permanent failure as any other: by the wrapped
-// error's own message, and with no retry.
-func TestPermanent_PlainObserverShowsTheError(t *testing.T) {
-	t.Parallel()
-
-	var buf strings.Builder
-
-	_, err := pipeline.Run(t.Context(), mustPlan(t,
-		pipeline.Effect("a", signals(pipeline.Permanent(errors.New("bad input")))).Tries(3, 0),
-	), pipeline.MemoryJournal(), pipeline.WithObservers(pipeline.NewPlainObserver(&buf)))
-
-	require.Error(t, err)
-	assert.Contains(t, buf.String(), "bad input")
-	assert.NotContains(t, buf.String(), "retrying")
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 )
 
 // These tests run the commands on site.jsonl in a directory of their own, as
@@ -28,7 +29,7 @@ func TestCommands_RunStatusRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	view := pipeline.NewPlainObserver(io.Discard)
+	view := plain.New(io.Discard)
 
 	if err := status(); err == nil {
 		t.Error("status found a journal before anything ran")

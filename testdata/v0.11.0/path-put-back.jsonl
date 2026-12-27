@@ -1,0 +1,31 @@
+{"v":1,"seq":1,"ts":"2026-12-27T10:59:40.940355257Z","kind":"run.started","run":"771f22ad38e4425c","path":"p","attempt":1,"plan":{"name":"p","path":"p","kind":"group","failure":"stop","children":[{"name":"backup","path":"p/backup","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"alter-table","path":"p/alter-table","kind":"effect","irreversible":true,"tries":1,"timeout":60000000000},{"name":"node1","path":"p/node1","kind":"effect","undo":true,"tries":1,"timeout":60000000000}]},"fingerprint":"sha256:79da6ea3dd702a5de61461cfbbb18608f3596022be60424cdd345c11d1983c2e","pid":4242,"host":"builder"}
+{"v":1,"seq":2,"ts":"2026-12-27T10:59:40.940630837Z","kind":"step.started","run":"771f22ad38e4425c","path":"p/backup"}
+{"v":1,"seq":3,"ts":"2026-12-27T10:59:40.940819342Z","kind":"step.running","run":"771f22ad38e4425c","path":"p/backup","try":1}
+{"v":1,"seq":4,"ts":"2026-12-27T10:59:40.941133862Z","kind":"value","run":"771f22ad38e4425c","path":"p/backup","key":"previous","value":"backup-old"}
+{"v":1,"seq":5,"ts":"2026-12-27T10:59:40.941417663Z","kind":"step.finished","run":"771f22ad38e4425c","path":"p/backup","outcome":"passed"}
+{"v":1,"seq":6,"ts":"2026-12-27T10:59:40.9416764Z","kind":"step.started","run":"771f22ad38e4425c","path":"p/alter-table"}
+{"v":1,"seq":7,"ts":"2026-12-27T10:59:40.941858157Z","kind":"step.running","run":"771f22ad38e4425c","path":"p/alter-table","try":1}
+{"v":1,"seq":8,"ts":"2026-12-27T10:59:40.941970207Z","kind":"value","run":"771f22ad38e4425c","path":"p/alter-table","key":"previous","value":"alter-table-old"}
+{"v":1,"seq":9,"ts":"2026-12-27T10:59:40.942062649Z","kind":"step.finished","run":"771f22ad38e4425c","path":"p/alter-table","outcome":"passed"}
+{"v":1,"seq":10,"ts":"2026-12-27T10:59:40.942242568Z","kind":"step.started","run":"771f22ad38e4425c","path":"p/node1"}
+{"v":1,"seq":11,"ts":"2026-12-27T10:59:40.942406402Z","kind":"step.running","run":"771f22ad38e4425c","path":"p/node1","try":1}
+{"v":1,"seq":12,"ts":"2026-12-27T10:59:40.942517201Z","kind":"value","run":"771f22ad38e4425c","path":"p/node1","key":"previous","value":"node1-old"}
+{"v":1,"seq":13,"ts":"2026-12-27T10:59:40.942621328Z","kind":"step.finished","run":"771f22ad38e4425c","path":"p/node1","outcome":"failed","error":{"kind":"error","message":"node1 failed"}}
+{"v":1,"seq":14,"ts":"2026-12-27T10:59:40.942846083Z","kind":"run.finished","run":"771f22ad38e4425c","path":"p","outcome":"failed","error":{"kind":"error","message":"p/node1: node1 failed"},"ms":2}
+{"v":1,"seq":15,"ts":"2026-12-27T10:59:40.943536354Z","kind":"run.started","run":"95e415214eaa0ac4","path":"p","attempt":2,"plan":{"name":"p","path":"p","kind":"group","failure":"stop","children":[{"name":"backup","path":"p/backup","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"node1","path":"p/node1","kind":"effect","undo":true,"tries":1,"timeout":60000000000}]},"fingerprint":"sha256:02d60ed4eabd882b9b32861455703b5811789448b718c4c9d9d4c8cdd45bc71c","resumes":{"run":"771f22ad38e4425c","attempt":1,"outcome":"failed"},"pid":4242,"host":"builder"}
+{"v":1,"seq":16,"ts":"2026-12-27T10:59:40.943690469Z","kind":"plan.changed","run":"95e415214eaa0ac4","path":"p","removed":["p/alter-table"]}
+{"v":1,"seq":17,"ts":"2026-12-27T10:59:40.943805561Z","kind":"step.finished","run":"95e415214eaa0ac4","path":"p/backup","outcome":"skipped","reason":"earlier-attempt"}
+{"v":1,"seq":18,"ts":"2026-12-27T10:59:40.943896337Z","kind":"step.started","run":"95e415214eaa0ac4","path":"p/node1"}
+{"v":1,"seq":19,"ts":"2026-12-27T10:59:40.943987298Z","kind":"step.running","run":"95e415214eaa0ac4","path":"p/node1","try":1}
+{"v":1,"seq":20,"ts":"2026-12-27T10:59:40.944183301Z","kind":"value","run":"95e415214eaa0ac4","path":"p/node1","key":"previous","value":"node1-old"}
+{"v":1,"seq":21,"ts":"2026-12-27T10:59:40.944355049Z","kind":"step.finished","run":"95e415214eaa0ac4","path":"p/node1","outcome":"failed","error":{"kind":"error","message":"node1 failed"}}
+{"v":1,"seq":22,"ts":"2026-12-27T10:59:40.944486566Z","kind":"run.finished","run":"95e415214eaa0ac4","path":"p","outcome":"failed","error":{"kind":"error","message":"p/node1: node1 failed"}}
+{"v":1,"seq":23,"ts":"2026-12-27T10:59:40.945200413Z","kind":"run.started","run":"e87ef2a34a94f323","path":"p","attempt":3,"plan":{"name":"p","path":"p","kind":"group","failure":"stop","children":[{"name":"backup","path":"p/backup","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"alter-table","path":"p/alter-table","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"node1","path":"p/node1","kind":"effect","undo":true,"tries":1,"timeout":60000000000}]},"fingerprint":"sha256:79da6ea3dd702a5de61461cfbbb18608f3596022be60424cdd345c11d1983c2e","resumes":{"run":"95e415214eaa0ac4","attempt":2,"outcome":"failed"},"pid":4242,"host":"builder"}
+{"v":1,"seq":24,"ts":"2026-12-27T10:59:40.945417964Z","kind":"plan.changed","run":"e87ef2a34a94f323","path":"p","added":["p/alter-table"]}
+{"v":1,"seq":25,"ts":"2026-12-27T10:59:40.945601804Z","kind":"step.finished","run":"e87ef2a34a94f323","path":"p/backup","outcome":"skipped","reason":"earlier-attempt"}
+{"v":1,"seq":26,"ts":"2026-12-27T10:59:40.945806122Z","kind":"step.finished","run":"e87ef2a34a94f323","path":"p/alter-table","outcome":"skipped","reason":"earlier-attempt"}
+{"v":1,"seq":27,"ts":"2026-12-27T10:59:40.945988411Z","kind":"step.started","run":"e87ef2a34a94f323","path":"p/node1"}
+{"v":1,"seq":28,"ts":"2026-12-27T10:59:40.946168765Z","kind":"step.running","run":"e87ef2a34a94f323","path":"p/node1","try":1}
+{"v":1,"seq":29,"ts":"2026-12-27T10:59:40.946320622Z","kind":"value","run":"e87ef2a34a94f323","path":"p/node1","key":"previous","value":"node1-old"}
+{"v":1,"seq":30,"ts":"2026-12-27T10:59:40.946459555Z","kind":"step.finished","run":"e87ef2a34a94f323","path":"p/node1","outcome":"failed","error":{"kind":"error","message":"node1 failed"}}
+{"v":1,"seq":31,"ts":"2026-12-27T10:59:40.94668327Z","kind":"run.finished","run":"e87ef2a34a94f323","path":"p","outcome":"failed","error":{"kind":"error","message":"p/node1: node1 failed"},"ms":1}

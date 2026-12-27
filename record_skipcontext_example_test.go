@@ -11,7 +11,7 @@ import (
 // A condition reads a Record as a step loads it. Once an attempt has stopped
 // node7, the precheck that every node is up would fail every resume, so the
 // condition skips it on the value the stop step stored.
-func ExampleRecord_FromSkipContext() {
+func ExampleRecord_Load() {
 	stopped := pipeline.Record[bool]{Step: "upgrade/node7/stop", Key: "stopped"}
 
 	stop := func(_ context.Context, sc *pipeline.StepContext) error {
@@ -31,7 +31,7 @@ func ExampleRecord_FromSkipContext() {
 	// An error, such as a Step that is no step of the plan, leaves the
 	// precheck to run, and to fail if a node is down.
 	wasStopped := func(c *pipeline.SkipContext) (string, bool) {
-		was, _, err := stopped.FromSkipContext(c)
+		was, _, err := stopped.Load(c)
 		if err != nil || !was {
 			return "", false
 		}
@@ -40,10 +40,10 @@ func ExampleRecord_FromSkipContext() {
 	}
 
 	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.ObserveFunc("ring", nothing).SkipWhen(wasStopped),
+		pipeline.Observe("ring", pipeline.StepFunc(nothing)).SkipWhen(wasStopped),
 		pipeline.Group("node7",
-			pipeline.EffectFunc("stop", stop),
-			pipeline.EffectFunc("packages", upgrade),
+			pipeline.Effect("stop", pipeline.StepFunc(stop)),
+			pipeline.Effect("packages", pipeline.StepFunc(upgrade)),
 		),
 	)
 	if err != nil {

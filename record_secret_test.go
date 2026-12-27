@@ -108,7 +108,7 @@ func TestRecord_RefusesAnInputSecret(t *testing.T) {
 			t.Parallel()
 
 			out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
-				return s.Record("conn", value)
+				return putValue(s, "conn", value)
 			})
 
 			require.ErrorIs(t, err, pipeline.ErrSecretRecorded)
@@ -131,7 +131,7 @@ func TestRecord_FindsASecretHoweverJSONEscapesIt(t *testing.T) {
 	require.NotContains(t, string(raw), awkwardSecret, "the secret is escaped in JSON")
 
 	out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
-		return s.Record("v", json.RawMessage(raw))
+		return putValue(s, "v", json.RawMessage(raw))
 	})
 
 	require.ErrorIs(t, err, pipeline.ErrSecretRecorded)
@@ -145,7 +145,7 @@ func TestRecord_RefusesAKeyThatHoldsAnInputSecret(t *testing.T) {
 	t.Parallel()
 
 	out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
-		return s.Record("token-"+adminPassword, "fine")
+		return putValue(s, "token-"+adminPassword, "fine")
 	})
 
 	require.ErrorIs(t, err, pipeline.ErrSecretRecorded)
@@ -162,7 +162,7 @@ func TestRecordOnce_RefusesAnInputSecret(t *testing.T) {
 	out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
 		var err error
 
-		recorded, err = s.RecordOnce("before", "was "+adminPassword)
+		recorded, err = putValueOnce(s, "before", "was "+adminPassword)
 
 		return err
 	})
@@ -214,7 +214,7 @@ func TestRecord_RefusesASecret(t *testing.T) {
 				t.Parallel()
 
 				out, err := recordInStep(t, inputs, func(s *pipeline.StepContext) error {
-					return s.Record("cfg", value)
+					return putValue(s, "cfg", value)
 				})
 
 				require.ErrorIs(t, err, pipeline.ErrSecretRecorded)
@@ -231,10 +231,10 @@ func TestItem_RefusesAnIDThatHoldsAnInputSecret(t *testing.T) {
 
 	for name, do := range map[string]func(*pipeline.StepContext, string) error{
 		"Item": func(s *pipeline.StepContext, id string) error {
-			return s.Item(id, pipeline.ItemPassed, "ok")
+			return putItem(s, id, pipeline.ItemPassed, "ok", nil)
 		},
-		"ItemWith": func(s *pipeline.StepContext, id string) error {
-			return s.ItemWith(id, pipeline.ItemPassed, "ok", map[string]string{"host": "db"})
+		"Record": func(s *pipeline.StepContext, id string) error {
+			return putItem(s, id, pipeline.ItemPassed, "ok", map[string]string{"host": "db"})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -255,11 +255,11 @@ func TestItem_RefusesAnIDThatHoldsAnInputSecret(t *testing.T) {
 
 // Item data is redacted, as a message is, so a secret in it is masked
 // rather than refused.
-func TestItemWith_StillRedactsASecretInItsData(t *testing.T) {
+func TestItemsRecord_StillRedactsASecretInItsData(t *testing.T) {
 	t.Parallel()
 
 	out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
-		return s.ItemWith("db", pipeline.ItemFailed, "rejected "+adminPassword,
+		return putItem(s, "db", pipeline.ItemFailed, "rejected "+adminPassword,
 			map[string]string{"tried": adminPassword})
 	})
 
@@ -276,16 +276,16 @@ func TestRecord_AcceptsWhatOnlySharesAShortSecret(t *testing.T) {
 	t.Parallel()
 
 	out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
-		if err := s.Record("fruit", map[string]string{"an": "banana"}); err != nil {
+		if err := putValue(s, "fruit", map[string]string{"an": "banana"}); err != nil {
 			return err
 		}
 
 		// Part of a longer secret is not the secret.
-		if err := s.Record("partial", "correct-horse"); err != nil {
+		if err := putValue(s, "partial", "correct-horse"); err != nil {
 			return err
 		}
 
-		return s.Item("banana", pipeline.ItemPassed, "")
+		return putItem(s, "banana", pipeline.ItemPassed, "", nil)
 	})
 
 	require.NoError(t, err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ruffel/pipeline"
 )
@@ -38,6 +39,8 @@ func next10Advice(next pipeline.Next) string {
 		advice += "\nor undo it with: migrate rollback"
 	case pipeline.RollbackIrreversible:
 		advice += "\nthere is no going back: " + next.PointOfNoReturn + " can't be undone"
+	case pipeline.RollbackUndeclared:
+		advice += "\nit can't be undone until the plan says how: " + strings.Join(next.Undeclared, ", ")
 	case pipeline.RollbackBusy, pipeline.RollbackNothingToUndo, pipeline.RollbackRemoved:
 	default:
 	}
@@ -51,9 +54,9 @@ func ExampleState_Next() {
 	reindex := errors.New("reindex timed out")
 
 	plan, err := pipeline.NewPlan("migrate",
-		pipeline.EffectFunc("backup", func(context.Context, *pipeline.StepContext) error { return nil }),
-		pipeline.EffectFunc("drop-columns", func(context.Context, *pipeline.StepContext) error { return nil }).Irreversible(),
-		pipeline.EffectFunc("reindex", func(context.Context, *pipeline.StepContext) error { return reindex }),
+		pipeline.Effect("backup", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return nil })),
+		pipeline.Effect("drop-columns", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return nil })).Irreversible(),
+		pipeline.Effect("reindex", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return reindex })),
 	)
 	if err != nil {
 		fmt.Println(err)

@@ -6,28 +6,9 @@ import (
 	"time"
 )
 
-// SchemaVersion is the newest journal format this package reads and writes.
-// Readers accept every version up to their own and refuse newer ones.
-//
-// Each attempt is written in the oldest version that says everything about
-// it, so a journal that uses nothing newer stays readable by older releases:
-//
-//   - 1 is an attempt whose plan has no [GroupNode.DrainOnStop] group.
-//   - 2 is an attempt whose plan has one. Its events are those of version
-//     1. The number is there for programs built before the option existed:
-//     they refuse the journal, where they would otherwise resume it with a
-//     plan that a stop can cut short in the middle of such a group.
-//   - 3 is an attempt whose plan has a [GroupNode.OrderFrom] group, or that
-//     carries on in an order such a group has settled. The start of the
-//     group carries the order its children run in. Programs built before
-//     the option existed refuse the journal, where they would otherwise
-//     resume the group in the plan's own order.
-//   - 4 is a rollback with a step marked [StepNode.NoUndo] to reach. The
-//     step's undo.finished carries [Event.NoUndo], and once the rollback
-//     passes the step goes back to never started. Programs built before
-//     that refuse the journal, where they would otherwise take the step as
-//     still done, and a later run would skip it although another step's
-//     Undo has taken its work back.
+// SchemaVersion is the journal format this package writes, and the newest it
+// reads. Readers accept every version up to their own and refuse newer ones.
+// JOURNAL.md says what the earlier versions were.
 //
 // Readers ignore event kinds and fields they don't know. So a new kind or
 // field that only informs viewers, which an older reader can pass over
@@ -35,15 +16,7 @@ import (
 // what [Replay] computes, or that an older writer must not carry on from
 // without honouring, needs a new version, so that older programs refuse the
 // journal instead of misreading it.
-const SchemaVersion = schemaNoUndo
-
-// The schema versions. An event with none set is written as the first.
-const (
-	schemaBase   = 1
-	schemaDrain  = 2
-	schemaOrder  = 3
-	schemaNoUndo = 4
-)
+const SchemaVersion = 4
 
 // EventKind says what an [Event] records.
 type EventKind string
@@ -57,9 +30,11 @@ const (
 
 	EventGroupStarted  EventKind = "group.started"
 	EventGroupFinished EventKind = "group.finished"
-	// EventGroupReset records a group's recovery handler starting: everything
-	// in the group goes back to never started. See
-	// [GroupNode.RecoverOnFailure].
+	// EventGroupReset is a group going back to never started as its failure
+	// handler starts: everything beneath it is forgotten, as if no attempt
+	// had touched it. Nothing writes it now. The journals of v0.11 and
+	// earlier have it for a group built with RecoverOnFailure, which v0.12
+	// removed, and they still replay.
 	EventGroupReset EventKind = "group.reset"
 
 	EventStepStarted EventKind = "step.started"
@@ -81,8 +56,7 @@ const (
 	// EventItem is a step's result for one target.
 	EventItem EventKind = "item"
 	// EventTargets declares targets of a step that have no result yet, as
-	// [ItemPending], or marks them [ItemAnswered]: they have replied, and
-	// their results are still to be recorded. See [StepContext.NewItems].
+	// [ItemPending]. See [StepContext.NewItems].
 	EventTargets EventKind = "targets"
 	// EventWarning is something a step recorded as wrong that did not fail
 	// it, with RecordWarning. Unlike a message it is durable, and replayed
@@ -162,8 +136,9 @@ const (
 	// started.
 	ReasonRunSkipped Reason = "run-skipped"
 	// ReasonNoUndo means a rollback did not undo a step because the step
-	// has no Undo. Unless the step is marked [StepNode.NoUndo], which its
-	// undo.finished says in [Event.NoUndo], the step is left as it was.
+	// is marked [StepNode.NoUndo], which its undo.finished says in
+	// [Event.NoUndo]. In a journal of v0.11 or earlier the step may have had
+	// no Undo and no mark: it is then left as it was.
 	ReasonNoUndo Reason = "no-undo"
 	// ReasonCondition means the element's SkipWhen condition skipped it
 	// before it started. See [StepNode.SkipWhen].
@@ -290,7 +265,7 @@ const (
 )
 
 // ItemStatus is a step's result for one target, or, for a target that has
-// none yet, [ItemPending] or [ItemAnswered].
+// none yet, [ItemPending].
 type ItemStatus string
 
 // The item statuses.
@@ -304,13 +279,13 @@ const (
 
 	// ItemPending is a target a step declared with [StepContext.NewItems],
 	// and that has had no result since. It is not a result: a step records
-	// none with [StepContext.Item], and only a targets event carries it.
+	// none with [Items.Record], and only a targets event carries it.
 	ItemPending ItemStatus = "pending"
-	// ItemAnswered is a target that has replied, as [Items.Answered]
-	// marks it, and whose result is not recorded yet. It is not a result
-	// either.
-	ItemAnswered ItemStatus = "answered"
 )
+
+// itemAnswered is what v0.11 and earlier could mark a target that had
+// replied, and had no result yet. It reads as pending.
+const itemAnswered = "answered"
 
 // Event is one line of the journal, and what observers receive. Which fields
 // are set depends on Kind: JOURNAL.md, in the repository, lists them for each
@@ -360,7 +335,7 @@ type Event struct {
 	Order []string `json:"order,omitempty"`
 
 	// *.finished and step.retry. Error is on a failed item too, when it was
-	// recorded with Items.Add or Items.AddWith. Try is on step.running and
+	// recorded with Items.Add. Try is on step.running and
 	// a step's warning too: the try that called Run, or that recorded the
 	// warning.
 	Outcome    Outcome    `json:"outcome,omitempty"`
@@ -381,8 +356,8 @@ type Event struct {
 
 	// item, targets, message and progress.
 	// Item and ItemStatus are an item event's target and its result.
-	// Targets are a targets event's, and ItemStatus is then what they are:
-	// ItemPending or ItemAnswered.
+	// Targets are a targets event's, and ItemStatus is then
+	// ItemPending.
 	Item       string     `json:"item,omitempty"`
 	ItemStatus ItemStatus `json:"itemStatus,omitempty"`
 	Targets    []string   `json:"targets,omitempty"`
@@ -399,7 +374,7 @@ type Event struct {
 	Line      string `json:"line,omitempty"`
 	Continued bool   `json:"continued,omitempty"`
 
-	// custom, and an item recorded with ItemWith: the step's own data. On
+	// custom, and an item recorded with Items.Record: the step's own data. On
 	// run.started, what the attempt was given with WithRunData.
 	Type string          `json:"type,omitempty"`
 	Data json.RawMessage `json:"data,omitempty"`

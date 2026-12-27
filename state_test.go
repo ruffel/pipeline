@@ -52,6 +52,48 @@ func runFinished(run string, o pipeline.Outcome) pipeline.Event {
 	return pipeline.Event{Kind: pipeline.EventRunFinished, Run: run, Outcome: o}
 }
 
+// Nothing writes group.reset now, but the journals of v0.11 and earlier have
+// it, for a group whose failure handler put it back: all that ran beneath the
+// group is forgotten, but for an irreversible step, which nothing takes back.
+func TestReplay_AGroupResetOfAnOlderJournal(t *testing.T) {
+	t.Parallel()
+
+	first := runStarted("r1", 1)
+	first.Plan = &pipeline.NodeSpec{Name: "p", Path: "p", Kind: pipeline.KindGroup, Children: []pipeline.NodeSpec{{
+		Name: "node", Path: "p/node", Kind: pipeline.KindGroup, Recovers: true,
+		Children: []pipeline.NodeSpec{
+			{Name: "format", Path: "p/node/format", Kind: pipeline.KindEffect, Irreversible: true},
+			{Name: "apply", Path: "p/node/apply", Kind: pipeline.KindEffect, Undo: true},
+		},
+		OnFailure: &pipeline.NodeSpec{Name: "restore", Path: "p/node/restore", Kind: pipeline.KindEffect},
+	}}}
+
+	s := replay(t, first,
+		pipeline.Event{Kind: pipeline.EventGroupStarted, Run: "r1", Path: "p/node", Order: []string{"apply", "format"}},
+		started("r1", "p/node/apply"),
+		running("p/node/apply"),
+		pipeline.Event{Kind: pipeline.EventValue, Run: "r1", Path: "p/node/apply", Key: "k", Value: json.RawMessage(`1`)},
+		pipeline.Event{Kind: pipeline.EventItem, Run: "r1", Path: "p/node/apply", Item: "h", ItemStatus: pipeline.ItemPassed},
+		pipeline.Event{Kind: pipeline.EventWarning, Run: "r1", Path: "p/node/apply", Message: "slow"},
+		finished("r1", "p/node/apply", pipeline.OutcomePassed, ""),
+		started("r1", "p/node/format"),
+		running("p/node/format"),
+		finished("r1", "p/node/format", pipeline.OutcomeFailed, ""),
+		pipeline.Event{Kind: pipeline.EventGroupReset, Run: "r1", Path: "p/node"},
+		started("r1", "p/node/restore"),
+		running("p/node/restore"),
+		finished("r1", "p/node/restore", pipeline.OutcomePassed, ""),
+	)
+
+	assert.Equal(t, pipeline.ElementState{Status: pipeline.StatusNotReached}, s.Element("p/node/apply"))
+	assert.Empty(t, s.Values("p/node/apply"))
+	assert.Empty(t, s.Items("p/node/apply"))
+	assert.Empty(t, s.Warnings())
+	assert.Nil(t, s.Order("p/node"))
+	assert.Equal(t, pipeline.StatusPassed, s.Element("p/node/restore").Status)
+	assert.Equal(t, "p/node/format", s.Next().PointOfNoReturn)
+}
+
 func TestSplitAttempts_GroupsEventsByRunInTheOrderRunsAppear(t *testing.T) {
 	t.Parallel()
 
@@ -75,7 +117,7 @@ func TestReplay_EmptyJournal(t *testing.T) {
 
 	s := replay(t)
 	assert.Empty(t, s.Attempts)
-	assert.False(t, s.Unfinished())
+	assert.Equal(t, pipeline.SituationNothingRun, s.Next().Situation)
 	assert.Equal(t, pipeline.ElementState{Status: pipeline.StatusNotReached}, s.Element("p/a"))
 }
 
@@ -103,7 +145,7 @@ func TestReplay_StepLifecycle(t *testing.T) {
 		Status: pipeline.StatusStarted, Run: "r1", RunCalled: true,
 	}, s.Element("p/crashed"), "interrupted part-way through Run")
 	assert.Equal(t, pipeline.StatusNotReached, s.Element("p/never").Status)
-	assert.True(t, s.Unfinished(), "the attempt never finished")
+	assert.Equal(t, pipeline.SituationResume, s.Next().Situation, "the attempt never finished")
 }
 
 func TestReplay_LaterAttemptsUpdateEarlierOutcomes(t *testing.T) {
@@ -164,17 +206,17 @@ func TestReplay_SkippedBecauseAStepSkippedTheRunKeepsDoneAsItWas(t *testing.T) {
 	assert.False(t, el.Done)
 }
 
-func TestReplay_UnfinishedFollowsTheLatestAttempt(t *testing.T) {
+func TestReplay_NextFollowsTheLatestAttempt(t *testing.T) {
 	t.Parallel()
 
-	for outcome, want := range map[pipeline.Outcome]bool{
-		pipeline.OutcomePassed:    false,
-		pipeline.OutcomeFailed:    true,
-		pipeline.OutcomeStopped:   true,
-		pipeline.OutcomeCancelled: true,
+	for outcome, want := range map[pipeline.Outcome]pipeline.Situation{
+		pipeline.OutcomePassed:    pipeline.SituationFinished,
+		pipeline.OutcomeFailed:    pipeline.SituationResume,
+		pipeline.OutcomeStopped:   pipeline.SituationResume,
+		pipeline.OutcomeCancelled: pipeline.SituationResume,
 	} {
 		s := replay(t, runStarted("r1", 1), runFinished("r1", outcome))
-		assert.Equal(t, want, s.Unfinished(), outcome)
+		assert.Equal(t, want, s.Next().Situation, outcome)
 	}
 }
 
@@ -428,7 +470,7 @@ func TestState_APartialRollbackLeavesItsGroupsStarted(t *testing.T) {
 	plan := mustPlan(t,
 		pipeline.Group("pre", pipeline.Observe("look", noop())),
 		pipeline.Group("g",
-			pipeline.Effect("kept", noop()),
+			pipeline.Effect("kept", noop()).NoUndo("nothing to undo"),
 			pipeline.Effect("a", undoable{c: &c, name: "a"}),
 		),
 		pipeline.Group("h", pipeline.Effect("b", undoable{c: &c, name: "b"})),
@@ -438,7 +480,13 @@ func TestState_APartialRollbackLeavesItsGroupsStarted(t *testing.T) {
 	require.NoError(t, resumeOn(t, j, plan).err)
 	require.NoError(t, resumeRollback(t, j, plan).err)
 
-	s := state(t, j)
+	// A rollback that passes leaves a step done only in a journal of v0.11 or
+	// earlier, which recorded one with no Undo and no reason as this does.
+	events, err := j.Events()
+	require.NoError(t, err)
+
+	s, err := pipeline.Replay(noundo10Unmarked(events, 1))
+	require.NoError(t, err)
 
 	assert.Equal(t, pipeline.StatusPassed, s.Element("p/g/kept").Status)
 	assert.Equal(t, pipeline.StatusNotReached, s.Element("p/g/a").Status)

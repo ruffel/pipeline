@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -143,10 +145,10 @@ func TestErrorInfo_RecordsTheCodeAndDetailsOfAStepsError(t *testing.T) {
 func TestErrorInfo_NotRepeatedOnTheGroupOrTheRun(t *testing.T) {
 	t.Parallel()
 
-	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Group("g", pipeline.EffectFunc("a",
+	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Group("g", pipeline.Effect("a", pipeline.StepFunc(
 		func(context.Context, *pipeline.StepContext) error {
 			return pipeline.Permanent(&sshAuthError{host: "h"})
-		}))))
+		})))))
 	require.Error(t, out.err)
 
 	assert.Equal(t, "SSH_AUTH_FAILED", errDetailEvent(t, out.events, pipeline.EventStepFinished, "p/g/a").Error.Code)
@@ -385,7 +387,7 @@ func TestErrorInfo_AnUndosFailureCarriesItsCode(t *testing.T) {
 	st, err := j.State()
 	require.NoError(t, err)
 	assert.Equal(t, info, st.Element("p/a").UndoError)
-	assert.Contains(t, pipeline.DescribeState(st), "undo failed: undo: ssh: handshake failed with h [SSH_AUTH_FAILED]")
+	assert.Contains(t, cli.DescribeState(st), "undo failed: undo: ssh: handshake failed with h [SSH_AUTH_FAILED]")
 }
 
 func TestErrorInfo_AFailedItemCarriesItsError(t *testing.T) {
@@ -395,9 +397,9 @@ func TestErrorInfo_AFailedItemCarriesItsError(t *testing.T) {
 		func(_ context.Context, s *pipeline.StepContext) error {
 			items := s.NewItems()
 			items.Add("node1", nil, "upgraded")
-			items.AddWith("node2", fmt.Errorf("upgrade: %w", &sshAuthError{host: "node2"}), "", map[string]int{"port": 22})
+			items.Add("node2", fmt.Errorf("upgrade: %w", &sshAuthError{host: "node2"}), "")
 			items.Add("node3", context.DeadlineExceeded, "")
-			require.NoError(t, s.Item("node4", pipeline.ItemFailed, "by hand"))
+			require.NoError(t, putItem(s, "node4", pipeline.ItemFailed, "by hand", nil))
 
 			return items.Err()
 		}))))
@@ -410,7 +412,6 @@ func TestErrorInfo_AFailedItemCarriesItsError(t *testing.T) {
 	node2 := items["node2"]
 	assert.Equal(t, pipeline.ItemFailed, node2.Status)
 	assert.Equal(t, "upgrade: ssh: handshake failed with node2", node2.Message)
-	assert.JSONEq(t, `{"port":22}`, string(node2.Data), "the item's own data is kept apart")
 	require.NotNil(t, node2.Error)
 	assert.Equal(t, "upgrade: ssh: handshake failed with node2", node2.Error.Message)
 	assert.Equal(t, "SSH_AUTH_FAILED", node2.Error.Code)
@@ -470,11 +471,11 @@ func TestErrorInfo_ShownWithTheMessage(t *testing.T) {
 
 	_, out := errDetailRun(t, fmt.Errorf("connect: %w", &sshAuthError{host: "node7"}))
 
-	assert.Contains(t, pipeline.DescribeState(out.state), "connect: ssh: handshake failed with node7 [SSH_AUTH_FAILED]")
+	assert.Contains(t, cli.DescribeState(out.state), "connect: ssh: handshake failed with node7 [SSH_AUTH_FAILED]")
 
 	var b strings.Builder
 
-	plain := pipeline.NewPlainObserver(&b)
+	plain := plain.New(&b)
 	for _, e := range out.events {
 		plain.OnEvent(t.Context(), e)
 	}
@@ -558,10 +559,10 @@ func (e *configError) ErrorDetails() any {
 }
 
 func ExampleErrorCoder() {
-	plan, err := pipeline.NewPlan("deploy", pipeline.EffectFunc("configure",
+	plan, err := pipeline.NewPlan("deploy", pipeline.Effect("configure", pipeline.StepFunc(
 		func(context.Context, *pipeline.StepContext) error {
 			return fmt.Errorf("configure: %w", &configError{file: "app.toml", key: "region"})
-		}))
+		})))
 	if err != nil {
 		fmt.Println(err)
 

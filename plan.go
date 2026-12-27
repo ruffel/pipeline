@@ -29,19 +29,17 @@ type node struct {
 	path        string
 	kind        Kind
 	description string
-	labels      L
+	labels      Labels
 
 	// Group fields.
 	parallel bool
 	limit    int
 	failure  FailurePolicy
 	children []*node
-	// handler is the group's failure handler, if any, and recovers whether
-	// it resets the group first. handles is the group that a failure handler
-	// is the handler of.
-	handler  *node
-	recovers bool
-	handles  *node
+	// handler is the group's failure handler, if any. handles is the group
+	// that a failure handler is the handler of.
+	handler *node
+	handles *node
 	// drain marks a DrainOnStop group. boundary is the DrainOnStop group
 	// that an element is, or is inside, if any, and aroundDrain whether a
 	// group has one beneath it.
@@ -79,7 +77,9 @@ type node struct {
 //
 // It reports every problem it finds, each prefixed with the path of the element
 // at fault: an invalid or duplicate name, a nil step or one from [StepFuncs]
-// with no Run, a negative limit, retry count or timeout, a group with both
+// with no Run, an Effect or Ensure step with a Check or an Undo that nothing
+// would call, as its signature is not [Checker]'s or [Undoer]'s or it is only
+// on the type's pointer, a negative limit, retry count or timeout, a group with both
 // [GroupNode.CancelOnError] and [GroupNode.ContinueOnError], or with
 // CancelOnError and not [GroupNode.Parallel], an Observe step that
 // has Check or Undo, an irreversible step that has Undo or is an Observe step,
@@ -101,9 +101,8 @@ func NewPlan(name string, elems ...Element) (*Plan, error) {
 // NewPlanFromGroup validates root and returns it as a plan. The plan is the
 // group, with all its settings: its name is the plan's name, and its labels,
 // description, parallelism, failure policy and failure handler apply to the
-// whole run. A failure handler on the root runs when the run fails, and a
-// recovery handler there resets the whole run. It reports problems as
-// [NewPlan] does.
+// whole run. A failure handler on the root runs when the run fails. It
+// reports problems as [NewPlan] does.
 func NewPlanFromGroup(root GroupNode) (*Plan, error) {
 	b := &builder{}
 	n := b.group(nil, root)
@@ -136,9 +135,9 @@ func (p *Plan) Name() string {
 // in order. Descriptions, labels and settings such as limits and timeouts are
 // left out, so changing them does not change the fingerprint.
 //
-// A failure handler is listed after its group's children, marked with its
-// role, so moving a step between a group's children and its handler, or
-// changing a handler between cleanup and recovery, changes the fingerprint.
+// A failure handler is listed after its group's children, marked as one, so
+// moving a step between a group's children and its handler changes the
+// fingerprint.
 func (p *Plan) Fingerprint() string {
 	h := sha256.New()
 
@@ -151,10 +150,7 @@ func (p *Plan) Fingerprint() string {
 			write(c, "")
 		}
 
-		switch {
-		case n.handler != nil && n.recovers:
-			write(n.handler, " recovery")
-		case n.handler != nil:
+		if n.handler != nil {
 			write(n.handler, " cleanup")
 		}
 	}
@@ -164,8 +160,14 @@ func (p *Plan) Fingerprint() string {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
-// Spec returns the plan without its step functions, ready to serialise.
+// Spec returns the plan without its step functions, ready to serialise. The
+// spec of a nil plan, or of one not made by [NewPlan] or [NewPlanFromGroup],
+// is the zero NodeSpec.
 func (p *Plan) Spec() NodeSpec {
+	if p.usable() != nil {
+		return NodeSpec{}
+	}
+
 	return p.root.spec()
 }
 
@@ -197,21 +199,22 @@ func (p *Plan) usable() error {
 
 // NodeSpec describes one element of a plan without its step function: its
 // identity, labels, description, and group or step settings. It is what the
-// journal stores, [Describe] prints, and viewers render.
+// journal stores, cli.Describe prints, and viewers render.
 type NodeSpec struct {
 	Name        string `json:"name"`
 	Path        string `json:"path"`
 	Kind        Kind   `json:"kind"`
 	Description string `json:"description,omitempty"`
-	Labels      L      `json:"labels,omitempty"`
+	Labels      Labels `json:"labels,omitempty"`
 
 	// Group fields.
 	Parallel bool          `json:"parallel,omitempty"`
 	Limit    int           `json:"limit,omitempty"`
 	Failure  FailurePolicy `json:"failure,omitempty"`
 	Children []NodeSpec    `json:"children,omitempty"`
-	// OnFailure is the group's failure handler, if any, and Recovers whether
-	// it resets the group first.
+	// OnFailure is the group's failure handler, if any. Recovers is that the
+	// handler resets the group first, which only a plan that v0.11 or
+	// earlier recorded can say: see [EventGroupReset].
 	OnFailure *NodeSpec `json:"onFailure,omitempty"`
 	Recovers  bool      `json:"recovers,omitempty"`
 	// DrainOnStop marks a group that a graceful stop lets finish. See
@@ -304,7 +307,7 @@ func (n *node) spec() NodeSpec {
 
 		if n.handler != nil {
 			h := n.handler.spec()
-			s.OnFailure, s.Recovers = &h, n.recovers
+			s.OnFailure = &h
 		}
 	}
 
@@ -325,78 +328,52 @@ func (n *node) walk(visit func(*node)) {
 	}
 }
 
-// walkIn is walk, with each group's children in the order that order gives
-// them.
-func (n *node) walkIn(order func(*node) []*node, visit func(*node)) {
-	visit(n)
-
-	for _, c := range order(n) {
-		c.walkIn(order, visit)
-	}
-
-	if n.handler != nil {
-		n.handler.walkIn(order, visit)
-	}
+// arranged returns the group's children in the order names gives them, as
+// [arrange] does.
+func (n *node) arranged(names []string) ([]*node, error) {
+	return arrange(n.children, func(c *node) string { return c.name }, names)
 }
 
-// arranged returns the group's children in the order names gives them. It
+// arrange returns a group's children in the order names gives them. It
 // reports what is wrong with an order that does not name each of them
 // exactly once, as the rest of a sentence about the order.
-func (n *node) arranged(names []string) ([]*node, error) {
-	left := make(map[string]*node, len(n.children))
-	for _, c := range n.children {
-		left[c.name] = c
+func arrange[T any](children []T, name func(T) string, names []string) ([]T, error) {
+	at := make(map[string]int, len(children))
+	for i, c := range children {
+		at[name(c)] = i
 	}
 
-	out := make([]*node, 0, len(n.children))
+	out := make([]T, 0, len(children))
+	placed := make([]bool, len(children))
 
-	for _, name := range names {
-		c, ok := left[name]
+	for _, want := range names {
+		i, ok := at[want]
 
 		switch {
-		case ok:
-		case slices.ContainsFunc(n.children, func(c *node) bool { return c.name == name }):
-			return nil, fmt.Errorf("names %q twice", name)
-		default:
-			return nil, fmt.Errorf("names %q, which is not one of the group's children", name)
+		case !ok:
+			return nil, fmt.Errorf("names %q, which is not one of the group's children", want)
+		case placed[i]:
+			return nil, fmt.Errorf("names %q twice", want)
 		}
 
-		delete(left, name)
+		placed[i] = true
 
-		out = append(out, c)
+		out = append(out, children[i])
 	}
 
-	if len(left) == 0 {
-		return out, nil
-	}
+	var missing []string
 
-	missing := make([]string, 0, len(left))
-
-	for _, c := range n.children {
-		if _, ok := left[c.name]; ok {
-			missing = append(missing, c.name)
+	for i, c := range children {
+		if !placed[i] {
+			missing = append(missing, name(c))
 		}
 	}
 
-	return nil, fmt.Errorf("leaves out %s", strings.Join(missing, ", "))
-}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("leaves out %s", strings.Join(missing, ", "))
+	}
 
-// version returns the schema version an attempt at the plan is written as:
-// the oldest that says everything about it.
-func (p *Plan) version() int {
-	version := schemaBase
-
-	p.root.walk(func(n *node) {
-		if n.drain {
-			version = max(version, schemaDrain)
-		}
-
-		if n.order != nil {
-			version = max(version, schemaOrder)
-		}
-	})
-
-	return version
+	return out, nil
 }
 
 // readsOnly reports whether n only reads the system: it is an Observe step,
@@ -431,7 +408,7 @@ func (b *builder) failf(path, format string, args ...any) {
 }
 
 // base fills the fields every node has, and validates the name.
-func (b *builder) base(parent *node, name, description string, kind Kind, labels L) *node {
+func (b *builder) base(parent *node, name, description string, kind Kind, labels Labels) *node {
 	path := name
 	if parent != nil {
 		path = parent.path + "/" + name
@@ -441,7 +418,7 @@ func (b *builder) base(parent *node, name, description string, kind Kind, labels
 		b.failf(path, "%v", err)
 	}
 
-	effective := L{}
+	effective := Labels{}
 	if parent != nil {
 		maps.Copy(effective, parent.labels)
 	}
@@ -660,20 +637,12 @@ func (b *builder) drain(boundary, n *node, what string) {
 
 // handler builds a group's failure handler, if it has one.
 func (b *builder) handler(n *node, g GroupNode, names map[string]bool) {
-	h, recovers := g.cleanup, false
-
-	switch {
-	case g.cleanup != nil && g.recovery != nil:
-		b.failf(n.path, "a group has one failure handler, OnFailure or RecoverOnFailure")
-
-		return
-	case g.recovery != nil:
-		h, recovers = g.recovery, true
-	case h == nil:
+	h := g.cleanup
+	if h == nil {
 		return
 	}
 
-	n.handler, n.recovers = b.step(n, *h), recovers
+	n.handler = b.step(n, *h)
 	n.handler.handles = n
 
 	if h.kind != KindEffect {
@@ -715,12 +684,7 @@ func (b *builder) step(parent *node, s StepNode) *node {
 		}
 	}
 
-	_, n.hasCheck = s.step.(Checker)
-	_, n.hasUndo = s.step.(Undoer)
-
-	if s.kind == KindObserve && (n.hasCheck || n.hasUndo) {
-		b.failf(n.path, "an observe step may not have Check or Undo")
-	}
+	b.methods(n, s)
 
 	n.irreversible = s.irreversible
 
@@ -744,6 +708,26 @@ func (b *builder) step(parent *node, s StepNode) *node {
 	}
 
 	return n
+}
+
+// methods notes whether a step has a Check and an Undo, and reports one that it
+// may not have, or that nothing would call.
+func (b *builder) methods(n *node, s StepNode) {
+	_, n.hasCheck = s.step.(Checker)
+	_, n.hasUndo = s.step.(Undoer)
+
+	if s.kind == KindObserve {
+		// It may have neither, so another method of that name is its own.
+		if n.hasCheck || n.hasUndo {
+			b.failf(n.path, "an observe step may not have Check or Undo")
+		}
+
+		return
+	}
+
+	if msg := uncalled(s.step); msg != "" {
+		b.failf(n.path, "%s", msg)
+	}
 }
 
 // noUndo notes why a step marked NoUndo has nothing of its own to undo, and

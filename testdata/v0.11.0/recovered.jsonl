@@ -1,0 +1,21 @@
+{"v":1,"seq":1,"ts":"2026-12-27T10:59:40.947758882Z","kind":"run.started","run":"fd54a05f2240f51b","path":"p","attempt":1,"plan":{"name":"p","path":"p","kind":"group","failure":"stop","children":[{"name":"backup","path":"p/backup","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"node","path":"p/node","kind":"group","failure":"stop","children":[{"name":"stop","path":"p/node/stop","kind":"effect","undo":true,"tries":1,"timeout":60000000000},{"name":"install","path":"p/node/install","kind":"effect","undo":true,"tries":1,"timeout":60000000000}],"onFailure":{"name":"restore","path":"p/node/restore","kind":"effect","undo":true,"tries":1,"timeout":60000000000},"recovers":true}]},"fingerprint":"sha256:b033e2a5bb724c026e5d8066767568342d0c5c485cec53d34ed252cc96305e00","pid":4242,"host":"builder"}
+{"v":1,"seq":2,"ts":"2026-12-27T10:59:40.948114786Z","kind":"step.started","run":"fd54a05f2240f51b","path":"p/backup"}
+{"v":1,"seq":3,"ts":"2026-12-27T10:59:40.948326915Z","kind":"step.running","run":"fd54a05f2240f51b","path":"p/backup","try":1}
+{"v":1,"seq":4,"ts":"2026-12-27T10:59:40.948505232Z","kind":"value","run":"fd54a05f2240f51b","path":"p/backup","key":"previous","value":"backup-old"}
+{"v":1,"seq":5,"ts":"2026-12-27T10:59:40.948654811Z","kind":"step.finished","run":"fd54a05f2240f51b","path":"p/backup","outcome":"passed"}
+{"v":1,"seq":6,"ts":"2026-12-27T10:59:40.948820761Z","kind":"group.started","run":"fd54a05f2240f51b","path":"p/node"}
+{"v":1,"seq":7,"ts":"2026-12-27T10:59:40.948999644Z","kind":"step.started","run":"fd54a05f2240f51b","path":"p/node/stop"}
+{"v":1,"seq":8,"ts":"2026-12-27T10:59:40.949254144Z","kind":"step.running","run":"fd54a05f2240f51b","path":"p/node/stop","try":1}
+{"v":1,"seq":9,"ts":"2026-12-27T10:59:40.949382255Z","kind":"value","run":"fd54a05f2240f51b","path":"p/node/stop","key":"previous","value":"stop-old"}
+{"v":1,"seq":10,"ts":"2026-12-27T10:59:40.949568276Z","kind":"step.finished","run":"fd54a05f2240f51b","path":"p/node/stop","outcome":"passed"}
+{"v":1,"seq":11,"ts":"2026-12-27T10:59:40.949714797Z","kind":"step.started","run":"fd54a05f2240f51b","path":"p/node/install"}
+{"v":1,"seq":12,"ts":"2026-12-27T10:59:40.949930544Z","kind":"step.running","run":"fd54a05f2240f51b","path":"p/node/install","try":1}
+{"v":1,"seq":13,"ts":"2026-12-27T10:59:40.950185321Z","kind":"value","run":"fd54a05f2240f51b","path":"p/node/install","key":"previous","value":"install-old"}
+{"v":1,"seq":14,"ts":"2026-12-27T10:59:40.950394177Z","kind":"step.finished","run":"fd54a05f2240f51b","path":"p/node/install","outcome":"failed","error":{"kind":"error","message":"install failed"}}
+{"v":1,"seq":15,"ts":"2026-12-27T10:59:40.950590039Z","kind":"group.reset","run":"fd54a05f2240f51b","path":"p/node"}
+{"v":1,"seq":16,"ts":"2026-12-27T10:59:40.950749223Z","kind":"step.started","run":"fd54a05f2240f51b","path":"p/node/restore"}
+{"v":1,"seq":17,"ts":"2026-12-27T10:59:40.95090508Z","kind":"step.running","run":"fd54a05f2240f51b","path":"p/node/restore","try":1}
+{"v":1,"seq":18,"ts":"2026-12-27T10:59:40.951126549Z","kind":"value","run":"fd54a05f2240f51b","path":"p/node/restore","key":"previous","value":"restore-old"}
+{"v":1,"seq":19,"ts":"2026-12-27T10:59:40.951296684Z","kind":"step.finished","run":"fd54a05f2240f51b","path":"p/node/restore","outcome":"passed"}
+{"v":1,"seq":20,"ts":"2026-12-27T10:59:40.951497484Z","kind":"group.finished","run":"fd54a05f2240f51b","path":"p/node","outcome":"failed","error":{"kind":"error","message":"p/node/install: install failed"},"ms":2}
+{"v":1,"seq":21,"ts":"2026-12-27T10:59:40.951780158Z","kind":"run.finished","run":"fd54a05f2240f51b","path":"p","outcome":"failed","error":{"kind":"error","message":"p/node/install: install failed"},"ms":4}
