@@ -40,4 +40,6 @@
 //     error a code and details from the tool's classifiers.
 //   - standing: "A step left standing": a wrapper that keeps an Ensure step
 //     from running once a later step has started.
+//   - childplan: "A plan inside a step": a step that runs a plan of its own,
+//     on a journal of its own. Its tests crash the parent at every point.
 package readme

@@ -12,6 +12,7 @@ to suit.
 - [A long, silent call](#a-long-silent-call)
 - [Classifying errors](#classifying-errors)
 - [A step left standing](#a-step-left-standing)
+- [A plan inside a step](#a-plan-inside-a-step)
 
 ## Running a command
 
@@ -689,3 +690,97 @@ and the step is done on the tool's word that its earlier work stands.
 
 The code is compiled and tested in
 [examples/internal/readme/standing](../examples/internal/readme/standing).
+
+## A plan inside a step
+
+A plan's shape is fixed when the run starts. When a step has to run steps that
+are only known part-way, first see whether a list will do: a step that names
+its targets with `NewItems` reports on each, and `OrderFrom` orders a group's
+children by what the run finds. This recipe is for the case that is left, such
+as a plan that belongs to another tool: a step that builds a plan and runs it
+on a journal of its own.
+
+```go
+// nodes are the nodes that the discover step found. The child's plan is built
+// from what the journal has, so that a resume builds the same one, though the
+// cluster has changed since.
+var nodes = pipeline.Record[[]string]{Step: "upgrade/discover", Key: "nodes"}
+
+// childPlan is a step that runs a plan of its own, on a journal of its own.
+type childPlan struct {
+	// journal is the child's journal, at the same path on every attempt.
+	journal string
+	build   func(nodes []string) (*pipeline.Plan, error)
+}
+
+func (c childPlan) Run(ctx context.Context, sc *pipeline.StepContext) error {
+	return c.attempt(ctx, sc, pipeline.Run, pipeline.ErrAlreadyComplete)
+}
+
+// Undo rolls the child back: the parent's rollback knows nothing of its steps.
+func (c childPlan) Undo(ctx context.Context, sc *pipeline.StepContext) error {
+	return c.attempt(ctx, sc, pipeline.Rollback, pipeline.ErrNothingToRollBack)
+}
+
+// attempt makes one attempt at the child, with Run or Rollback. An error that
+// matches done says that an earlier attempt finished the work, and that this
+// process, or the one before it, ended before the parent recorded that.
+func (c childPlan) attempt(
+	ctx context.Context, sc *pipeline.StepContext,
+	start func(context.Context, *pipeline.Plan, *pipeline.Journal, ...pipeline.Option) (*pipeline.Result, error),
+	done error,
+) error {
+	found, _, err := nodes.Load(sc)
+	if err != nil {
+		return err
+	}
+
+	plan, err := c.build(found)
+	if err != nil {
+		return err
+	}
+
+	j, err := pipeline.OpenJournal(c.journal)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = j.Close() }()
+
+	sc.Info("its journal is " + c.journal)
+
+	if _, err := start(ctx, plan, j); err != nil && !errors.Is(err, done) {
+		return fmt.Errorf("%s: %w", plan.Name(), err)
+	}
+
+	return nil
+}
+```
+
+The step before it finds the nodes and stores them, once:
+
+```go
+pipeline.Observe("discover", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
+	_, err := nodes.StoreOnce(sc, c.list())
+
+	return err
+})),
+pipeline.Effect("nodes", childPlan{journal: journal, build: c.nodePlan}),
+```
+
+When the step fails, or the process dies, the parent's next attempt calls its
+`Run` again, and that resumes the child: the child's finished steps are not run
+again. It has limits:
+
+- **A viewer of the parent sees one step.** What the child does is in the
+  child's journal, which has to be opened by its own path. The step says where
+  it is, in a message.
+- **A stop doesn't reach the child.** A graceful stop lets a running step
+  finish, and here that is the whole child plan. A cancel does reach it, through
+  `ctx`.
+- **The parent's rollback undoes one step.** Its `Undo` has to roll the child
+  back, as above, so every step of the child needs what `Rollback` asks for.
+- **`Force` doesn't reach the child.** The child finds its work finished. Give
+  it a new journal to have it done again.
+
+The code is compiled and tested in
+[examples/internal/readme/childplan](../examples/internal/readme/childplan).
