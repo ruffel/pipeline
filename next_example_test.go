@@ -51,9 +51,9 @@ func ExampleState_Next() {
 	reindex := errors.New("reindex timed out")
 
 	plan, err := pipeline.NewPlan("migrate",
-		pipeline.EffectFunc("backup", func(context.Context, *pipeline.StepContext) error { return nil }),
-		pipeline.EffectFunc("drop-columns", func(context.Context, *pipeline.StepContext) error { return nil }).Irreversible(),
-		pipeline.EffectFunc("reindex", func(context.Context, *pipeline.StepContext) error { return reindex }),
+		pipeline.Effect("backup", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return nil })),
+		pipeline.Effect("drop-columns", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return nil })).Irreversible(),
+		pipeline.Effect("reindex", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return reindex })),
 	)
 	if err != nil {
 		fmt.Println(err)

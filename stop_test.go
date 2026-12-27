@@ -63,7 +63,7 @@ func TestStop_ARunningStepFinishesAndNothingNewStarts(t *testing.T) {
 
 	state, err := j.State()
 	require.NoError(t, err)
-	assert.True(t, state.Unfinished(), "a stopped run is unfinished")
+	assert.Equal(t, pipeline.SituationResume, state.Next().Situation, "a stopped run is unfinished")
 	assert.Equal(t, &pipeline.StopRequest{Mode: pipeline.StopGraceful, By: "stopper", Who: "alice"}, state.Attempts[0].Stop)
 	assert.Equal(t, pipeline.OutcomeStopped, state.Attempts[0].Outcome)
 	assert.Equal(t, pipeline.StatusStopped, state.Element("p/g").Status)
@@ -218,7 +218,7 @@ func TestStop_AfterTheLastStepStartedChangesNothing(t *testing.T) {
 
 	require.NoError(t, out.err)
 	assert.Equal(t, pipeline.OutcomePassed, out.res.Outcome)
-	assert.False(t, out.state.Unfinished())
+	assert.Equal(t, pipeline.SituationFinished, out.state.Next().Situation)
 	assert.NotNil(t, out.state.Attempts[0].Stop, "the request is recorded all the same")
 }
 

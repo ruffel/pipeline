@@ -119,8 +119,8 @@ import (
 
 func main() {
 	plan, err := pipeline.NewPlan("publish",
-		pipeline.EffectFunc("style.css", style),
-		pipeline.EffectFunc("index.html", index),
+		pipeline.Effect("style.css", pipeline.StepFunc(style)),
+		pipeline.Effect("index.html", pipeline.StepFunc(index)),
 	)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -159,9 +159,8 @@ $ go run .
 ```
 
 - **`NewPlan`** checks the plan and returns it. Nothing has run yet.
-- **`EffectFunc`** makes a step of a function, and marks it as one that
-  changes something. There are [two other kinds](#three-kinds-of-step), with
-  `EnsureFunc` and `ObserveFunc`.
+- **`Effect`** marks a step as one that changes something. There are [two
+  other kinds](#three-kinds-of-step). `StepFunc` makes a step of a function.
 - **`Run`** runs the steps in order, stops at the first one that fails, and
   returns its error.
 - **The observer** shows the run. `NewPlainObserver` writes these lines, and
@@ -268,8 +267,8 @@ func (f file) Check(context.Context, *pipeline.StepContext) (bool, error) {
 }
 ```
 
-One type now serves both steps. `Effect` takes any step, where `EffectFunc`
-took a function. Delete the two functions, the failure with them, and import
+One type now serves both steps: `Effect` takes any step, not only a
+function. Delete the two functions, the failure with them, and import
 `io/fs`:
 
 ```go
@@ -628,19 +627,21 @@ func writeConfig(path, content string) pipeline.Step {
 }
 ```
 
-`Wrap` puts something around another step's `Run`, such as logging or a
+`WrapWith` puts something around another step's `Run`, such as logging or a
 metric. The step it returns has the other step's own `Check` and `Undo`, and
 no others:
 
 ```go
 // timed reports how long a step's Run takes.
 func timed(inner pipeline.Step) pipeline.Step {
-	return pipeline.Wrap(inner, func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
-		start := sc.Now()
-		err := next(ctx, sc)
-		sc.Info(fmt.Sprintf("took %s", sc.Now().Sub(start).Round(time.Millisecond)))
+	return pipeline.WrapWith(inner, pipeline.StepHooks{
+		Run: func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
+			start := sc.Now()
+			err := next(ctx, sc)
+			sc.Info(fmt.Sprintf("took %s", sc.Now().Sub(start).Round(time.Millisecond)))
 
-		return err
+			return err
+		},
 	})
 }
 ```
@@ -649,7 +650,7 @@ func timed(inner pipeline.Step) pipeline.Step {
 what to return. It tells the time with `sc.Now`, on the run's clock, so a
 test's fake clock times it too.
 
-`WrapWith` puts a hook around `Check` and `Undo` too.
+`StepHooks` takes a hook around `Check` and one around `Undo` too.
 [Recipes](./docs/recipes.md) has a wrapper built with it, and two more: one
 that [classifies errors](./docs/recipes.md#classifying-errors), giving each
 step's failure a code and details from the tool's own classifiers, and one
@@ -768,7 +769,7 @@ func node(c *cluster, name string) pipeline.GroupNode {
 		pipeline.Effect("restart", restart{c, name}).Timeout(2*time.Minute),
 	).
 		RecoverOnFailure(pipeline.Effect("restore", restore{c, name})).
-		Labels(pipeline.L{"node": name})
+		Labels(pipeline.Labels{"node": name})
 }
 ```
 
@@ -992,9 +993,9 @@ between the stylesheet and the page:
 
 The run waits at `go-live` until `approve`, from another terminal, releases
 it with `Approve`. That needs the gate's path, which the operator shouldn't
-have to type when only one gate could be meant: `WaitingGates` lists the
-gates the latest attempt waits at, from the journal, so `approve` picks the
-only one, and names them all when a parallel group has several:
+have to type when only one gate could be meant: `Next` lists the gates the
+run is waiting at, from the journal, so `approve` picks the only one, and
+names them all when a parallel group has several:
 
 ```go
 func approve(ctx context.Context, gate string) error {
@@ -1008,7 +1009,7 @@ func approve(ctx context.Context, gate string) error {
 			return err
 		}
 
-		waiting := st.WaitingGates()
+		waiting := st.Next().Gates
 
 		switch len(waiting) {
 		case 0:
@@ -1119,7 +1120,7 @@ func newPlan(in inputs) (*pipeline.Plan, error) {
 		// A host such as "10.0.0.7:22" is not a valid name, so the step is
 		// named by its place in the list, and the host goes in a label.
 		name := fmt.Sprintf("node%d", i+1)
-		steps = append(steps, pipeline.Effect(name, deploy{host}).Labels(pipeline.L{"host": host}))
+		steps = append(steps, pipeline.Effect(name, deploy{host}).Labels(pipeline.Labels{"host": host}))
 	}
 
 	steps = append(steps, pipeline.Effect("activate", activate{}))

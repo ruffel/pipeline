@@ -34,7 +34,7 @@ func TestPlan_ElementIsTheSpecsElement(t *testing.T) {
 	plan, err := pipeline.NewPlanFromGroup(pipeline.Group("p",
 		pipeline.Group("checks",
 			pipeline.Observe("ring", noop()),
-		).Parallel(4).ContinueOnError().Labels(pipeline.L{"team": "db"}).Description("Read-only checks"),
+		).Parallel(4).ContinueOnError().Labels(pipeline.Labels{"team": "db"}).Description("Read-only checks"),
 		pipeline.Group("deploy",
 			pipeline.Effect("backup", reversible{}).Tries(3, time.Second).Timeout(time.Minute),
 			pipeline.Group("nodes",

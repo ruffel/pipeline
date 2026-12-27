@@ -27,7 +27,7 @@
 //	        pipeline.Effect("stop", stop{node}),
 //	        pipeline.Effect("packages", packages{node}).Tries(3, 10*time.Second),
 //	        pipeline.Observe("verify", verify{node}),
-//	    ).Labels(pipeline.L{"node": "node1"}),
+//	    ).Labels(pipeline.Labels{"node": "node1"}),
 //	)
 //
 // Every element has a path built from its name and its parents' names, such
@@ -35,9 +35,9 @@
 //
 // The kind of each step decides what a resumed run does with it: [Effect]
 // for work that changes the system once, [Ensure] for a setting that can
-// drift, [Observe] for a step that only reads the system. [EffectFunc],
-// [EnsureFunc] and [ObserveFunc] take a function instead of a [Step], and
-// [StepFuncs] builds a step with a Check and an Undo from functions.
+// drift, [Observe] for a step that only reads the system. [StepFunc]
+// makes a [Step] of a function, and [StepFuncs] builds one with a Check and
+// an Undo from functions.
 //
 // A [StepNode] carries the step's settings: [StepNode.Tries] retries it
 // (an error wrapped with [Permanent] is not retried), [StepNode.Timeout]
@@ -123,8 +123,7 @@
 //
 // [Inspect] replays a journal file into a [State]: where every element
 // stands. [State.Next] says what comes next for the journal, such as whether
-// a rollback would start, and [State.WaitingGates] and [State.Draining] what
-// a run is waiting for. [DescribeState] renders a State for a status command.
+// a rollback would start, and what a run is waiting for. [DescribeState] renders a State for a status command.
 // [ReadEvents] reads the events themselves, [Replay] turns events into a
 // State, and [SplitAttempts] splits them by attempt.
 //

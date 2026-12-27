@@ -116,7 +116,7 @@ func TestResume_DoesOnlyWhatIsLeft(t *testing.T) {
 	state, err := j.State()
 	require.NoError(t, err)
 	require.Len(t, state.Attempts, 2)
-	assert.False(t, state.Unfinished())
+	assert.Equal(t, pipeline.SituationFinished, state.Next().Situation)
 	assert.True(t, state.Element("p/a").Done)
 }
 

@@ -150,7 +150,7 @@ func (r *runner) startRefused(e Event) bool {
 
 	if r.stopper != nil {
 		select {
-		case <-r.stopper.Done():
+		case <-r.stopper.stopDone():
 			r.stop.fire(r.stopperRequest())
 		default:
 		}

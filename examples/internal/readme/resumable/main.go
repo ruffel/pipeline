@@ -13,8 +13,8 @@ import (
 
 func main() {
 	plan, err := pipeline.NewPlan("publish",
-		pipeline.EffectFunc("style.css", style),
-		pipeline.EffectFunc("index.html", index),
+		pipeline.Effect("style.css", pipeline.StepFunc(style)),
+		pipeline.Effect("index.html", pipeline.StepFunc(index)),
 	)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

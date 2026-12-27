@@ -1,7 +1,6 @@
 package pipeline
 
 import (
-	"context"
 	"maps"
 	"slices"
 	"time"
@@ -48,9 +47,9 @@ const (
 	FailureContinue FailurePolicy = "continue"
 )
 
-// L is a set of labels, such as {"dc": "DC2", "node": "node7"}. An element
+// Labels is a set of labels, such as {"dc": "DC2", "node": "node7"}. An element
 // inherits its parents' labels, and its own value for a key wins.
-type L map[string]string
+type Labels map[string]string
 
 // Element is a group or a step in a plan. Build one with [Group], [Effect],
 // [Ensure], [Observe] or [Gate].
@@ -63,7 +62,7 @@ type Element interface {
 type GroupNode struct {
 	name        string
 	description string
-	labels      L
+	labels      Labels
 	parallel    bool
 	limit       int
 	// cancel and cont say which of CancelOnError and ContinueOnError was
@@ -301,7 +300,7 @@ func (g GroupNode) OrderFrom(path, key string) GroupNode {
 }
 
 // Labels sets labels on the group. Its descendants inherit them.
-func (g GroupNode) Labels(l L) GroupNode {
+func (g GroupNode) Labels(l Labels) GroupNode {
 	g.labels = maps.Clone(l)
 
 	return g
@@ -323,7 +322,7 @@ type StepNode struct {
 	description string
 	kind        Kind
 	step        Step
-	labels      L
+	labels      Labels
 	tries       int
 	backoff     time.Duration
 	timeout     time.Duration
@@ -360,24 +359,6 @@ func Observe(name string, step Step) StepNode {
 	return newStepNode(name, KindObserve, step)
 }
 
-// EffectFunc returns an [Effect] step that runs run, for a step that needs
-// neither Check nor Undo. It is Effect(name, [StepFunc](run)).
-func EffectFunc(name string, run func(ctx context.Context, s *StepContext) error) StepNode {
-	return Effect(name, StepFunc(run))
-}
-
-// EnsureFunc returns an [Ensure] step that runs run, for a step that needs
-// neither Check nor Undo. It is Ensure(name, [StepFunc](run)).
-func EnsureFunc(name string, run func(ctx context.Context, s *StepContext) error) StepNode {
-	return Ensure(name, StepFunc(run))
-}
-
-// ObserveFunc returns an [Observe] step that runs run. It is
-// Observe(name, [StepFunc](run)).
-func ObserveFunc(name string, run func(ctx context.Context, s *StepContext) error) StepNode {
-	return Observe(name, StepFunc(run))
-}
-
 func newStepNode(name string, kind Kind, step Step) StepNode {
 	return StepNode{name: name, kind: kind, step: step, tries: 1}
 }
@@ -412,7 +393,7 @@ func (s StepNode) Timeout(d time.Duration) StepNode {
 // its Run, whether that Run passed, failed or was interrupted, [Rollback]
 // refuses the journal with [ErrIrreversible], and undoes nothing, because
 // undoing the steps around it would not put the system back where it
-// started. [State.PointOfNoReturn] says whether that point has been passed.
+// started. [State.Next] says whether that point has been passed.
 //
 // Until the step runs, a rollback goes ahead as usual. Once it has, the
 // journal says so for good: a later build that takes the marker off, or
@@ -469,7 +450,7 @@ func (s StepNode) NoUndo(reason string) StepNode {
 }
 
 // Labels sets labels on the step.
-func (s StepNode) Labels(l L) StepNode {
+func (s StepNode) Labels(l Labels) StepNode {
 	s.labels = maps.Clone(l)
 
 	return s

@@ -96,7 +96,7 @@ func TestStopAfter_AStepStopsTheRunAndAResumeCarriesOn(t *testing.T) {
 
 			st := state(t, j)
 			assert.Equal(t, &pipeline.StopRequest{Mode: pipeline.StopGraceful, By: "stop-after", Who: "p/g/a"}, st.Attempts[0].Stop)
-			assert.True(t, st.Unfinished())
+			assert.Equal(t, pipeline.SituationResume, st.Next().Situation)
 			assert.Equal(t, pipeline.StatusNotReached, st.Element("p/g/b").Status)
 			assert.Contains(t, pipeline.DescribeState(st), "asked to stop after p/g/a")
 
@@ -225,7 +225,7 @@ func TestStopAfter_AnElementItsGroupSkipped(t *testing.T) {
 
 	plan := mustPlan(t,
 		pipeline.Group("g",
-			pipeline.EffectFunc("a", func(context.Context, *pipeline.StepContext) error { return pipeline.ErrSkipGroup }),
+			pipeline.Effect("a", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return pipeline.ErrSkipGroup })),
 			pipeline.Effect("b", counted(&c, "b", nil)),
 		),
 		pipeline.Effect("c", counted(&c, "c", nil)),
@@ -443,7 +443,7 @@ func TestStopAfter_ADrainingGroupFinishesFirst(t *testing.T) {
 func TestStopAfter_ChangesNothingUnlessTheElementPasses(t *testing.T) {
 	t.Parallel()
 
-	skipRun := pipeline.EffectFunc("a", func(context.Context, *pipeline.StepContext) error { return pipeline.ErrSkipRun })
+	skipRun := pipeline.Effect("a", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return pipeline.ErrSkipRun }))
 
 	tests := []struct {
 		name    string

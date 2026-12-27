@@ -42,8 +42,8 @@ func ExampleRecord() {
 	}
 
 	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.EffectFunc("backup", backup),
-		pipeline.EffectFunc("restore", restore),
+		pipeline.Effect("backup", pipeline.StepFunc(backup)),
+		pipeline.Effect("restore", pipeline.StepFunc(restore)),
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -111,7 +111,7 @@ func ExampleRecord_private() {
 		return nil
 	}
 
-	plan, err := pipeline.NewPlan("sync", pipeline.EffectFunc("copy", copyFiles))
+	plan, err := pipeline.NewPlan("sync", pipeline.Effect("copy", pipeline.StepFunc(copyFiles)))
 	if err != nil {
 		fmt.Println(err)
 
@@ -161,7 +161,7 @@ func ExampleInputsOf() {
 		return nil
 	}
 
-	plan, err := pipeline.NewPlan("install", pipeline.EffectFunc("activate", activate))
+	plan, err := pipeline.NewPlan("install", pipeline.Effect("activate", pipeline.StepFunc(activate)))
 	if err != nil {
 		fmt.Println(err)
 

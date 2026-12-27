@@ -151,7 +151,7 @@ func TestInspect_ReadsWithoutTheLockAndReportsAWriter(t *testing.T) {
 	state, err = pipeline.Inspect(path)
 	require.NoError(t, err)
 	assert.False(t, state.Live)
-	assert.False(t, state.Unfinished())
+	assert.Equal(t, pipeline.SituationFinished, state.Next().Situation)
 }
 
 func TestOpenJournal_RemovesAHalfWrittenLastLine(t *testing.T) {
@@ -350,7 +350,7 @@ func TestOpenJournal_SurvivesAKilledWriter(t *testing.T) {
 	state, err := pipeline.Inspect(path)
 	require.NoError(t, err)
 	assert.False(t, state.Live, "the kernel released the lock")
-	assert.True(t, state.Unfinished())
+	assert.Equal(t, pipeline.SituationResume, state.Next().Situation)
 
 	j, err := pipeline.OpenJournal(path)
 	require.NoError(t, err)
@@ -423,7 +423,7 @@ func TestOpenJournal_ResumeAcrossAReopen(t *testing.T) {
 	require.Len(t, state.Attempts, 2)
 	assert.Equal(t, pipeline.OutcomeFailed, state.Attempts[0].Outcome)
 	assert.Equal(t, pipeline.OutcomePassed, state.Attempts[1].Outcome)
-	assert.False(t, state.Unfinished())
+	assert.Equal(t, pipeline.SituationFinished, state.Next().Situation)
 	assert.False(t, state.Live)
 }
 
@@ -650,7 +650,7 @@ func TestReadEvents_ReadsWhatARunHasWrittenSoFar(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, inspected.LastSeq, state.LastSeq)
 	assert.Equal(t, inspected.Element("p/c"), state.Element("p/c"))
-	assert.False(t, state.Unfinished())
+	assert.Equal(t, pipeline.SituationFinished, state.Next().Situation)
 }
 
 // A half-written last line is left out, as it is by Inspect. A whole line

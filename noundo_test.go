@@ -35,7 +35,7 @@ func TestNewPlan_NoUndo(t *testing.T) {
 		pipeline.Observe("look", ok()).NoUndo("it only reads"),
 		pipeline.Effect("has-undo", undoable{c: &c, name: "a"}).NoUndo("it has one"),
 		pipeline.Effect("funcs", pipeline.StepFuncs{Run: run, Undo: undo}.Step()).NoUndo("it has one"),
-		pipeline.Effect("wrapped", pipeline.Wrap(undoable{c: &c, name: "inner"}, through)).NoUndo("its inner step has one"),
+		pipeline.Effect("wrapped", pipeline.WrapWith(undoable{c: &c, name: "inner"}, pipeline.StepHooks{Run: through})).NoUndo("its inner step has one"),
 		pipeline.Effect("format", ok()).Irreversible().NoUndo("it can't be undone"),
 	)
 	require.Error(t, err)
@@ -57,7 +57,7 @@ func TestNewPlan_NoUndo(t *testing.T) {
 	// A StepFuncs or Wrap without an Undo may be marked.
 	_, err = pipeline.NewPlan("p",
 		pipeline.Effect("funcs", pipeline.StepFuncs{Run: run}.Step()).NoUndo(restoredWithArchive),
-		pipeline.Ensure("wrapped", pipeline.Wrap(ok(), through)).NoUndo(restoredWithArchive),
+		pipeline.Ensure("wrapped", pipeline.WrapWith(ok(), pipeline.StepHooks{Run: through})).NoUndo(restoredWithArchive),
 	)
 	require.NoError(t, err)
 }
@@ -305,7 +305,7 @@ func ExampleStepNode_NoUndo() {
 
 	plan, err := pipeline.NewPlan("configure",
 		pipeline.Effect("archive", archive.Step()),
-		pipeline.EffectFunc("edit", edit).NoUndo("the archive's Undo restores the config"),
+		pipeline.Effect("edit", pipeline.StepFunc(edit)).NoUndo("the archive's Undo restores the config"),
 	)
 	if err != nil {
 		fmt.Println(err)

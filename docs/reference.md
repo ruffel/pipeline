@@ -225,9 +225,9 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   called its `Run`, whether it passed, failed or was interrupted, `Rollback`
   refuses with `ErrIrreversible`, naming the step, and undoes nothing: undoing
   the steps around it would not put the system back where it started. Until
-  then a rollback goes ahead as usual. `State.PointOfNoReturn()` returns the
-  step's path, so a status command can say that rolling back is no longer
-  possible, as `DescribeState` does. `Run` still resumes the journal.
+  then a rollback goes ahead as usual. `State.Next()` has the
+  step's path as its `PointOfNoReturn`, even while the attempt is live, so a
+  status command can say that rolling back is no longer possible, as `DescribeState` does. `Run` still resumes the journal.
 - The journal keeps what a step was when it ran. A later build that takes the
   marker off, gives the step an `Undo`, or takes the step out of the plan is
   refused all the same, and so is one that marks a step that had already run.
@@ -320,27 +320,22 @@ the details, and one about a failed item names the item. A group's and a run's e
 step's own event has them.
 
 `StepFunc` turns a plain function into a step with neither `Check` nor `Undo`,
-and `EffectFunc`, `EnsureFunc` and `ObserveFunc` make a plan's step of one:
-`EffectFunc(name, run)` is `Effect(name, StepFunc(run))`.
+as in `Effect(name, StepFunc(run))`.
 `StepFuncs{Run, Check, Undo}.Step()` builds a step from functions: `Run` is
 required, and the step has a `Check` or an `Undo` only if that field is set. A
 nil field is the same as a type without the method. `NewPlan` refuses a step
 whose `Run` is nil.
 
 `Check` and `Undo` are found on the value you give the plan, so a wrapper
-around a step must forward them. `Wrap(inner, run)` builds one that does:
-its `Run` is `run`, called with `inner`'s `Run` as `next`, and it has
-`inner`'s own `Check` and `Undo`, unwrapped, and no others.
-`WrapWith(inner, StepHooks{Run, Check, Undo})` wraps all three: each hook is
-called in place of `inner`'s method, with that method as `next`, and decides
-whether to call it and what to return. The step has a `Check` if and only if
+around a step must forward them. `WrapWith(inner, StepHooks{Run, Check,
+Undo})` builds one that does: each hook is called in place of `inner`'s
+method, with that method as `next`, and decides whether to call it and what
+to return. The step has a `Check` if and only if
 `inner` has one, and an `Undo` if and only if `inner` has one, whatever hooks
 are set: a hook for a method `inner` hasn't got is never called, and adds
 nothing, so one `StepHooks` can wrap every step of a plan. A nil hook leaves
-`inner`'s method as it is. `Wrap(inner, run)` is `WrapWith(inner,
-StepHooks{Run: run})`, except that `NewPlan` refuses a nil `run`. `NewPlan`
-refuses a nil `inner`, and a wrapper of either kind around a step it would
-refuse. `Describe` shows what each step has.
+`inner`'s method as it is. `NewPlan` refuses a nil `inner`, and a wrapper
+around a step it would refuse. `Describe` shows what each step has.
 
 The `StepContext` is the step's way into the run:
 
@@ -728,7 +723,7 @@ pipeline.Group("node1", stop, install, start, verify).DrainOnStop()
   `Timeout`, and it has no gate, failure handler or `DrainOnStop` group inside
   it. `NewPlan` reports one that breaks these. A step in it that returns
   `ErrSkipGroup` or `ErrSkipRun` fails.
-- **`State.Draining()` lists the groups a stop is waiting for,** so a status
+- **`State.Next().Draining` lists the groups a stop is waiting for,** so a status
   command can say "stopping after node1" instead of "stopped".
 - **A rollback takes no notice of it:** there a stop takes effect between any
   two `Undo`s.
@@ -947,11 +942,11 @@ A status or approve command that wants more than the text reads the same
   middle of, and later attempts don't change that. It
   is worked out from the `step.started`, `step.finished`, `undo.started` and
   `undo.finished` events, so journals written before it have it too.
-- **`State.WaitingGates()`** returns the gates that the latest attempt is
-  waiting at for approval, in plan order. An approve command can approve the
-  only one without being told which, and list them when a parallel group has
-  several. Check `State.Live`: if the runner has gone, they wait for nothing
-  until a resume reaches them again.
+- **`State.Next().Gates`** has the gates that a live run is waiting at for
+  approval, in plan order. An approve command can approve the only one without
+  being told which, and list them when a parallel group has several. It is
+  empty once the runner has gone: the gates wait for nothing until a resume
+  reaches them again.
 - **`State.Next()`** says what comes next as a value, so a status command
   can say which of its own commands to run without repeating the decision.
   Its `Situation` is one of:

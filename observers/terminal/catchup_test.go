@@ -49,21 +49,22 @@ func TestObserver_CatchupErrorCodesAndPermanence(t *testing.T) {
 	tries := 0
 
 	plan, err := pipeline.NewPlan("deploy",
-		pipeline.EffectFunc("connect", func(context.Context, *pipeline.StepContext) error {
+		pipeline.Effect("connect", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 			tries++
 			if tries == 1 {
 				return catchupCodedError{code: "SSH_TIMEOUT", msg: "ssh: i/o timeout"}
 			}
 
 			return nil
-		}).Tries(2, 0),
-		pipeline.EffectFunc("hosts", func(_ context.Context, sc *pipeline.StepContext) error {
+		})).
+			Tries(2, 0),
+		pipeline.Effect("hosts", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			items := sc.NewItems()
 			items.Add("web1", nil, "")
 			items.Add("web2", catchupCodedError{code: "SSH_AUTH_FAILED", msg: "ssh: handshake failed"}, "")
 
 			return items.Err()
-		}),
+		})),
 	)
 	require.NoError(t, err)
 
@@ -86,9 +87,10 @@ func TestObserver_CatchupErrorCodesAndPermanence(t *testing.T) {
 │`)
 
 	plan, err = pipeline.NewPlan("deploy",
-		pipeline.EffectFunc("validate", func(context.Context, *pipeline.StepContext) error {
+		pipeline.Effect("validate", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 			return pipeline.Permanent(catchupCodedError{code: "BAD_INPUT", msg: "no such region"})
-		}).Tries(3, time.Minute),
+		})).
+			Tries(3, time.Minute),
 	)
 	require.NoError(t, err)
 
@@ -142,8 +144,8 @@ func TestObserver_CatchupStoppedAfter(t *testing.T) {
 	ok := func(context.Context, *pipeline.StepContext) error { return nil }
 
 	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.Group("prechecks", pipeline.ObserveFunc("ring", ok)),
-		pipeline.EffectFunc("apply", ok),
+		pipeline.Group("prechecks", pipeline.Observe("ring", pipeline.StepFunc(ok))),
+		pipeline.Effect("apply", pipeline.StepFunc(ok)),
 	)
 	require.NoError(t, err)
 
@@ -201,11 +203,12 @@ func TestObserver_CatchupInterruptedAttemptShowsWhatWasInFlight(t *testing.T) {
 	ok := func(context.Context, *pipeline.StepContext) error { return nil }
 
 	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.EffectFunc("backup", func(_ context.Context, sc *pipeline.StepContext) error {
+		pipeline.Effect("backup", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			return sc.RecordWarning("the snapshot is 40% larger")
-		}),
-		pipeline.Group("nodes", pipeline.EffectFunc("node1", ok)),
-		pipeline.EffectFunc("finalise", ok),
+		})),
+
+		pipeline.Group("nodes", pipeline.Effect("node1", pipeline.StepFunc(ok))),
+		pipeline.Effect("finalise", pipeline.StepFunc(ok)),
 	)
 	require.NoError(t, err)
 
@@ -291,17 +294,18 @@ func TestObserver_CatchupConditionalSkipGivesItsReason(t *testing.T) {
 
 	plan, err := pipeline.NewPlan("upgrade",
 		pipeline.Group("prechecks",
-			pipeline.ObserveFunc("ring", ok).Description("Every node is up").
+			pipeline.Observe("ring", pipeline.StepFunc(ok)).Description("Every node is up").
 				SkipWhen(skip("the upgrade has started: nodes may be down")),
-			pipeline.ObserveFunc("disks", func(_ context.Context, sc *pipeline.StepContext) error {
+			pipeline.Observe("disks", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 				sc.Info("92% full at most")
 
 				return nil
-			}).SkipWhen(func(*pipeline.SkipContext) (string, bool) { return "", false }),
-			pipeline.ObserveFunc("quiet", ok).SkipWhen(skip("")),
+			})).
+				SkipWhen(func(*pipeline.SkipContext) (string, bool) { return "", false }),
+			pipeline.Observe("quiet", pipeline.StepFunc(ok)).SkipWhen(skip("")),
 		),
-		pipeline.Group("health", pipeline.ObserveFunc("ping", ok)).SkipWhen(skip("checked by prechecks")),
-		pipeline.EffectFunc("apply", ok),
+		pipeline.Group("health", pipeline.Observe("ping", pipeline.StepFunc(ok))).SkipWhen(skip("checked by prechecks")),
+		pipeline.Effect("apply", pipeline.StepFunc(ok)),
 	)
 	require.NoError(t, err)
 
@@ -332,8 +336,8 @@ func TestObserver_CatchupNoUndoGivesItsReasonOnRollback(t *testing.T) {
 
 	plan, err := pipeline.NewPlan("upgrade",
 		pipeline.Effect("archive", pipeline.StepFuncs{Run: ok, Undo: ok}.Step()),
-		pipeline.EffectFunc("edit", ok).NoUndo("archive's Undo restores /etc/app whole"),
-		pipeline.EffectFunc("notify", ok),
+		pipeline.Effect("edit", pipeline.StepFunc(ok)).NoUndo("archive's Undo restores /etc/app whole"),
+		pipeline.Effect("notify", pipeline.StepFunc(ok)),
 	)
 	require.NoError(t, err)
 

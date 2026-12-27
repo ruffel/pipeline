@@ -263,7 +263,7 @@ func waitingGate(journal string) (string, error) {
 		return "", err
 	}
 
-	waiting := st.WaitingGates()
+	waiting := st.Next().Gates
 
 	switch len(waiting) {
 	case 0:

@@ -218,19 +218,21 @@ func InputsOf[T any](sc *StepContext) (T, bool) {
 	return zero, false
 }
 
-// DecodeInputsOf decodes the inputs the latest attempt recorded into a T, as
-// [State.DecodeInputs] does, and reports whether there were any. Every
-// [Secret] comes back empty. On an error, or with no inputs, it returns T's
-// zero value.
+// DecodeInputsOf decodes the inputs the latest attempt recorded into a T, and
+// reports whether there were any. A tool resuming a run calls it on the
+// state from [Inspect] to get back the answers the plan was built from,
+// instead of asking again. Every [Secret] comes back empty and has to be
+// supplied again. On an error, or with no inputs, it returns T's zero value.
 func DecodeInputsOf[T any](s *State) (T, bool, error) {
-	var v T
+	var v, zero T
 
-	found, err := s.DecodeInputs(&v)
-	if err != nil {
-		var zero T
-
-		return zero, found, err
+	if len(s.Inputs) == 0 {
+		return zero, false, nil
 	}
 
-	return v, found, nil
+	if err := json.Unmarshal(s.Inputs, &v); err != nil {
+		return zero, true, fmt.Errorf("pipeline: decode inputs: %w", err)
+	}
+
+	return v, true, nil
 }

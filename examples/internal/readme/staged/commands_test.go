@@ -36,7 +36,7 @@ func exv08AwaitGates(t *testing.T, n int) {
 	deadline := time.Now().Add(10 * time.Second)
 
 	for time.Now().Before(deadline) {
-		if st, err := pipeline.Inspect(journal); err == nil && len(st.WaitingGates()) == n {
+		if st, err := pipeline.Inspect(journal); err == nil && len(st.Next().Gates) == n {
 			return
 		}
 
@@ -237,7 +237,7 @@ func stop11Run(t *testing.T, plan *pipeline.Plan, stopAfter string, during func(
 
 		// Not exv08AwaitGates, which can't fail the test from here.
 		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			if st, err := pipeline.Inspect(journal); err == nil && len(st.WaitingGates()) == 1 {
+			if st, err := pipeline.Inspect(journal); err == nil && len(st.Next().Gates) == 1 {
 				during()
 
 				return

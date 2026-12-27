@@ -305,7 +305,7 @@ func next10CrashedDraining(t *testing.T) (*pipeline.Plan, *pipeline.Journal) {
 	crash.Restart()
 
 	st := next10State(t, crash.Journal)
-	require.Equal(t, []string{"p/batch"}, st.Draining(), "the stop was waiting for the group")
+	require.Equal(t, []string{"p/batch"}, whileLive(st).Draining, "the stop was waiting for the group")
 
 	return plan, crash.Journal
 }
@@ -328,7 +328,7 @@ func next10CrashedWaiting(t *testing.T) (*pipeline.Plan, *pipeline.Journal) {
 	crash.Restart()
 
 	st := next10State(t, crash.Journal)
-	require.Len(t, st.WaitingGates(), 1, "the gate was waiting")
+	require.Len(t, whileLive(st).Gates, 1, "the gate was waiting")
 
 	return plan, crash.Journal
 }

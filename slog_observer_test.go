@@ -144,7 +144,7 @@ func slogObsBusy(_ context.Context, sc *pipeline.StepContext) error {
 func TestSlogObserver_LogsAPassingRun(t *testing.T) {
 	t.Parallel()
 
-	plan := slogObsPlan(t, "upgrade", pipeline.Group("prepare", pipeline.EffectFunc("backup", slogObsBusy)))
+	plan := slogObsPlan(t, "upgrade", pipeline.Group("prepare", pipeline.Effect("backup", pipeline.StepFunc(slogObsBusy))))
 
 	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
 	require.NoError(t, err)
@@ -228,9 +228,9 @@ func TestSlogObserver_LogsAPassingRun(t *testing.T) {
 func TestSlogObserver_LogsAFailureAtError(t *testing.T) {
 	t.Parallel()
 
-	plan := slogObsPlan(t, "deploy", pipeline.EffectFunc("apply", func(context.Context, *pipeline.StepContext) error {
+	plan := slogObsPlan(t, "deploy", pipeline.Effect("apply", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 		return errors.New("exit status 1")
-	}))
+	})))
 
 	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
 	require.Error(t, err)
@@ -260,12 +260,12 @@ func (e *slogRejectedError) ErrorDetails() any { return map[string]string{"host"
 func TestSlogObserver_LogsAnErrorsCodeAndDetails(t *testing.T) {
 	t.Parallel()
 
-	plan := slogObsPlan(t, "deploy", pipeline.EffectFunc("apply", func(_ context.Context, sc *pipeline.StepContext) error {
+	plan := slogObsPlan(t, "deploy", pipeline.Effect("apply", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		items := sc.NewItems()
 		items.Add("node1", &slogRejectedError{host: "node1"}, "")
 
 		return pipeline.Permanent(&slogRejectedError{host: "registry"})
-	}))
+	})))
 
 	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
 	require.Error(t, err)
@@ -298,9 +298,9 @@ func TestSlogObserver_CutsAnErrorsDetails(t *testing.T) {
 	t.Parallel()
 
 	long := strings.Repeat("é", 400) // 800 bytes, two to a character.
-	plan := slogObsPlan(t, "deploy", pipeline.EffectFunc("apply", func(context.Context, *pipeline.StepContext) error {
+	plan := slogObsPlan(t, "deploy", pipeline.Effect("apply", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 		return &slogRejectedError{host: long}
-	}))
+	})))
 
 	tests := []struct {
 		name string
@@ -350,9 +350,9 @@ func TestSlogObserver_CutsAnErrorsDetails(t *testing.T) {
 func TestSlogObserver_LogsAPanicsStack(t *testing.T) {
 	t.Parallel()
 
-	plan := slogObsPlan(t, "deploy", pipeline.EffectFunc("apply", func(context.Context, *pipeline.StepContext) error {
+	plan := slogObsPlan(t, "deploy", pipeline.Effect("apply", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 		panic("boom")
-	}))
+	})))
 
 	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
 	require.Error(t, err)
@@ -367,14 +367,15 @@ func TestSlogObserver_LogsARetryAtWarn(t *testing.T) {
 	t.Parallel()
 
 	tries := 0
-	plan := slogObsPlan(t, "fetch", pipeline.EffectFunc("download", func(context.Context, *pipeline.StepContext) error {
+	plan := slogObsPlan(t, "fetch", pipeline.Effect("download", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 		tries++
 		if tries == 1 {
 			return errors.New("connection reset")
 		}
 
 		return nil
-	}).Tries(3, time.Second))
+	})).
+		Tries(3, time.Second))
 
 	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
 	require.NoError(t, err)
@@ -553,7 +554,7 @@ func TestSlogObserver_LogsAStopAndAPlanChange(t *testing.T) {
 func TestSlogObserver_LogsOutputAndProgressWhenAsked(t *testing.T) {
 	t.Parallel()
 
-	plan := slogObsPlan(t, "backup", pipeline.EffectFunc("copy", slogObsBusy))
+	plan := slogObsPlan(t, "backup", pipeline.Effect("copy", pipeline.StepFunc(slogObsBusy)))
 
 	records, err := slogObsRun(t, plan, pipeline.SlogOptions{Output: true, Progress: true})
 	require.NoError(t, err)
@@ -583,7 +584,7 @@ func TestSlogObserver_LogsValuesOnlyWhenAsked(t *testing.T) {
 
 		return sc.Record("long", long)
 	}
-	plan := slogObsPlan(t, "build", pipeline.EffectFunc("tag", record))
+	plan := slogObsPlan(t, "build", pipeline.Effect("tag", pipeline.StepFunc(record)))
 
 	tests := []struct {
 		name  string
@@ -661,7 +662,7 @@ func TestSlogObserver_LogsNothingRedactionPassesOver(t *testing.T) {
 
 		return sc.Record("note", "recorded-but-private")
 	}
-	plan := slogObsPlan(t, "deploy", pipeline.EffectFunc("login", step).Labels(pipeline.L{"team": "label-private"}))
+	plan := slogObsPlan(t, "deploy", pipeline.Effect("login", pipeline.StepFunc(step)).Labels(pipeline.Labels{"team": "label-private"}))
 
 	var buf bytes.Buffer
 
@@ -711,7 +712,7 @@ func (h *slogObsCounter) WithGroup(string) slog.Handler      { return h }
 func TestSlogObserver_AsksTheHandlerFirst(t *testing.T) {
 	t.Parallel()
 
-	plan := slogObsPlan(t, "backup", pipeline.EffectFunc("copy", slogObsBusy))
+	plan := slogObsPlan(t, "backup", pipeline.Effect("copy", pipeline.StepFunc(slogObsBusy)))
 
 	h := &slogObsCounter{min: slog.LevelError + 1}
 
@@ -754,7 +755,7 @@ func TestSlogObserver_AttributesAreStable(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "upgrade",
-		pipeline.Group("prepare", pipeline.EffectFunc("backup", slogObsBusy)),
+		pipeline.Group("prepare", pipeline.Effect("backup", pipeline.StepFunc(slogObsBusy))),
 		pipeline.Gate("continue", pipeline.GateOptions{Prompt: "Go on?", Approvers: []pipeline.Approver{always("ada")}}),
 	)
 
@@ -799,7 +800,7 @@ func TestSlogObserver_ServesRunsAtOnce(t *testing.T) {
 
 	steps := make([]pipeline.Element, 0, 8)
 	for i := range 8 {
-		steps = append(steps, pipeline.EffectFunc(fmt.Sprintf("s%d", i), slogObsBusy))
+		steps = append(steps, pipeline.Effect(fmt.Sprintf("s%d", i), pipeline.StepFunc(slogObsBusy)))
 	}
 
 	plan := slogObsPlan(t, "fleet", pipeline.Group("nodes", steps...).Parallel(0))
@@ -867,9 +868,9 @@ func ExampleNewSlogObserver() {
 	plan, err := pipeline.NewPlan("deploy",
 		pipeline.Effect("migrate", pipeline.StepFunc(migrate)),
 		pipeline.Gate("approve", pipeline.GateOptions{Prompt: "Release?", Approvers: []pipeline.Approver{always("ada")}}),
-		pipeline.EffectFunc("release", func(context.Context, *pipeline.StepContext) error {
+		pipeline.Effect("release", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 			return errors.New("registry unreachable")
-		}),
+		})),
 	)
 	if err != nil {
 		fmt.Println(err)

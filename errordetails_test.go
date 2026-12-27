@@ -143,10 +143,10 @@ func TestErrorInfo_RecordsTheCodeAndDetailsOfAStepsError(t *testing.T) {
 func TestErrorInfo_NotRepeatedOnTheGroupOrTheRun(t *testing.T) {
 	t.Parallel()
 
-	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Group("g", pipeline.EffectFunc("a",
+	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Group("g", pipeline.Effect("a", pipeline.StepFunc(
 		func(context.Context, *pipeline.StepContext) error {
 			return pipeline.Permanent(&sshAuthError{host: "h"})
-		}))))
+		})))))
 	require.Error(t, out.err)
 
 	assert.Equal(t, "SSH_AUTH_FAILED", errDetailEvent(t, out.events, pipeline.EventStepFinished, "p/g/a").Error.Code)
@@ -558,10 +558,10 @@ func (e *configError) ErrorDetails() any {
 }
 
 func ExampleErrorCoder() {
-	plan, err := pipeline.NewPlan("deploy", pipeline.EffectFunc("configure",
+	plan, err := pipeline.NewPlan("deploy", pipeline.Effect("configure", pipeline.StepFunc(
 		func(context.Context, *pipeline.StepContext) error {
 			return fmt.Errorf("configure: %w", &configError{file: "app.toml", key: "region"})
-		}))
+		})))
 	if err != nil {
 		fmt.Println(err)
 

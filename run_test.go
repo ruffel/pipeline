@@ -808,7 +808,7 @@ func TestRun_StepContextBasics(t *testing.T) {
 
 	var path, attempt string
 
-	var labels pipeline.L
+	var labels pipeline.Labels
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Group("g",
 		pipeline.Effect("a", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
@@ -817,13 +817,13 @@ func TestRun_StepContextBasics(t *testing.T) {
 			s.Progress("copy", "copying", 3, 10)
 
 			return nil
-		})).Labels(pipeline.L{"node": "n1"}),
-	).Labels(pipeline.L{"dc": "DC1"})))
+		})).Labels(pipeline.Labels{"node": "n1"}),
+	).Labels(pipeline.Labels{"dc": "DC1"})))
 
 	require.NoError(t, out.err)
 	assert.Equal(t, "p/g/a", path)
 	assert.Equal(t, "1", attempt)
-	assert.Equal(t, pipeline.L{"dc": "DC1", "node": "n1"}, labels)
+	assert.Equal(t, pipeline.Labels{"dc": "DC1", "node": "n1"}, labels)
 
 	var sawWarn, sawProgress bool
 
@@ -1024,7 +1024,7 @@ func TestRun_A7_CancelLeavesEveryElementResolved(t *testing.T) {
 
 	require.Len(t, out.state.Attempts, 1)
 	assert.Equal(t, pipeline.OutcomeCancelled, out.state.Attempts[0].Outcome)
-	assert.True(t, out.state.Unfinished())
+	assert.Equal(t, pipeline.SituationResume, out.state.Next().Situation)
 }
 
 func TestRun_CancelDuringAStepFailsItAsCancelled(t *testing.T) {

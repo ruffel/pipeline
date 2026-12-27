@@ -32,7 +32,7 @@ const minMaskedSecret = 4
 // Secret is empty.
 //
 // A Secret is never written to the journal: it encodes as JSON null, so it
-// comes back empty from [State.DecodeInputs], and has to be supplied again
+// comes back empty from [DecodeInputsOf], and has to be supplied again
 // on every attempt. It decodes from a string, so a consumer's own
 // configuration can be read straight into one.
 //

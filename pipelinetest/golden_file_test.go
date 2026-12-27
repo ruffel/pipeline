@@ -25,11 +25,11 @@ func deployPlan(t *testing.T, clock *pipelinetest.FakeClock) *pipeline.Plan {
 	t.Helper()
 
 	step := func(name string, d time.Duration, run func(sc *pipeline.StepContext) error) pipeline.StepNode {
-		return pipeline.EffectFunc(name, func(_ context.Context, sc *pipeline.StepContext) error {
+		return pipeline.Effect(name, pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			clock.Advance(d)
 
 			return run(sc)
-		})
+		}))
 	}
 
 	plan, err := pipeline.NewPlan("deploy",

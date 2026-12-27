@@ -88,5 +88,5 @@ func TestResumes_AFileJournalReadsTheSameWithOrWithoutIt(t *testing.T) {
 
 	assert.Equal(t, inspected.Attempts, before.Attempts)
 	assert.Equal(t, pipeline.DescribeState(inspected), pipeline.DescribeState(before))
-	assert.False(t, before.Unfinished())
+	assert.Equal(t, pipeline.SituationFinished, before.Next().Situation)
 }

@@ -211,7 +211,7 @@ func TestStanding_AnIrreversibleStepStandsWithoutRunning(t *testing.T) {
 			j := pipeline.MemoryJournal()
 			st := stand11Run(t, plan, j)
 
-			if got, want := st.PointOfNoReturn(), map[bool]string{true: "upgrade/account"}[tc.refused]; got != want {
+			if got, want := st.Next().PointOfNoReturn, map[bool]string{true: "upgrade/account"}[tc.refused]; got != want {
 				t.Errorf("the point of no return is %q, not %q", got, want)
 			}
 

@@ -102,11 +102,12 @@ func TestObserver_UnfinishedFollowRunnerGone(t *testing.T) {
 	ok := func(context.Context, *pipeline.StepContext) error { return nil }
 
 	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.EffectFunc("backup", func(_ context.Context, sc *pipeline.StepContext) error {
+		pipeline.Effect("backup", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			return sc.RecordWarning("the snapshot is 40% larger")
-		}),
-		pipeline.Group("nodes", pipeline.EffectFunc("node1", unfinished10Crash(j))),
-		pipeline.EffectFunc("finalise", ok),
+		})),
+
+		pipeline.Group("nodes", pipeline.Effect("node1", pipeline.StepFunc(unfinished10Crash(j)))),
+		pipeline.Effect("finalise", pipeline.StepFunc(ok)),
 	)
 	require.NoError(t, err)
 
@@ -177,7 +178,7 @@ func TestObserver_UnfinishedInterruptedIsIdempotent(t *testing.T) {
 
 	path, j := unfinished10Journal(t)
 
-	plan, err := pipeline.NewPlan("upgrade", pipeline.EffectFunc("apply", unfinished10Crash(j)))
+	plan, err := pipeline.NewPlan("upgrade", pipeline.Effect("apply", pipeline.StepFunc(unfinished10Crash(j))))
 	require.NoError(t, err)
 
 	_, err = pipeline.Run(t.Context(), plan, j, unfinished10Opts()...)
@@ -214,7 +215,7 @@ func TestObserver_UnfinishedNothingToClose(t *testing.T) {
 		path, j := unfinished10Journal(t)
 
 		plan, err := pipeline.NewPlan("upgrade",
-			pipeline.EffectFunc("apply", func(context.Context, *pipeline.StepContext) error { return nil }))
+			pipeline.Effect("apply", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return nil })))
 		require.NoError(t, err)
 
 		_, err = pipeline.Run(t.Context(), plan, j, unfinished10Opts()...)
@@ -301,7 +302,7 @@ func TestObserver_UnfinishedInterruptedIsSafeAlongsideOnEvent(t *testing.T) {
 	t.Parallel()
 
 	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.EffectFunc("apply", func(context.Context, *pipeline.StepContext) error { return nil }))
+		pipeline.Effect("apply", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return nil })))
 	require.NoError(t, err)
 
 	spec := plan.Spec()

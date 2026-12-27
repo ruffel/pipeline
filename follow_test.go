@@ -181,7 +181,7 @@ func TestFollow_LifecycleHistoryThenEverythingLive(t *testing.T) {
 
 	state, err := pipeline.Replay(rec.all())
 	require.NoError(t, err)
-	assert.False(t, state.Unfinished())
+	assert.Equal(t, pipeline.SituationFinished, state.Next().Situation)
 	assert.Equal(t, pipeline.StatusSkipped, state.Element("p/old").Status)
 }
 

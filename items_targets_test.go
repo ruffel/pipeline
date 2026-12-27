@@ -415,14 +415,14 @@ func TestNewItems_RaisesNoSchemaVersion(t *testing.T) {
 func TestSlogObserver_LogsTargets(t *testing.T) {
 	t.Parallel()
 
-	plan := slogObsPlan(t, "deploy", pipeline.EffectFunc("apply", func(_ context.Context, sc *pipeline.StepContext) error {
+	plan := slogObsPlan(t, "deploy", pipeline.Effect("apply", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		items := sc.NewItems("node1", "node2")
 		items.Answered("node2")
 		items.Add("node2", nil, "ok")
 		items.Add("node1", nil, "ok")
 
 		return items.Err()
-	}))
+	})))
 
 	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
 	require.NoError(t, err)

@@ -109,7 +109,7 @@ type GateInfo struct {
 type GateNode struct {
 	name        string
 	description string
-	labels      L
+	labels      Labels
 	opts        GateOptions
 }
 
@@ -138,7 +138,7 @@ func Gate(name string, opts GateOptions) GateNode {
 }
 
 // Labels sets labels on the gate.
-func (g GateNode) Labels(l L) GateNode {
+func (g GateNode) Labels(l Labels) GateNode {
 	g.labels = maps.Clone(l)
 
 	return g

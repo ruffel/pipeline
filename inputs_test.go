@@ -119,9 +119,7 @@ func TestInputs_AreRecordedWithoutSecrets(t *testing.T) {
 	}
 
 	// A resuming tool reads the answers back; the secrets are not there.
-	var back upgradeInputs
-
-	found, err := out.state.DecodeInputs(&back)
+	back, found, err := pipeline.DecodeInputsOf[upgradeInputs](out.state)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, in.Nodes, back.Nodes)
@@ -151,7 +149,7 @@ func TestInputs_ARunWithoutAny(t *testing.T) {
 	assert.Empty(t, out.events[0].Inputs)
 	assert.Empty(t, out.events[0].InputsDigest)
 
-	found, err := out.state.DecodeInputs(new(upgradeInputs))
+	_, found, err := pipeline.DecodeInputsOf[upgradeInputs](out.state)
 	require.NoError(t, err)
 	assert.False(t, found)
 }
@@ -173,9 +171,7 @@ func TestInputs_AResumeMustBringTheSameInputs(t *testing.T) {
 	state, err := j.State()
 	require.NoError(t, err)
 
-	var stored upgradeInputs
-
-	found, err := state.DecodeInputs(&stored)
+	stored, found, err := pipeline.DecodeInputsOf[upgradeInputs](state)
 	require.NoError(t, err)
 	require.True(t, found)
 
@@ -216,9 +212,7 @@ func TestInputs_WithNewInputsAcceptsAChange(t *testing.T) {
 	state, err := j.State()
 	require.NoError(t, err)
 
-	var recorded upgradeInputs
-
-	_, err = state.DecodeInputs(&recorded)
+	recorded, _, err := pipeline.DecodeInputsOf[upgradeInputs](state)
 	require.NoError(t, err)
 	assert.Equal(t, "8.3.0", recorded.TargetVersion, "the new attempt records the new inputs")
 }

@@ -75,7 +75,7 @@ func TestReplay_EmptyJournal(t *testing.T) {
 
 	s := replay(t)
 	assert.Empty(t, s.Attempts)
-	assert.False(t, s.Unfinished())
+	assert.Equal(t, pipeline.SituationNothingRun, s.Next().Situation)
 	assert.Equal(t, pipeline.ElementState{Status: pipeline.StatusNotReached}, s.Element("p/a"))
 }
 
@@ -103,7 +103,7 @@ func TestReplay_StepLifecycle(t *testing.T) {
 		Status: pipeline.StatusStarted, Run: "r1", RunCalled: true,
 	}, s.Element("p/crashed"), "interrupted part-way through Run")
 	assert.Equal(t, pipeline.StatusNotReached, s.Element("p/never").Status)
-	assert.True(t, s.Unfinished(), "the attempt never finished")
+	assert.Equal(t, pipeline.SituationResume, s.Next().Situation, "the attempt never finished")
 }
 
 func TestReplay_LaterAttemptsUpdateEarlierOutcomes(t *testing.T) {
@@ -164,17 +164,17 @@ func TestReplay_SkippedBecauseAStepSkippedTheRunKeepsDoneAsItWas(t *testing.T) {
 	assert.False(t, el.Done)
 }
 
-func TestReplay_UnfinishedFollowsTheLatestAttempt(t *testing.T) {
+func TestReplay_NextFollowsTheLatestAttempt(t *testing.T) {
 	t.Parallel()
 
-	for outcome, want := range map[pipeline.Outcome]bool{
-		pipeline.OutcomePassed:    false,
-		pipeline.OutcomeFailed:    true,
-		pipeline.OutcomeStopped:   true,
-		pipeline.OutcomeCancelled: true,
+	for outcome, want := range map[pipeline.Outcome]pipeline.Situation{
+		pipeline.OutcomePassed:    pipeline.SituationFinished,
+		pipeline.OutcomeFailed:    pipeline.SituationResume,
+		pipeline.OutcomeStopped:   pipeline.SituationResume,
+		pipeline.OutcomeCancelled: pipeline.SituationResume,
 	} {
 		s := replay(t, runStarted("r1", 1), runFinished("r1", outcome))
-		assert.Equal(t, want, s.Unfinished(), outcome)
+		assert.Equal(t, want, s.Next().Situation, outcome)
 	}
 }
 

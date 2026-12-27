@@ -30,14 +30,14 @@ func ExampleFollow_next() {
 	broken := true
 
 	plan, err := pipeline.NewPlan("deploy",
-		pipeline.EffectFunc("migrate", func(context.Context, *pipeline.StepContext) error { return nil }),
-		pipeline.EffectFunc("switch", func(context.Context, *pipeline.StepContext) error {
+		pipeline.Effect("migrate", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return nil })),
+		pipeline.Effect("switch", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 			if broken {
 				return errors.New("no capacity")
 			}
 
 			return nil
-		}),
+		})),
 	)
 	if err != nil {
 		fmt.Println(err)

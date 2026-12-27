@@ -517,7 +517,7 @@ func TestNewPlanFromGroup_ARootHandler(t *testing.T) {
 func TestNewPlanFromGroup_RootSettings(t *testing.T) {
 	t.Parallel()
 
-	labels := make(chan pipeline.L, 2)
+	labels := make(chan pipeline.Labels, 2)
 	step := pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		labels <- sc.Labels()
 
@@ -527,7 +527,7 @@ func TestNewPlanFromGroup_RootSettings(t *testing.T) {
 	plan, err := pipeline.NewPlanFromGroup(pipeline.Group("upgrade",
 		pipeline.Effect("a", step),
 		pipeline.Effect("b", step),
-	).Parallel(2).ContinueOnError().Labels(pipeline.L{"cluster": "c1"}).Description("Upgrade the cluster"))
+	).Parallel(2).ContinueOnError().Labels(pipeline.Labels{"cluster": "c1"}).Description("Upgrade the cluster"))
 	require.NoError(t, err)
 
 	assert.Equal(t, `upgrade (parallel, limit 2, continue on error) — Upgrade the cluster
@@ -536,7 +536,7 @@ func TestNewPlanFromGroup_RootSettings(t *testing.T) {
 `, pipeline.Describe(plan))
 
 	require.NoError(t, runPlan(t, t.Context(), plan).err)
-	assert.Equal(t, pipeline.L{"cluster": "c1"}, <-labels)
+	assert.Equal(t, pipeline.Labels{"cluster": "c1"}, <-labels)
 
 	_, err = pipeline.NewPlanFromGroup(pipeline.Group("bad name", pipeline.Effect("a", nil)))
 	require.ErrorContains(t, err, "bad name:")

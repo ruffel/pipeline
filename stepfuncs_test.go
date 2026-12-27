@@ -146,10 +146,9 @@ func TestStepFuncs_NoRunIsRefused(t *testing.T) {
 	for name, step := range map[string]pipeline.Step{
 		"empty":                      pipeline.StepFuncs{}.Step(),
 		"undo only":                  pipeline.StepFuncs{Undo: undo}.Step(),
-		"wrap no run":                pipeline.Wrap(noop(), nil),
-		"wrap of a step with no run": pipeline.Wrap(pipeline.StepFuncs{Undo: undo}.Step(), passOn),
-		"wrap of a wrap of a step with no run": pipeline.Wrap(
-			pipeline.Wrap(pipeline.StepFuncs{}.Step(), passOn), passOn),
+		"wrap of a step with no run": pipeline.WrapWith(pipeline.StepFuncs{Undo: undo}.Step(), pipeline.StepHooks{Run: passOn}),
+		"wrap of a wrap of a step with no run": pipeline.WrapWith(
+			pipeline.WrapWith(pipeline.StepFuncs{}.Step(), pipeline.StepHooks{Run: passOn}), pipeline.StepHooks{Run: passOn}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -165,29 +164,18 @@ func passOn(ctx context.Context, s *pipeline.StepContext, next pipeline.StepFunc
 	return next(ctx, s)
 }
 
-func TestWrap_NilInnerIsRefused(t *testing.T) {
-	t.Parallel()
-
-	wrapped := pipeline.Wrap(nil, func(ctx context.Context, s *pipeline.StepContext, next pipeline.StepFunc) error {
-		return next(ctx, s)
-	})
-
-	_, err := pipeline.NewPlan("p", pipeline.Effect("a", wrapped))
-	require.ErrorContains(t, err, "p/a: step is nil")
-}
-
 // around wraps a step, noting what happens before and after its Run.
 func around(inner pipeline.Step, log *[]string) pipeline.Step {
-	return pipeline.Wrap(inner, func(ctx context.Context, s *pipeline.StepContext, next pipeline.StepFunc) error {
+	return pipeline.WrapWith(inner, pipeline.StepHooks{Run: func(ctx context.Context, s *pipeline.StepContext, next pipeline.StepFunc) error {
 		*log = append(*log, "before")
 		err := next(ctx, s)
 		*log = append(*log, fmt.Sprintf("after: %v", err))
 
 		return err
-	})
+	}})
 }
 
-func TestWrap_KeepsTheInnerStepsCheckAndUndo(t *testing.T) {
+func TestWrapWith_KeepsTheInnerStepsCheckAndUndo(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -225,7 +213,7 @@ func TestWrap_KeepsTheInnerStepsCheckAndUndo(t *testing.T) {
 	}
 }
 
-func TestWrap_CallsInnerCheckAndUndoButWrapsOnlyRun(t *testing.T) {
+func TestWrapWith_CallsInnerCheckAndUndoButWrapsOnlyRun(t *testing.T) {
 	t.Parallel()
 
 	c := &funcCalls{}
@@ -247,14 +235,13 @@ func TestWrap_CallsInnerCheckAndUndoButWrapsOnlyRun(t *testing.T) {
 	assert.Equal(t, []string{"before", "after: <nil>"}, log)
 }
 
-func TestWrap_WrapperDecidesWhetherInnerRuns(t *testing.T) {
+func TestWrapWith_WrapperDecidesWhetherInnerRuns(t *testing.T) {
 	t.Parallel()
 
 	c := &funcCalls{}
 	refused := errors.New("not allowed")
 
-	step := pipeline.Wrap(c.funcs(false, false, false).Step(),
-		func(context.Context, *pipeline.StepContext, pipeline.StepFunc) error { return refused })
+	step := pipeline.WrapWith(c.funcs(false, false, false).Step(), pipeline.StepHooks{Run: func(context.Context, *pipeline.StepContext, pipeline.StepFunc) error { return refused }})
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", step)))
 	require.ErrorIs(t, out.err, refused)
@@ -289,12 +276,11 @@ func TestStepFuncsAndWrap_WorkWithPipelinetest(t *testing.T) {
 	steps := map[string]func(*fakeFile) pipeline.Step{
 		"funcs": func(f *fakeFile) pipeline.Step { return fileFuncs(f).Step() },
 		"wrap": func(f *fakeFile) pipeline.Step {
-			return pipeline.Wrap(fileFuncs(f).Step(),
-				func(ctx context.Context, s *pipeline.StepContext, next pipeline.StepFunc) error {
-					s.Info("wrapped")
+			return pipeline.WrapWith(fileFuncs(f).Step(), pipeline.StepHooks{Run: func(ctx context.Context, s *pipeline.StepContext, next pipeline.StepFunc) error {
+				s.Info("wrapped")
 
-					return next(ctx, s)
-				})
+				return next(ctx, s)
+			}})
 		},
 	}
 
@@ -363,20 +349,20 @@ func ExampleStepFuncs() {
 	// error: <nil>
 }
 
-// Wrap adds something around a step's Run, here a message before and after
+// WrapWith can add something around a step's Run, here a message before and after
 // it. The wrapped step keeps the inner one's Check and Undo.
-func ExampleWrap() {
+func ExampleWrapWith_run() {
 	disk := map[string]string{}
 
 	logged := func(inner pipeline.Step) pipeline.Step {
-		return pipeline.Wrap(inner, func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
+		return pipeline.WrapWith(inner, pipeline.StepHooks{Run: func(ctx context.Context, sc *pipeline.StepContext, next pipeline.StepFunc) error {
 			sc.Info("starting")
 
 			err := next(ctx, sc)
 			sc.Info(fmt.Sprintf("finished: %v", err))
 
 			return err
-		})
+		}})
 	}
 
 	plan, err := pipeline.NewPlan("publish",

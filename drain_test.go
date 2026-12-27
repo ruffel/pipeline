@@ -85,7 +85,7 @@ func draining(t *testing.T, events []pipeline.Event) []string {
 		state, err := pipeline.Replay(events[:i+1])
 		require.NoError(t, err)
 
-		if now := strings.Join(state.Draining(), ","); now != last {
+		if now := strings.Join(whileLive(state).Draining, ","); now != last {
 			out = append(out, string(events[i].Kind)+" "+events[i].Path+": "+now)
 			last = now
 		}
@@ -129,7 +129,7 @@ func TestDrain_AStopLetsTheGroupFinishAndStartsNothingAfterIt(t *testing.T) {
 			assert.True(t, state.Element("p/node1").Done)
 			assert.Equal(t, pipeline.StatusNotReached, state.Element("p/node2").Status)
 			assert.Equal(t, pipeline.StatusStopped, state.Element("p").Status)
-			assert.Empty(t, state.Draining(), "the attempt has finished")
+			assert.Empty(t, whileLive(state).Draining, "the attempt has finished")
 
 			// The run says why steps still started after the request, unless
 			// the stop came during the last of them.
@@ -314,7 +314,7 @@ func TestDrain_AFailureEndsTheGroupAtOnce(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, pipeline.StatusFailed, state.Element("p/node1").Status)
 			assert.False(t, state.Element("p/node1").Done)
-			assert.Empty(t, state.Draining())
+			assert.Empty(t, whileLive(state).Draining)
 		})
 	}
 }
@@ -453,7 +453,7 @@ func TestDrain_ACancelEndsTheGroup(t *testing.T) {
 	state, err := j.State()
 	require.NoError(t, err)
 	assert.Equal(t, pipeline.StopCancel, state.Attempts[0].Stop.Mode)
-	assert.Empty(t, state.Draining())
+	assert.Empty(t, whileLive(state).Draining)
 }
 
 // A journal that can't be written ends the run, whatever it was finishing:
@@ -482,7 +482,7 @@ func TestDrain_AJournalFailureEndsTheGroupAndAResumeFinishesIt(t *testing.T) {
 	// journal says so, and that nothing is finishing it.
 	state, err := crash.Journal.State()
 	require.NoError(t, err)
-	assert.Equal(t, []string{"p/node1"}, state.Draining())
+	assert.Equal(t, []string{"p/node1"}, whileLive(state).Draining)
 	assert.False(t, state.Live)
 
 	// The old request is not a new one: this attempt runs to the end.

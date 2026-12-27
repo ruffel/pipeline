@@ -83,9 +83,7 @@ func TestInputChange_AcceptedWhenNoConsumerHasStarted(t *testing.T) {
 	assert.Equal(t, want, state.Attempts[1].InputsChanged)
 	assert.Empty(t, state.Attempts[0].InputsChanged)
 
-	var recorded installInputs
-
-	found, err := state.DecodeInputs(&recorded)
+	recorded, found, err := pipeline.DecodeInputsOf[installInputs](state)
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "10.0.0.22", recorded.Hosts[1].Address)

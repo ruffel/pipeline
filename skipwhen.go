@@ -94,7 +94,7 @@ func (c *SkipContext) Path() string {
 }
 
 // Labels returns the element's labels, including those it inherits.
-func (c *SkipContext) Labels() L {
+func (c *SkipContext) Labels() Labels {
 	if c.n == nil {
 		return nil
 	}

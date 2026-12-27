@@ -33,7 +33,7 @@ import (
 // return say so, and what comes next says when a rollback would be refused: for the
 // point of no return, or for a step that ran and that a change of plan
 // removed with its Undo. A gate is waiting only in the latest attempt, as
-// [State.WaitingGates] lists them: one that an earlier attempt left waiting
+// [Next.Gates] lists them: one that an earlier attempt left waiting
 // when its runner died is not, until an attempt reaches it again. If no step's Run was called, it offers no
 // rollback, which would have nothing to reach. A group's failure handler comes
 // after its children, as in Describe, and an OrderFrom group's children come
@@ -54,9 +54,9 @@ func DescribeState(st *State) string {
 	}
 
 	if st.Plan != nil {
-		v := stateView{st: st, b: &b, draining: map[string]bool{}, noReturn: st.PointOfNoReturn()}
+		v := stateView{st: st, b: &b, draining: map[string]bool{}, noReturn: next.PointOfNoReturn}
 
-		for _, path := range st.Draining() {
+		for _, path := range st.draining() {
 			v.draining[path] = true
 		}
 

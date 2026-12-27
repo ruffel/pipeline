@@ -54,9 +54,10 @@ func TestRecordFromSkipContext_ReadsWhatThisAttemptRecorded(t *testing.T) {
 	var got []recordSkipRead[version]
 
 	plan := mustPlan(t,
-		pipeline.EffectFunc("prepare", func(_ context.Context, sc *pipeline.StepContext) error {
+		pipeline.Effect("prepare", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			return prior.Store(sc, version{Major: 7, Tag: "v7.2"})
-		}),
+		})),
+
 		pipeline.Observe("check", ok()).SkipWhen(recordSkipReader(prior, &got)),
 	)
 
@@ -91,10 +92,11 @@ func TestRecordFromSkipContext_ReadsWhatAnEarlierAttemptRecorded(t *testing.T) {
 	plan := mustPlan(t,
 		pipeline.Group("prechecks", pipeline.Observe("ring", ok())).SkipWhen(skipped),
 		pipeline.Group("node7",
-			pipeline.EffectFunc("stop", func(_ context.Context, sc *pipeline.StepContext) error {
+			pipeline.Effect("stop", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 				return stopped.Store(sc, true)
-			}),
-			pipeline.EffectFunc("upgrade", recordSkipFailOnce()),
+			})),
+
+			pipeline.Effect("upgrade", recordSkipFailOnce()),
 		),
 	)
 
@@ -127,7 +129,7 @@ func TestRecordFromSkipContext_RefusesAnUnknownStep(t *testing.T) {
 	var got []recordSkipRead[bool]
 
 	out := runPlan(t, t.Context(), mustPlan(t,
-		pipeline.EffectFunc("stop", nothing),
+		pipeline.Effect("stop", pipeline.StepFunc(nothing)),
 		pipeline.Observe("check", ok()).SkipWhen(recordSkipReader(stopped, &got)),
 	))
 	require.NoError(t, out.err)
@@ -148,9 +150,10 @@ func TestRecordFromSkipContext_ReportsAValueOfAnotherType(t *testing.T) {
 	var got []recordSkipRead[version]
 
 	out := runPlan(t, t.Context(), mustPlan(t,
-		pipeline.EffectFunc("prepare", func(_ context.Context, sc *pipeline.StepContext) error {
+		pipeline.Effect("prepare", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			return asText.Store(sc, "v7.2")
-		}),
+		})),
+
 		pipeline.Observe("check", ok()).SkipWhen(recordSkipReader(asVersion, &got)),
 	))
 	require.NoError(t, out.err)
@@ -168,7 +171,7 @@ func TestRecordFromSkipContext_RefusesAnEmptyKey(t *testing.T) {
 	var got []recordSkipRead[bool]
 
 	out := runPlan(t, t.Context(), mustPlan(t,
-		pipeline.EffectFunc("stop", nothing),
+		pipeline.Effect("stop", pipeline.StepFunc(nothing)),
 		pipeline.Observe("check", ok()).SkipWhen(recordSkipReader(pipeline.Record[bool]{Step: "p/stop"}, &got)),
 	))
 	require.NoError(t, out.err)
@@ -189,12 +192,13 @@ func TestRecordFromSkipContext_PrivateIsTheStepsOwn(t *testing.T) {
 	probes := 0
 
 	plan := mustPlan(t,
-		pipeline.ObserveFunc("probe", func(_ context.Context, sc *pipeline.StepContext) error {
+		pipeline.Observe("probe", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			probes++
 
 			return baseline.Store(sc, 40+probes)
-		}).SkipWhen(recordSkipReader(baseline, &got)),
-		pipeline.EffectFunc("upgrade", recordSkipFailOnce()),
+		})).
+			SkipWhen(recordSkipReader(baseline, &got)),
+		pipeline.Effect("upgrade", recordSkipFailOnce()),
 	)
 
 	j := pipeline.MemoryJournal()

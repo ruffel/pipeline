@@ -151,7 +151,7 @@ func TestDrain_AFailureUnderAStopIsHandled(t *testing.T) {
 			state, err := j.State()
 			require.NoError(t, err)
 			require.NotNil(t, state.Attempts[0].Stop, "the stop was asked for, and is recorded")
-			assert.Empty(t, state.Draining())
+			assert.Empty(t, whileLive(state).Draining)
 
 			r.failing = nil
 			out = resumeOn(t, j, plan)

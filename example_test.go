@@ -465,18 +465,19 @@ func (c readyNow) After(time.Duration) <-chan time.Time {
 	return ch
 }
 
-// EffectFunc writes a step from a function: it is Effect with [StepFunc].
-// EnsureFunc and ObserveFunc do the same for Ensure and Observe.
-func ExampleEffectFunc() {
+// StepFunc makes a step of a function, for one that needs neither Check nor
+// Undo.
+func ExampleStepFunc() {
 	plan, err := pipeline.NewPlan("deploy",
-		pipeline.EffectFunc("migrate", func(_ context.Context, sc *pipeline.StepContext) error {
+		pipeline.Effect("migrate", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			sc.Info("schema at v42")
 
 			return nil
-		}),
-		pipeline.ObserveFunc("health", func(context.Context, *pipeline.StepContext) error {
+		})),
+
+		pipeline.Observe("health", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 			return nil
-		}),
+		})),
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -525,7 +526,7 @@ func ExampleStepContext_Load() {
 		return nil
 	}
 
-	plan, err := pipeline.NewPlan("sync", pipeline.EffectFunc("copy", copyFiles))
+	plan, err := pipeline.NewPlan("sync", pipeline.Effect("copy", pipeline.StepFunc(copyFiles)))
 	if err != nil {
 		fmt.Println(err)
 

@@ -71,13 +71,6 @@ func (s *Stopper) Stop(who string) {
 	})
 }
 
-// Done returns a channel closed when Stop is first called.
-func (s *Stopper) Done() <-chan struct{} {
-	s.ready()
-
-	return s.done
-}
-
 // Cancel asks the run to cancel: running steps' contexts are cancelled, as
 // cancelling the run's context does, and the run finishes with outcome
 // [OutcomeCancelled]. Unlike cancelling the context, who asked is recorded
@@ -100,6 +93,13 @@ func (s *Stopper) ready() {
 		s.done = make(chan struct{})
 		s.cancelled = make(chan struct{})
 	})
+}
+
+// stopDone returns a channel closed when Stop is first called.
+func (s *Stopper) stopDone() <-chan struct{} {
+	s.ready()
+
+	return s.done
 }
 
 // cancelDone returns a channel closed when Cancel is first called.
@@ -180,7 +180,7 @@ func (s *stopSignal) fire(req StopRequest) {
 func (r *runner) stopping() bool {
 	if r.stopper != nil {
 		select {
-		case <-r.stopper.Done():
+		case <-r.stopper.stopDone():
 			r.stop.fire(r.stopperRequest())
 		default:
 		}
@@ -279,7 +279,7 @@ func stopEvent(path string, req StopRequest) Event {
 func (r *runner) watchStop(done <-chan struct{}) {
 	var stopper, cancelled <-chan struct{}
 	if r.stopper != nil {
-		stopper, cancelled = r.stopper.Done(), r.stopper.cancelDone()
+		stopper, cancelled = r.stopper.stopDone(), r.stopper.cancelDone()
 	}
 
 	stopped := r.stop.done

@@ -59,7 +59,7 @@ func node(c *cluster, name string) pipeline.GroupNode {
 		pipeline.Effect("restart", restart{c, name}).Timeout(2*time.Minute),
 	).
 		RecoverOnFailure(pipeline.Effect("restore", restore{c, name})).
-		Labels(pipeline.L{"node": name})
+		Labels(pipeline.Labels{"node": name})
 }
 
 // Continue is the gate from "Gates", which gives up waiting after a while.

@@ -83,11 +83,8 @@ func TestHandleSignals_StopsBeforeTellingOnSignal(t *testing.T) { //nolint:paral
 
 	raise(t, syscall.SIGWINCH)
 
-	select {
-	case <-stopper.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("the stop waited for OnSignal")
-	}
+	require.Eventually(t, func() bool { return stopAsked(t, stopper) }, 5*time.Second, time.Millisecond,
+		"the stop waited for OnSignal")
 }
 
 // A detach signal is reported, and stops nothing; once released, signals
@@ -104,11 +101,7 @@ func TestHandleSignals_DetachAndRelease(t *testing.T) { //nolint:paralleltest //
 	raise(t, syscall.SIGUSR2)
 	assert.Equal(t, syscall.SIGUSR2, <-seen)
 
-	select {
-	case <-stopper.Done():
-		t.Fatal("a detach signal stopped the run")
-	default:
-	}
+	assert.False(t, stopAsked(t, stopper), "a detach signal stopped the run")
 
 	release()
 	release() // Again does nothing.
@@ -127,6 +120,17 @@ func TestHandleSignals_DetachAndRelease(t *testing.T) { //nolint:paralleltest //
 		t.Fatalf("%v was handled after release", sig)
 	case <-time.After(50 * time.Millisecond):
 	}
+}
+
+// stopAsked reports whether stopper has been asked to stop: a run given it
+// then stops before its first step.
+func stopAsked(t *testing.T, stopper *pipeline.Stopper) bool {
+	t.Helper()
+
+	_, err := pipeline.Run(t.Context(), mustPlan(t, pipeline.Effect("a", ok())), pipeline.MemoryJournal(),
+		pipeline.WithStopper(stopper))
+
+	return errors.Is(err, pipeline.ErrStopped)
 }
 
 // helper runs this test binary as a helper process doing mode.

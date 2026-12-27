@@ -295,9 +295,7 @@ func TestContracts_ASupportedTransitionIsRecordedBeforeAnythingIsCalled(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, started.InputsChanged, state.Attempts[1].InputsChanged)
 
-	var recorded toolInputs
-
-	found, err := state.DecodeInputs(&recorded)
+	recorded, found, err := pipeline.DecodeInputsOf[toolInputs](state)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, to, recorded)

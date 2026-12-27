@@ -12,6 +12,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// whileLive says what comes next as it stood while the attempt's runner still
+// held the journal: a state replayed from events is never live.
+func whileLive(st *pipeline.State) pipeline.Next {
+	live := *st
+	live.Live = true
+
+	return live.Next()
+}
+
 func TestNodeSpec_Element(t *testing.T) {
 	t.Parallel()
 
@@ -60,7 +69,7 @@ func TestNodeSpec_Element(t *testing.T) {
 func TestWaitingGates_NoneWhenNothingWaits(t *testing.T) {
 	t.Parallel()
 
-	assert.Empty(t, newStateWithoutAttempts(t).WaitingGates())
+	assert.Empty(t, whileLive(newStateWithoutAttempts(t)).Gates)
 
 	j := pipeline.MemoryJournal()
 	_, err := pipeline.Run(context.Background(), namedPlan(t, "p",
@@ -71,7 +80,7 @@ func TestWaitingGates_NoneWhenNothingWaits(t *testing.T) {
 
 	st, err := j.State()
 	require.NoError(t, err)
-	assert.Empty(t, st.WaitingGates(), "the gate was released")
+	assert.Empty(t, whileLive(st).Gates, "the gate was released")
 }
 
 func newStateWithoutAttempts(t *testing.T) *pipeline.State {
@@ -99,7 +108,7 @@ func TestWaitingGates_OneGateACrashLeftWaiting(t *testing.T) {
 	st, err := crash.Journal.State()
 	require.NoError(t, err)
 
-	gates := st.WaitingGates()
+	gates := whileLive(st).Gates
 	require.Len(t, gates, 1)
 	assert.Equal(t, "upgrade/approve", gates[0].Path)
 	assert.Equal(t, "Upgrade?", gates[0].Prompt)
@@ -115,7 +124,7 @@ func TestWaitingGates_OneGateACrashLeftWaiting(t *testing.T) {
 
 	st, err = crash.Journal.State()
 	require.NoError(t, err)
-	assert.Empty(t, st.WaitingGates())
+	assert.Empty(t, whileLive(st).Gates)
 }
 
 func TestWaitingGates_SeveralInAParallelGroup(t *testing.T) {
@@ -170,7 +179,7 @@ func TestWaitingGates_SeveralInAParallelGroup(t *testing.T) {
 	st, err := crash.Journal.State()
 	require.NoError(t, err)
 
-	gates := st.WaitingGates()
+	gates := whileLive(st).Gates
 	require.Len(t, gates, 2)
 	assert.Equal(t, "roll/approvals/east", gates[0].Path, "in plan order")
 	assert.Equal(t, "roll/approvals/west", gates[1].Path)
@@ -194,7 +203,7 @@ func TestWaitingGates_NotAGateAnEarlierAttemptLeftWaiting(t *testing.T) {
 		started("r1", "upgrade/approve"),
 		pipeline.Event{Kind: pipeline.EventGateWaiting, Run: "r1", Path: "upgrade/approve"},
 	)
-	require.Len(t, st.WaitingGates(), 1)
+	require.Len(t, whileLive(st).Gates, 1)
 
 	// A second attempt that has not reached the gate yet is not waiting at
 	// it.
@@ -204,7 +213,7 @@ func TestWaitingGates_NotAGateAnEarlierAttemptLeftWaiting(t *testing.T) {
 		pipeline.Event{Kind: pipeline.EventGateWaiting, Run: "r1", Path: "upgrade/approve"},
 		pipeline.Event{Kind: pipeline.EventRunStarted, Run: "r2", Attempt: 2, Path: "upgrade", Plan: &spec},
 	)
-	assert.Empty(t, st.WaitingGates())
+	assert.Empty(t, whileLive(st).Gates)
 }
 
 func TestAttemptState_InFlight(t *testing.T) {

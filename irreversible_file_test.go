@@ -57,7 +57,7 @@ func TestRollback_AJournalFromV040KeepsItsPointOfNoReturn(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, state.Attempts, attempts)
 			require.False(t, state.Plan.Children[1].Irreversible, "the latest plan has no marker")
-			assert.Equal(t, "p/alter-table", state.PointOfNoReturn())
+			assert.Equal(t, "p/alter-table", state.Next().PointOfNoReturn)
 
 			j, err := pipeline.OpenJournal(path)
 			require.NoError(t, err)

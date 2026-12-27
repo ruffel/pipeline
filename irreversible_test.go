@@ -57,7 +57,7 @@ func TestRollback_RefusesOnceAnIrreversibleStepHasRun(t *testing.T) {
 
 	state, err := j.State()
 	require.NoError(t, err)
-	assert.Equal(t, "p/alter-table", state.PointOfNoReturn())
+	assert.Equal(t, "p/alter-table", state.Next().PointOfNoReturn)
 
 	// The journal has no unfinished rollback in it, so the run resumes.
 	fails = false
@@ -111,7 +111,7 @@ func TestRollback_BeforeAnIrreversibleStepRunsPasses(t *testing.T) {
 
 	state, err := j.State()
 	require.NoError(t, err)
-	assert.Empty(t, state.PointOfNoReturn())
+	assert.Empty(t, state.Next().PointOfNoReturn)
 
 	back := resumeRollback(t, j, plan)
 	require.NoError(t, back.err)
@@ -159,7 +159,7 @@ func TestRollback_ARecoveryResetDoesNotForgetAnIrreversibleStep(t *testing.T) {
 	state, err := j.State()
 	require.NoError(t, err)
 	assert.Equal(t, pipeline.StatusNotReached, state.Element("p/node/format").Status, "the group was reset")
-	assert.Equal(t, "p/node/format", state.PointOfNoReturn())
+	assert.Equal(t, "p/node/format", state.Next().PointOfNoReturn)
 
 	back := resumeRollback(t, j, plan)
 	require.ErrorIs(t, back.err, pipeline.ErrIrreversible)
@@ -205,7 +205,7 @@ func TestRollback_ACrashAroundAnIrreversibleStep(t *testing.T) {
 
 			state, err := crash.Journal.State()
 			require.NoError(t, err)
-			assert.Equal(t, want, state.PointOfNoReturn())
+			assert.Equal(t, want, state.Next().PointOfNoReturn)
 
 			back := resumeRollback(t, crash.Journal, plan)
 
@@ -241,7 +241,7 @@ func TestInspect_PointOfNoReturn(t *testing.T) {
 
 	state, err := pipeline.Inspect(path)
 	require.NoError(t, err)
-	assert.Equal(t, "p/alter-table", state.PointOfNoReturn())
+	assert.Equal(t, "p/alter-table", state.Next().PointOfNoReturn)
 	require.NotNil(t, state.Plan)
 	assert.True(t, state.Plan.Children[1].Irreversible)
 }
@@ -364,7 +364,7 @@ func refusesAt(t *testing.T, c *calls, j *pipeline.Journal, plan *pipeline.Plan,
 
 	state, err := j.State()
 	require.NoError(t, err)
-	assert.Equal(t, "p/alter-table", state.PointOfNoReturn())
+	assert.Equal(t, "p/alter-table", state.Next().PointOfNoReturn)
 }
 
 // What a step was when it ran is the journal's to say, not the latest
@@ -571,7 +571,7 @@ func TestRollback_AResetOrAForcedAttemptDoesNotForgetWithTheMarkerGone(t *testin
 
 	state, err := j.State()
 	require.NoError(t, err)
-	assert.Equal(t, "p/node/format", state.PointOfNoReturn())
+	assert.Equal(t, "p/node/format", state.Next().PointOfNoReturn)
 }
 
 // A step that ran before a later build marked it is no easier to undo for
@@ -589,7 +589,7 @@ func TestRollback_AStepMarkedAfterItRanCounts(t *testing.T) {
 
 	state, err := j.State()
 	require.NoError(t, err)
-	assert.Empty(t, state.PointOfNoReturn(), "the journal has not seen the marker yet")
+	assert.Empty(t, state.Next().PointOfNoReturn, "the journal has not seen the marker yet")
 
 	var refused *pipeline.IrreversibleError
 

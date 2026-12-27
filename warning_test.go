@@ -119,7 +119,7 @@ func TestRecordWarning_IsKeptAndListedInPlanOrder(t *testing.T) {
 
 	assert.Equal(t, out.res.Run, state.Warnings()[0].Run)
 	assert.Equal(t, pipeline.ItemWarned, state.Items("p/upgrade")["node7"].Status)
-	assert.False(t, state.Unfinished(), "the run passed")
+	assert.Equal(t, pipeline.SituationFinished, state.Next().Situation, "the run passed")
 
 	assert.Contains(t, b.String(), "upgrade: [WARN] the cache was not warmed\n")
 	assert.Contains(t, b.String(), "upgrade: node7 warned — clock is 2s out\n")

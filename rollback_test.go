@@ -110,7 +110,7 @@ func TestRollback_UndoesWhatRanInReversePlanOrder(t *testing.T) {
 
 	s := state(t, j)
 	assert.True(t, s.Attempts[1].Rollback)
-	assert.False(t, s.Unfinished())
+	assert.Equal(t, pipeline.SituationRolledBack, s.Next().Situation)
 
 	for _, path := range []string{"p/a", "p/g/b", "p/e"} {
 		el := s.Element(path)
@@ -224,7 +224,7 @@ func TestRollback_StopsAtAFailedUndoAndCarriesOn(t *testing.T) {
 	assert.Equal(t, "p/b", stepErr.Path)
 	assert.Equal(t, pipeline.OutcomeFailed, first.res.Outcome)
 	assert.Zero(t, c.get("undo a"), "nothing before the failure in plan order is undone")
-	assert.True(t, state(t, j).Unfinished())
+	assert.Equal(t, pipeline.SituationFinishRollback, state(t, j).Next().Situation)
 
 	_, err := pipeline.Run(t.Context(), plan, j)
 	require.ErrorIs(t, err, pipeline.ErrRollbackUnfinished)
@@ -458,9 +458,7 @@ func TestRollback_KeepsTheInputs(t *testing.T) {
 	require.NoError(t, resumeRollback(t, j, plan, in).err)
 	require.NoError(t, resumeOn(t, j, plan, in).err)
 
-	var got inputs
-
-	ok, err := state(t, j).DecodeInputs(&got)
+	got, ok, err := pipeline.DecodeInputsOf[inputs](state(t, j))
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "8.1", got.Version)

@@ -141,7 +141,7 @@ func TestSkipRun_SkipsEverythingNotStartedAndPasses(t *testing.T) {
 	}, statuses(out.state, "p/first", "p/outer/inner/signal", "p/outer/inner/rest-of-inner", "p/outer/inner",
 		"p/outer/rest-of-outer", "p/outer", "p/later", "p/later/deep"))
 	assert.Equal(t, pipeline.SkipRun, out.state.Element("p/outer/inner/signal").Skip)
-	assert.False(t, out.state.Unfinished(), "a run ended by ErrSkipRun counts as passed")
+	assert.Equal(t, pipeline.SituationFinished, out.state.Next().Situation, "a run ended by ErrSkipRun counts as passed")
 }
 
 func TestSkipGroup_InAParallelGroupSkipsQueuedChildren(t *testing.T) {

@@ -29,7 +29,7 @@ type node struct {
 	path        string
 	kind        Kind
 	description string
-	labels      L
+	labels      Labels
 
 	// Group fields.
 	parallel bool
@@ -203,7 +203,7 @@ type NodeSpec struct {
 	Path        string `json:"path"`
 	Kind        Kind   `json:"kind"`
 	Description string `json:"description,omitempty"`
-	Labels      L      `json:"labels,omitempty"`
+	Labels      Labels `json:"labels,omitempty"`
 
 	// Group fields.
 	Parallel bool          `json:"parallel,omitempty"`
@@ -431,7 +431,7 @@ func (b *builder) failf(path, format string, args ...any) {
 }
 
 // base fills the fields every node has, and validates the name.
-func (b *builder) base(parent *node, name, description string, kind Kind, labels L) *node {
+func (b *builder) base(parent *node, name, description string, kind Kind, labels Labels) *node {
 	path := name
 	if parent != nil {
 		path = parent.path + "/" + name
@@ -441,7 +441,7 @@ func (b *builder) base(parent *node, name, description string, kind Kind, labels
 		b.failf(path, "%v", err)
 	}
 
-	effective := L{}
+	effective := Labels{}
 	if parent != nil {
 		maps.Copy(effective, parent.labels)
 	}

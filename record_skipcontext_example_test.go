@@ -40,10 +40,10 @@ func ExampleRecord_FromSkipContext() {
 	}
 
 	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.ObserveFunc("ring", nothing).SkipWhen(wasStopped),
+		pipeline.Observe("ring", pipeline.StepFunc(nothing)).SkipWhen(wasStopped),
 		pipeline.Group("node7",
-			pipeline.EffectFunc("stop", stop),
-			pipeline.EffectFunc("packages", upgrade),
+			pipeline.Effect("stop", pipeline.StepFunc(stop)),
+			pipeline.Effect("packages", pipeline.StepFunc(upgrade)),
 		),
 	)
 	if err != nil {

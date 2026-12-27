@@ -106,7 +106,7 @@ func (s *StepContext) Path() string {
 }
 
 // Labels returns the step's labels, including those it inherits.
-func (s *StepContext) Labels() L {
+func (s *StepContext) Labels() Labels {
 	if s.n == nil {
 		return nil
 	}

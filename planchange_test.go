@@ -255,7 +255,7 @@ func TestPlanChange_ARemovedIrreversibleStepStillRefusesRollback(t *testing.T) {
 
 	state, err := j.State()
 	require.NoError(t, err)
-	assert.Equal(t, "p/alter-table", state.PointOfNoReturn())
+	assert.Equal(t, "p/alter-table", state.Next().PointOfNoReturn)
 	require.ErrorIs(t, resumeRollback(t, j, after).err, pipeline.ErrIrreversible)
 }
 

@@ -92,27 +92,6 @@ func (f StepFuncs) Step() Step {
 	}
 }
 
-// Wrap returns a step whose Run is run, called with inner's Run as next. It
-// is for a step that adds something around another, such as logging, a
-// metric or a lock, and decides when, and whether, to call next.
-//
-// The step has a Check if and only if inner has one, and an Undo if and only
-// if inner has one, and they are inner's own: run wraps Run alone. That keeps
-// what the plan finds on the step the same as if inner had been given to it,
-// which a wrapper type of your own does only if it forwards both methods.
-// [WrapWith] wraps Check and Undo as well.
-//
-// A nil inner or a nil run is refused by [NewPlan], and so is a wrapper
-// around a step that NewPlan would refuse, such as a [StepFuncs] with no Run.
-func Wrap(inner Step, run func(ctx context.Context, s *StepContext, next StepFunc) error) Step {
-	if run == nil {
-		// Unlike a hook, run is required: a step with no Run is refused.
-		return wrap(inner, StepHooks{}, false)
-	}
-
-	return WrapWith(inner, StepHooks{Run: run})
-}
-
 // StepHooks are the functions [WrapWith] puts around a step's Run, Check and
 // Undo. Each is called in place of the inner step's method, with that method
 // as next, and decides when, and whether, to call it, and what to return.
@@ -130,26 +109,20 @@ type StepHooks struct {
 }
 
 // WrapWith returns a step that calls h's hooks around inner's Run, Check and
-// Undo, as [Wrap] does around Run alone. It is for a wrapper that needs more
-// than Run, such as one that explains an error from Check, or logs around
-// Undo.
+// Undo. It is for a step that adds something around another, such as logging,
+// a metric or a lock, or that explains an error from Check.
 //
 // The step has a Check if and only if inner has one, and an Undo if and only
 // if inner has one: WrapWith never adds a method or takes one away, so the
 // plan, [Describe] and a rollback find on it what they would find on inner.
-// A hook for a method inner hasn't got is never called. One StepHooks can so
+// A wrapper type of your own does that only if it forwards both methods. A
+// hook for a method inner hasn't got is never called. One StepHooks can so
 // wrap every step of a plan, whatever each has; [Describe] shows what that
 // is.
 //
 // A nil inner is refused by [NewPlan], and so is a wrapper around a step that
 // NewPlan would refuse, such as a [StepFuncs] with no Run.
 func WrapWith(inner Step, h StepHooks) Step {
-	return wrap(inner, h, true)
-}
-
-// wrap is [WrapWith], and [Wrap] when canRun is false: a step whose Run is
-// unset, which NewPlan refuses.
-func wrap(inner Step, h StepHooks, canRun bool) Step {
 	if isNilValue(inner) {
 		return nil
 	}
@@ -158,11 +131,7 @@ func wrap(inner Step, h StepHooks, canRun bool) Step {
 
 	// A wrapper around a step that can't run can't run either: leaving its
 	// Run unset has NewPlan refuse it, through any number of wrappers.
-	if v, ok := inner.(validator); ok && v.invalid() != "" {
-		canRun = false
-	}
-
-	if canRun {
+	if v, ok := inner.(validator); !ok || v.invalid() == "" {
 		f.Run = inner.Run
 
 		if h.Run != nil {

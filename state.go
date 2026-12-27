@@ -401,24 +401,7 @@ func (s *State) Order(path string) []string {
 	return slices.Clone(s.orders[path])
 }
 
-// DecodeInputs decodes into v the inputs the latest attempt recorded, and
-// reports whether there were any. A tool resuming a run calls it on the
-// state from [Inspect] to get back the answers the plan was built from,
-// instead of asking again. Every [Secret] comes back empty and has to be
-// supplied again.
-func (s *State) DecodeInputs(v any) (bool, error) {
-	if len(s.Inputs) == 0 {
-		return false, nil
-	}
-
-	if err := json.Unmarshal(s.Inputs, v); err != nil {
-		return true, fmt.Errorf("pipeline: decode inputs: %w", err)
-	}
-
-	return true, nil
-}
-
-// Draining returns the [GroupNode.DrainOnStop] groups that a graceful stop
+// draining returns the [GroupNode.DrainOnStop] groups that a graceful stop
 // is waiting for, in plan order: those that had started when the latest
 // attempt was asked to stop, and have not finished. The stop takes effect
 // when they end.
@@ -427,7 +410,7 @@ func (s *State) DecodeInputs(v any) (bool, error) {
 // when the run was asked to cancel, which waits for nothing. If the
 // attempt's runner has gone, it died part-way through them, and nothing is
 // finishing them; see [State.Live].
-func (s *State) Draining() []string {
+func (s *State) draining() []string {
 	n := len(s.Attempts)
 	if n == 0 || s.Plan == nil {
 		return nil
@@ -449,18 +432,16 @@ func (s *State) Draining() []string {
 	return groups
 }
 
-// WaitingGates returns the gates of the latest attempt's plan that are
+// waitingGates returns the gates of the latest attempt's plan that are
 // waiting for approval in the latest attempt, as [ElementState.Waiting]
-// says, in plan order, each without its children. A tool that approves gates
-// can pick the gate to approve when only one is waiting, and list them when a
-// parallel group has several.
+// says, in plan order, each without its children.
 //
 // A gate is waiting from its gate.waiting event until it is released or
 // finishes. One that an earlier attempt left waiting is not listed: the
 // latest attempt has not reached it yet. If the latest attempt's runner has
 // gone, its gates are waiting for nothing until a resume reaches them again;
 // see [State.Live].
-func (s *State) WaitingGates() []NodeSpec {
+func (s *State) waitingGates() []NodeSpec {
 	if s.Plan == nil {
 		return nil
 	}
@@ -476,21 +457,9 @@ func (s *State) WaitingGates() []NodeSpec {
 	return gates
 }
 
-// Unfinished reports whether the latest attempt did anything but pass: it is
-// still running, crashed, failed, was stopped or was cancelled. Any of these
-// can leave the system part-way through the plan.
-func (s *State) Unfinished() bool {
-	if len(s.Attempts) == 0 {
-		return false
-	}
-
-	return s.Attempts[len(s.Attempts)-1].Outcome != OutcomePassed
-}
-
-// PointOfNoReturn returns the path of the first step that keeps [Rollback]
-// from going back, or "" if there is none. Once there is one, Rollback
-// refuses the journal with [ErrIrreversible], so a status command can say
-// that rolling back is no longer possible without trying it.
+// pointOfNoReturn returns the first step that keeps a rollback of plan from
+// starting, and the attempt that made it one: the first in plan order, then
+// among the steps a change of plan removed.
 //
 // A step is one if an attempt called its Run while that attempt's plan
 // marked it [StepNode.Irreversible]. The journal remembers that whatever
@@ -498,18 +467,6 @@ func (s *State) Unfinished() bool {
 // move the point back, and neither does a group's reset by its recovery
 // step. What an irreversible step did is still done. A step that ran before
 // the latest plan marked it counts too.
-//
-// The first is the first in the order of the latest attempt's plan, and
-// then of the steps that a change of plan removed.
-func (s *State) PointOfNoReturn() string {
-	path, _, _ := s.pointOfNoReturn(s.Plan)
-
-	return path
-}
-
-// pointOfNoReturn returns the first step that keeps a rollback of plan from
-// starting, and the attempt that made it one: the first in plan order, then
-// among the steps a change of plan removed.
 func (s *State) pointOfNoReturn(plan *NodeSpec) (string, noReturn, bool) {
 	var specs []NodeSpec
 
@@ -548,7 +505,7 @@ func (s *State) pointOfNoReturn(plan *NodeSpec) (string, noReturn, bool) {
 // latest attempt: [ElementState.Waiting] says so, and the latest attempt is
 // the one that last started it. Waiting alone stays true from an earlier
 // attempt that was waiting at the gate when its runner died, until an
-// attempt reaches the gate again. [State.WaitingGates] and [DescribeState]
+// attempt reaches the gate again. [Next.Gates] and [DescribeState]
 // both go by this, so they agree.
 func (s *State) waitingNow(path string) bool {
 	n := len(s.Attempts)

@@ -333,7 +333,7 @@ func TestDescribeState_NotWaitingAtAGateAnEarlierAttemptLeft(t *testing.T) {
 		pipeline.Event{Kind: pipeline.EventStepRunning, Run: "r2", Path: "upgrade/health"},
 	)
 	require.True(t, st.Element("upgrade/approve").Waiting, "attempt 1 left it waiting")
-	require.Empty(t, st.WaitingGates())
+	require.Empty(t, whileLive(st).Gates)
 
 	st.Live = true
 

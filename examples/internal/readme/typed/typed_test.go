@@ -60,11 +60,11 @@ func TestTyped_OnlyBackupStoresTheArchive(t *testing.T) {
 
 	plan, err := pipeline.NewPlan("upgrade",
 		pipeline.Effect("backup", backup{t.TempDir()}),
-		pipeline.EffectFunc("restore", func(_ context.Context, sc *pipeline.StepContext) error {
+		pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			refused = archive.Store(sc, "/tmp/other.tar")
 
 			return nil
-		}),
+		})),
 	)
 	if err != nil {
 		t.Fatal(err)

@@ -75,7 +75,7 @@ func TestCrashAfter_EveryPointOfATenStepPlan(t *testing.T) {
 
 				state, err := crash.Journal.State()
 				require.NoError(t, err)
-				assert.True(t, state.Unfinished())
+				assert.Equal(t, pipeline.SituationResume, state.Next().Situation)
 
 				for j := range 10 {
 					el := state.Element(fmt.Sprintf("p/g/s%d", j))
@@ -338,7 +338,7 @@ func TestCrashAfter_ResumeFromEveryPoint(t *testing.T) {
 
 				state, err := crash.Journal.State()
 				require.NoError(t, err)
-				assert.False(t, state.Unfinished())
+				assert.Equal(t, pipeline.SituationFinished, state.Next().Situation)
 
 				// The step that was mid-Run when the process died is recorded
 				// as recovered: its Check found the work done.

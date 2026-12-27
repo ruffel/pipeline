@@ -31,7 +31,7 @@ func TestRecord_StoresAndLoadsInARun(t *testing.T) {
 		missing bool
 	)
 
-	r := pipelinetest.RunStep(t, pipeline.EffectFunc("install", func(_ context.Context, sc *pipeline.StepContext) error {
+	r := pipelinetest.RunStep(t, pipeline.Effect("install", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		_, found, err := prior.Load(sc)
 		if err != nil {
 			return err
@@ -53,7 +53,7 @@ func TestRecord_StoresAndLoadsInARun(t *testing.T) {
 		}
 
 		return prior.Store(sc, version{Major: 8, Tag: "8.0"})
-	}))
+	})))
 
 	require.NoError(t, r.Err)
 	assert.True(t, missing, "nothing is recorded before the step records it")
@@ -76,7 +76,7 @@ func TestRecord_LoadsAnotherStepsValue(t *testing.T) {
 
 	var got string
 
-	r := pipelinetest.RunStep(t, pipeline.EffectFunc("restore", func(_ context.Context, sc *pipeline.StepContext) error {
+	r := pipelinetest.RunStep(t, pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		v, found, err := archive.Load(sc)
 		if err != nil {
 			return err
@@ -89,7 +89,9 @@ func TestRecord_LoadsAnotherStepsValue(t *testing.T) {
 		got = v
 
 		return nil
-	}), pipelinetest.Given("test/backup", "archive", "/var/backups/upgrade.tar"))
+	})),
+
+		pipelinetest.Given("test/backup", "archive", "/var/backups/upgrade.tar"))
 
 	require.NoError(t, r.Err)
 	assert.Equal(t, "/var/backups/upgrade.tar", got)
@@ -102,11 +104,11 @@ func TestRecord_LoadRefusesAnUnknownStep(t *testing.T) {
 
 	archive := pipeline.Record[string]{Step: "test/bakcup", Key: "archive"}
 
-	r := pipelinetest.RunStep(t, pipeline.EffectFunc("restore", func(_ context.Context, sc *pipeline.StepContext) error {
+	r := pipelinetest.RunStep(t, pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		_, _, err := archive.Load(sc)
 
 		return err
-	}))
+	})))
 
 	require.ErrorIs(t, r.Err, pipeline.ErrUnknownPath)
 }
@@ -120,7 +122,7 @@ func TestRecord_RefusesAStepThatDoesNotOwnIt(t *testing.T) {
 
 	var storeErr, onceErr error
 
-	r := pipelinetest.RunStep(t, pipeline.EffectFunc("restore", func(_ context.Context, sc *pipeline.StepContext) error {
+	r := pipelinetest.RunStep(t, pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		storeErr = archive.Store(sc, "/tmp/elsewhere.tar")
 
 		var recorded bool
@@ -131,7 +133,9 @@ func TestRecord_RefusesAStepThatDoesNotOwnIt(t *testing.T) {
 		}
 
 		return nil
-	}), pipelinetest.Ran("test/backup"))
+	})),
+
+		pipelinetest.Ran("test/backup"))
 
 	require.NoError(t, r.Err)
 	require.ErrorIs(t, storeErr, pipeline.ErrNotOwner)
@@ -192,10 +196,11 @@ func TestRecord_FromState(t *testing.T) {
 
 	j := pipeline.MemoryJournal()
 	_, err := pipeline.Run(t.Context(), mustPlan(t,
-		pipeline.EffectFunc("backup", func(_ context.Context, sc *pipeline.StepContext) error {
+		pipeline.Effect("backup", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			return archive.Store(sc, "/var/backups/upgrade.tar")
-		}),
-		pipeline.EffectFunc("quiet", nothing),
+		})),
+
+		pipeline.Effect("quiet", pipeline.StepFunc(nothing)),
 	), j)
 	require.NoError(t, err)
 
@@ -242,11 +247,13 @@ func TestRecord_DecodeMismatch(t *testing.T) {
 		loadErr error
 	)
 
-	r := pipelinetest.RunStep(t, pipeline.EffectFunc("restore", func(_ context.Context, sc *pipeline.StepContext) error {
+	r := pipelinetest.RunStep(t, pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		loaded, found, loadErr = wrong.Load(sc)
 
 		return nil
-	}), pipelinetest.Given("test/backup", "archive", "/var/backups/upgrade.tar"))
+	})),
+
+		pipelinetest.Given("test/backup", "archive", "/var/backups/upgrade.tar"))
 
 	require.NoError(t, r.Err)
 	require.ErrorContains(t, loadErr, `decode recorded test/backup "archive"`)
@@ -269,11 +276,13 @@ func TestRecord_StoreRefusesASecret(t *testing.T) {
 
 	token := pipeline.Record[string]{Key: "token"}
 
-	r := pipelinetest.RunStep(t, pipeline.EffectFunc("login", func(_ context.Context, sc *pipeline.StepContext) error {
+	r := pipelinetest.RunStep(t, pipeline.Effect("login", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		return token.Store(sc, "bearer hunter2-secret")
-	}), pipelinetest.WithRunOptions(pipeline.WithInputs(struct {
-		Password pipeline.Secret `json:"password"`
-	}{pipeline.NewSecret("hunter2-secret")})))
+	})),
+
+		pipelinetest.WithRunOptions(pipeline.WithInputs(struct {
+			Password pipeline.Secret `json:"password"`
+		}{pipeline.NewSecret("hunter2-secret")})))
 
 	require.ErrorIs(t, r.Err, pipeline.ErrSecretRecorded)
 }
@@ -286,14 +295,14 @@ func TestRecord_RefusesAnEmptyKey(t *testing.T) {
 
 	var errs []error
 
-	r := pipelinetest.RunStep(t, pipeline.EffectFunc("backup", func(_ context.Context, sc *pipeline.StepContext) error {
+	r := pipelinetest.RunStep(t, pipeline.Effect("backup", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		_, _, err := empty.Load(sc)
 		errs = append(errs, err, empty.Store(sc, "x"))
 		_, err = empty.StoreOnce(sc, "x")
 		errs = append(errs, err)
 
 		return nil
-	}))
+	})))
 
 	require.NoError(t, r.Err)
 
@@ -360,11 +369,13 @@ func TestInputsOf(t *testing.T) {
 				opts = append(opts, pipelinetest.WithRunOptions(pipeline.WithInputs(tc.inputs)))
 			}
 
-			r := pipelinetest.RunStep(t, pipeline.EffectFunc("deploy", func(_ context.Context, sc *pipeline.StepContext) error {
+			r := pipelinetest.RunStep(t, pipeline.Effect("deploy", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 				got, ok = pipeline.InputsOf[deployInputs](sc)
 
 				return nil
-			}), opts...)
+			})),
+
+				opts...)
 
 			require.NoError(t, r.Err)
 			assert.Equal(t, tc.ok, ok)
@@ -383,11 +394,13 @@ func TestInputsOf_PointerType(t *testing.T) {
 
 	var got *deployInputs
 
-	r := pipelinetest.RunStep(t, pipeline.EffectFunc("deploy", func(_ context.Context, sc *pipeline.StepContext) error {
+	r := pipelinetest.RunStep(t, pipeline.Effect("deploy", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		got, _ = pipeline.InputsOf[*deployInputs](sc)
 
 		return nil
-	}), pipelinetest.WithRunOptions(pipeline.WithInputs(given)))
+	})),
+
+		pipelinetest.WithRunOptions(pipeline.WithInputs(given)))
 
 	require.NoError(t, r.Err)
 	assert.Same(t, given, got)
@@ -400,7 +413,7 @@ func TestDecodeInputsOf(t *testing.T) {
 	t.Parallel()
 
 	j := pipeline.MemoryJournal()
-	_, err := pipeline.Run(t.Context(), mustPlan(t, pipeline.EffectFunc("a", nothing)), j,
+	_, err := pipeline.Run(t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(nothing))), j,
 		pipeline.WithInputs(&deployInputs{Edition: "standard", Password: pipeline.NewSecret("hunter2-secret")}))
 	require.NoError(t, err)
 

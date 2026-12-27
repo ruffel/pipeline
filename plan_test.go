@@ -38,10 +38,10 @@ func TestNewPlan_PathsAndInheritedLabels(t *testing.T) {
 	plan, err := pipeline.NewPlan("upgrade",
 		pipeline.Group("region1",
 			pipeline.Group("DC1",
-				pipeline.Effect("packages", noop()).Labels(pipeline.L{"node": "n1", "dc": "override"}),
-				pipeline.Gate("approve", pipeline.GateOptions{}).Labels(pipeline.L{"node": "n2"}),
-			).Labels(pipeline.L{"dc": "DC1"}),
-		).Labels(pipeline.L{"region": "r1"}),
+				pipeline.Effect("packages", noop()).Labels(pipeline.Labels{"node": "n1", "dc": "override"}),
+				pipeline.Gate("approve", pipeline.GateOptions{}).Labels(pipeline.Labels{"node": "n2"}),
+			).Labels(pipeline.Labels{"dc": "DC1"}),
+		).Labels(pipeline.Labels{"region": "r1"}),
 	)
 	require.NoError(t, err)
 
@@ -59,10 +59,10 @@ func TestNewPlan_PathsAndInheritedLabels(t *testing.T) {
 	assert.Equal(t, "upgrade/region1/DC1", dc.Path)
 	assert.Equal(t, "upgrade/region1/DC1/packages", step.Path)
 
-	assert.Equal(t, pipeline.L{"region": "r1"}, region.Labels)
-	assert.Equal(t, pipeline.L{"region": "r1", "dc": "DC1"}, dc.Labels)
-	assert.Equal(t, pipeline.L{"region": "r1", "dc": "override", "node": "n1"}, step.Labels, "own value wins")
-	assert.Equal(t, pipeline.L{"region": "r1", "dc": "DC1", "node": "n2"}, dc.Children[1].Labels, "a gate's too")
+	assert.Equal(t, pipeline.Labels{"region": "r1"}, region.Labels)
+	assert.Equal(t, pipeline.Labels{"region": "r1", "dc": "DC1"}, dc.Labels)
+	assert.Equal(t, pipeline.Labels{"region": "r1", "dc": "override", "node": "n1"}, step.Labels, "own value wins")
+	assert.Equal(t, pipeline.Labels{"region": "r1", "dc": "DC1", "node": "n2"}, dc.Children[1].Labels, "a gate's too")
 }
 
 func TestNewPlan_ReportsEveryProblemWithItsPath(t *testing.T) {
@@ -153,7 +153,7 @@ func TestPlan_SpecRoundTripsThroughJSON(t *testing.T) {
 	plan, err := pipeline.NewPlan("p",
 		pipeline.Group("g",
 			pipeline.Effect("e", reversible{}).Tries(2, 500*time.Millisecond).Timeout(time.Second),
-		).Parallel(2).Labels(pipeline.L{"k": "v"}),
+		).Parallel(2).Labels(pipeline.Labels{"k": "v"}),
 	)
 	require.NoError(t, err)
 
@@ -197,7 +197,7 @@ func TestPlan_Fingerprint(t *testing.T) {
 
 		assert.Equal(t, base, build(pipeline.Group("g",
 			pipeline.Effect("a", noop()).Description("new words").Tries(3, time.Second).Timeout(time.Minute),
-			pipeline.Observe("b", noop()).Labels(pipeline.L{"x": "y"}),
+			pipeline.Observe("b", noop()).Labels(pipeline.Labels{"x": "y"}),
 		).Parallel(4).ContinueOnError().Description("group words")))
 	})
 
@@ -267,7 +267,7 @@ func TestDescribe_TimeoutAndBackoff(t *testing.T) {
 func TestBuilders_ReturnCopies(t *testing.T) {
 	t.Parallel()
 
-	labels := pipeline.L{"dc": "DC1"}
+	labels := pipeline.Labels{"dc": "DC1"}
 	g := pipeline.Group("g", pipeline.Effect("a", noop())).Labels(labels)
 	_ = g.Parallel(2).ContinueOnError().Description("changed")
 
@@ -280,7 +280,7 @@ func TestBuilders_ReturnCopies(t *testing.T) {
 	assert.False(t, spec.Parallel)
 	assert.Equal(t, pipeline.FailureStop, spec.Failure)
 	assert.Empty(t, spec.Description)
-	assert.Equal(t, pipeline.L{"dc": "DC1"}, spec.Labels)
+	assert.Equal(t, pipeline.Labels{"dc": "DC1"}, spec.Labels)
 }
 
 func TestStepFunc_Run(t *testing.T) {

@@ -51,8 +51,8 @@ func TestStopAfter_TheFinishAndTheStopAreOneStep(t *testing.T) {
 
 	plan, err := NewPlan("p",
 		Group("par",
-			EffectFunc("a", none),
-			Group("node", EffectFunc("x", none), EffectFunc("y", none)),
+			Effect("a", StepFunc(none)),
+			Group("node", Effect("x", StepFunc(none)), Effect("y", StepFunc(none))),
 		).Parallel(0),
 	)
 	require.NoError(t, err)
@@ -87,12 +87,12 @@ func TestStop_AStartIsRefusedAsTheChecksWould(t *testing.T) {
 	t.Parallel()
 
 	none := func(context.Context, *StepContext) error { return nil }
-	bounded := func(name string) StepNode { return EffectFunc(name, none).Timeout(time.Minute) }
+	bounded := func(name string) StepNode { return Effect(name, StepFunc(none)).Timeout(time.Minute) }
 
 	plan, err := NewPlan("p",
 		Group("unit", bounded("a"), bounded("b")).DrainOnStop(),
-		Group("g", EffectFunc("c", none)).OnFailure(EffectFunc("tidy", none)),
-		EffectFunc("d", none),
+		Group("g", Effect("c", StepFunc(none))).OnFailure(Effect("tidy", StepFunc(none))),
+		Effect("d", StepFunc(none)),
 	)
 	require.NoError(t, err)
 

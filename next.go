@@ -84,18 +84,25 @@ type Next struct {
 	Situation Situation
 	// Rollback says whether a [Rollback] would start, and if not, why.
 	Rollback RollbackVerdict
-	// PointOfNoReturn is the step that keeps a Rollback from starting,
-	// when Rollback is [RollbackIrreversible], as [State.PointOfNoReturn]
-	// gives it.
+	// PointOfNoReturn is the path of the first step that keeps a Rollback
+	// from going back, or "" if there is none: one marked
+	// [StepNode.Irreversible] whose Run an attempt has called. It is set
+	// while an attempt is live too, when Rollback is [RollbackBusy], so a
+	// status command can say that there is no way back before the attempt
+	// has ended. Nothing clears it: not a later plan that drops the marker
+	// or the step.
 	PointOfNoReturn string
 	// Removed are the steps that ran and that a change of plan removed with
 	// their Undo, by path, when Rollback is [RollbackRemoved].
 	Removed []string
 	// Gates are the gates waiting for approval, when Situation is
-	// [SituationWaiting], as [State.WaitingGates] gives them.
+	// [SituationWaiting], in plan order, each without its children. A tool
+	// that approves gates can pick the gate when only one is waiting, and
+	// list them when a parallel group has several.
 	Gates []NodeSpec
-	// Draining are the groups the stop is waiting for, when Situation is
-	// [SituationDraining], as [State.Draining] gives them.
+	// Draining are the paths of the [GroupNode.DrainOnStop] groups the stop
+	// is waiting for, when Situation is [SituationDraining], in plan order.
+	// The stop takes effect when they end.
 	Draining []string
 }
 
@@ -128,6 +135,7 @@ func (s *State) Next() Next {
 	}
 
 	next := Next{Situation: SituationResume}
+	next.PointOfNoReturn, _, _ = s.pointOfNoReturn(s.Plan)
 
 	switch {
 	case last.Rollback && last.Outcome == OutcomePassed:
@@ -147,18 +155,19 @@ func (s *State) Next() Next {
 // the journal.
 func (s *State) liveNext(last AttemptState) Next {
 	next := Next{Situation: SituationRunning, Rollback: RollbackBusy}
+	next.PointOfNoReturn, _, _ = s.pointOfNoReturn(s.Plan)
 
 	switch {
 	case last.Stop != nil:
 		next.Situation = SituationStopping
 
-		if draining := s.Draining(); len(draining) > 0 {
+		if draining := s.draining(); len(draining) > 0 {
 			next.Situation, next.Draining = SituationDraining, draining
 		}
 	case last.Rollback:
 		next.Situation = SituationRollingBack
 	default:
-		if gates := s.WaitingGates(); len(gates) > 0 {
+		if gates := s.waitingGates(); len(gates) > 0 {
 			next.Situation, next.Gates = SituationWaiting, gates
 		}
 	}
@@ -170,9 +179,9 @@ func (s *State) liveNext(last AttemptState) Next {
 // latest attempt has ended, deciding as [canUndo] does with the latest
 // attempt's plan.
 func (s *State) judgeRollback(next *Next, last AttemptState) {
-	switch p, gone := s.PointOfNoReturn(), removedWithUndo(s); {
-	case p != "":
-		next.Rollback, next.PointOfNoReturn = RollbackIrreversible, p
+	switch gone := removedWithUndo(s); {
+	case next.PointOfNoReturn != "":
+		next.Rollback = RollbackIrreversible
 	case len(gone) > 0:
 		next.Rollback, next.Removed = RollbackRemoved, gone
 	case last.Rollback && last.Outcome != OutcomePassed, ranSince(s):

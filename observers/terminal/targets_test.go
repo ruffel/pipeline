@@ -32,19 +32,19 @@ func TestObserver_TargetsNamedBeforeTheirResults(t *testing.T) {
 	t.Parallel()
 
 	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.EffectFunc("drain", func(_ context.Context, sc *pipeline.StepContext) error {
+		pipeline.Effect("drain", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			items := sc.NewItems("web1", "web2")
 			items.Answered("web2")
 			items.Add("web2", nil, "drained")
 			items.Warn("web1", "slow to drain")
 
 			return items.Err()
-		}),
-		pipeline.EffectFunc("packages", func(_ context.Context, sc *pipeline.StepContext) error {
+		})),
+
+		pipeline.Effect("packages", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			nodes := targetsNodes(12)
 			items := sc.NewItems(nodes...)
 
-			// Replies come in any order, some before their results.
 			items.Answered("node3")
 			items.Answered("node7")
 			items.Add("node3", nil, "2.4 installed")
@@ -55,7 +55,7 @@ func TestObserver_TargetsNamedBeforeTheirResults(t *testing.T) {
 				case "node5":
 					items.Add(id, errors.New("dpkg was interrupted"), "")
 				case "node7":
-					// It answered, and its result never came.
+
 				case "node9":
 					items.Skip(id, "already on 2.4")
 				default:
@@ -64,7 +64,7 @@ func TestObserver_TargetsNamedBeforeTheirResults(t *testing.T) {
 			}
 
 			return items.Err()
-		}),
+		})),
 	)
 	require.NoError(t, err)
 
@@ -184,13 +184,13 @@ func TestObserver_TargetsResumeOfARealRun(t *testing.T) {
 	fail := true
 
 	plan, err := pipeline.NewPlan("deploy",
-		pipeline.EffectFunc("migrate", func(context.Context, *pipeline.StepContext) error {
+		pipeline.Effect("migrate", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 			if fail {
 				return errors.New("lock held")
 			}
 
 			return nil
-		}),
+		})),
 	)
 	require.NoError(t, err)
 
@@ -215,7 +215,7 @@ func TestObserver_TargetsSkipReasonOnOneLine(t *testing.T) {
 	t.Parallel()
 
 	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.ObserveFunc("backup", func(context.Context, *pipeline.StepContext) error { return nil }).
+		pipeline.Observe("backup", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return nil })).
 			SkipWhen(func(*pipeline.SkipContext) (string, bool) { return "a snapshot\nwas taken today\n", true }),
 	)
 	require.NoError(t, err)

@@ -18,9 +18,9 @@ func TestStepFuncShorthands_AreTheLongForm(t *testing.T) {
 	run := func(context.Context, *pipeline.StepContext) error { return nil }
 
 	short := mustPlan(t,
-		pipeline.EffectFunc("effect", run),
-		pipeline.EnsureFunc("ensure", run),
-		pipeline.ObserveFunc("observe", run),
+		pipeline.Effect("effect", pipeline.StepFunc(run)),
+		pipeline.Ensure("ensure", pipeline.StepFunc(run)),
+		pipeline.Observe("observe", pipeline.StepFunc(run)),
 	)
 	long := mustPlan(t,
 		pipeline.Effect("effect", pipeline.StepFunc(run)),
@@ -45,9 +45,9 @@ func TestStepFuncShorthands_RunTheFunction(t *testing.T) {
 	}
 
 	out := runPlan(t, t.Context(), mustPlan(t,
-		pipeline.EffectFunc("effect", step),
-		pipeline.EnsureFunc("ensure", step),
-		pipeline.ObserveFunc("observe", step),
+		pipeline.Effect("effect", pipeline.StepFunc(step)),
+		pipeline.Ensure("ensure", pipeline.StepFunc(step)),
+		pipeline.Observe("observe", pipeline.StepFunc(step)),
 	))
 
 	require.NoError(t, out.err)
@@ -58,9 +58,9 @@ func TestStepFuncShorthands_RefuseANilFunction(t *testing.T) {
 	t.Parallel()
 
 	_, err := pipeline.NewPlan("p",
-		pipeline.EffectFunc("effect", nil),
-		pipeline.EnsureFunc("ensure", nil),
-		pipeline.ObserveFunc("observe", nil),
+		pipeline.Effect("effect", pipeline.StepFunc(nil)),
+		pipeline.Ensure("ensure", pipeline.StepFunc(nil)),
+		pipeline.Observe("observe", pipeline.StepFunc(nil)),
 	)
 
 	require.ErrorContains(t, err, "p/effect: step is nil")
@@ -83,7 +83,7 @@ func TestStepContext_LoadReadsTheStepsOwnValue(t *testing.T) {
 	)
 
 	fails := true
-	plan := mustPlan(t, pipeline.EffectFunc("a", func(_ context.Context, s *pipeline.StepContext) error {
+	plan := mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 		var p progress
 
 		ok, err := s.Load("progress", &p)
@@ -102,7 +102,7 @@ func TestStepContext_LoadReadsTheStepsOwnValue(t *testing.T) {
 		}
 
 		return nil
-	}))
+	})))
 	j := pipeline.MemoryJournal()
 
 	out := resumeOn(t, j, plan)
@@ -124,7 +124,7 @@ func TestStepContext_LoadReportsAValueItCannotDecode(t *testing.T) {
 		err   error
 	)
 
-	out := runPlan(t, t.Context(), mustPlan(t, pipeline.EffectFunc("a", func(_ context.Context, s *pipeline.StepContext) error {
+	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 		if rerr := s.Record("count", "three"); rerr != nil {
 			return rerr
 		}
@@ -134,7 +134,7 @@ func TestStepContext_LoadReportsAValueItCannotDecode(t *testing.T) {
 		found, err = s.Load("count", &n)
 
 		return nil
-	})))
+	}))))
 
 	require.NoError(t, out.err)
 	assert.True(t, found, "there is a value, of the wrong type")
@@ -175,17 +175,18 @@ func TestStepContext_RecordedRefusesAPathOutsideThePlan(t *testing.T) {
 			)
 
 			out := runPlan(t, t.Context(), mustPlan(t,
-				pipeline.EffectFunc("backup", func(_ context.Context, s *pipeline.StepContext) error {
+				pipeline.Effect("backup", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 					return s.Record("dir", "/var/backups/42")
-				}),
+				})),
+
 				pipeline.Group("g",
-					pipeline.EffectFunc("restore", func(_ context.Context, s *pipeline.StepContext) error {
+					pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 						var dir string
 
 						found, err = s.Recorded(path, "dir", &dir)
 
 						return err
-					}),
+					})),
 				),
 			))
 
@@ -218,17 +219,19 @@ func TestStepContext_RecordedReadsAStepInThePlan(t *testing.T) {
 	}
 
 	out := runPlan(t, t.Context(), mustPlan(t,
-		pipeline.EffectFunc("backup", func(_ context.Context, s *pipeline.StepContext) error {
+		pipeline.Effect("backup", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 			return s.Record("dir", "/var/backups/42")
-		}),
-		pipeline.EffectFunc("restore", func(_ context.Context, s *pipeline.StepContext) error {
+		})),
+
+		pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 			readAt(s, "p/backup", "dir")
 			readAt(s, "p/backup", "nope")
 			readAt(s, "p/later", "dir")
 
 			return nil
-		}),
-		pipeline.EffectFunc("later", func(context.Context, *pipeline.StepContext) error { return nil }),
+		})),
+
+		pipeline.Effect("later", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return nil })),
 	))
 
 	require.NoError(t, out.err)
@@ -250,17 +253,17 @@ func TestStepContext_RecordedReadsAFailureHandler(t *testing.T) {
 
 	plan, perr := pipeline.NewPlanFromGroup(pipeline.Group("p",
 		pipeline.Group("g",
-			pipeline.EffectFunc("fails", func(context.Context, *pipeline.StepContext) error { return errors.New("boom") }),
-		).OnFailure(pipeline.EffectFunc("cleanup", func(_ context.Context, s *pipeline.StepContext) error {
+			pipeline.Effect("fails", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error { return errors.New("boom") })),
+		).OnFailure(pipeline.Effect("cleanup", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 			return s.Record("cleaned", true)
-		})),
-		pipeline.EffectFunc("after", func(_ context.Context, s *pipeline.StepContext) error {
+		}))),
+		pipeline.Effect("after", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 			var cleaned bool
 
 			found, err = s.Recorded("p/g/cleanup", "cleaned", &cleaned)
 
 			return err
-		}),
+		})),
 	).ContinueOnError())
 	require.NoError(t, perr)
 

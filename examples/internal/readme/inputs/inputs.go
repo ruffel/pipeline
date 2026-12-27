@@ -45,7 +45,7 @@ func newPlan(in inputs) (*pipeline.Plan, error) {
 		// A host such as "10.0.0.7:22" is not a valid name, so the step is
 		// named by its place in the list, and the host goes in a label.
 		name := fmt.Sprintf("node%d", i+1)
-		steps = append(steps, pipeline.Effect(name, deploy{host}).Labels(pipeline.L{"host": host}))
+		steps = append(steps, pipeline.Effect(name, deploy{host}).Labels(pipeline.Labels{"host": host}))
 	}
 
 	steps = append(steps, pipeline.Effect("activate", activate{}))

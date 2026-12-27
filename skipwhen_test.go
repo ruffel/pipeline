@@ -243,7 +243,7 @@ func TestSkipWhen_TheConditionReadsTheRun(t *testing.T) {
 	var (
 		seen        bool
 		path        string
-		labels      pipeline.L
+		labels      pipeline.Labels
 		attempt     int
 		in          any
 		prior       pipeline.ElementState
@@ -254,9 +254,10 @@ func TestSkipWhen_TheConditionReadsTheRun(t *testing.T) {
 	)
 
 	plan := mustPlan(t,
-		pipeline.EffectFunc("prepare", func(_ context.Context, sc *pipeline.StepContext) error {
+		pipeline.Effect("prepare", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			return sc.Record("agent", "stopped")
-		}),
+		})),
+
 		pipeline.Group("checks",
 			pipeline.Observe("ring", ok()).SkipWhen(func(c *pipeline.SkipContext) (string, bool) {
 				seen = true
@@ -270,8 +271,8 @@ func TestSkipWhen_TheConditionReadsTheRun(t *testing.T) {
 				_, undecodable = c.Recorded("p/prepare", "agent", &number)
 
 				return "", false
-			}).Labels(pipeline.L{"check": "ring"}),
-		).Labels(pipeline.L{"dc": "DC2"}),
+			}).Labels(pipeline.Labels{"check": "ring"}),
+		).Labels(pipeline.Labels{"dc": "DC2"}),
 	)
 
 	out := runPlan(t, t.Context(), plan, pipeline.WithInputs(inputs{Cluster: "east"}))
@@ -279,7 +280,7 @@ func TestSkipWhen_TheConditionReadsTheRun(t *testing.T) {
 	require.True(t, seen)
 
 	assert.Equal(t, "p/checks/ring", path)
-	assert.Equal(t, pipeline.L{"dc": "DC2", "check": "ring"}, labels)
+	assert.Equal(t, pipeline.Labels{"dc": "DC2", "check": "ring"}, labels)
 	assert.Equal(t, 1, attempt)
 	assert.Equal(t, inputs{Cluster: "east"}, in)
 	assert.Equal(t, pipeline.StatusNotReached, prior.Status, "Prior is where the attempt started")
@@ -318,13 +319,13 @@ func (c *skipWhenCluster) plan(t *testing.T, skip func(*pipeline.SkipContext) (s
 	t.Helper()
 
 	ring := pipeline.Group("prechecks",
-		pipeline.ObserveFunc("ring", func(context.Context, *pipeline.StepContext) error {
+		pipeline.Observe("ring", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 			if c.down.Load() {
 				return errors.New("node7 is down")
 			}
 
 			return nil
-		}),
+		})),
 	)
 	if skip != nil {
 		ring = ring.SkipWhen(skip)
@@ -333,12 +334,13 @@ func (c *skipWhenCluster) plan(t *testing.T, skip func(*pipeline.SkipContext) (s
 	return mustPlan(t,
 		ring,
 		pipeline.Group("node7",
-			pipeline.EffectFunc("stop", func(_ context.Context, sc *pipeline.StepContext) error {
+			pipeline.Effect("stop", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 				c.down.Store(true)
 
 				return sc.Record("stopped", true)
-			}),
-			pipeline.EffectFunc("upgrade", func(context.Context, *pipeline.StepContext) error {
+			})),
+
+			pipeline.Effect("upgrade", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 				if c.upgrades.Add(1) == 1 {
 					return errors.New("mirror unreachable")
 				}
@@ -346,7 +348,7 @@ func (c *skipWhenCluster) plan(t *testing.T, skip func(*pipeline.SkipContext) (s
 				c.down.Store(false)
 
 				return nil
-			}),
+			})),
 		),
 	)
 }

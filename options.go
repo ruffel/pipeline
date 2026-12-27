@@ -203,7 +203,7 @@ func Force() Option {
 // WithInputs records v as the run's inputs: the answers, flags, defaults and
 // discovery results the plan was built from. It is encoded as JSON and
 // stored with the attempt, so a later resume can read it back with
-// [State.DecodeInputs] and build the same plan without asking again.
+// [DecodeInputsOf] and build the same plan without asking again.
 //
 // Fields of type [Secret] are never stored, and the values of those secrets
 // are masked wherever they appear in what steps write.
