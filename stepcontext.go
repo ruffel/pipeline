@@ -95,7 +95,7 @@ type StepContext struct {
 	tryN int
 }
 
-// Path returns the step's path, such as "upgrade/node7/packages".
+// Path returns the step's path, such as "deploy/web7/packages".
 func (s *StepContext) Path() string {
 	if s.n == nil {
 		return ""
@@ -282,7 +282,7 @@ func (s *StepContext) Progress(key, msg string, current, total int) {
 // started: whether an earlier attempt reached it, finished it, or called its
 // Run. It does not change during the attempt. It is for steps that bring the
 // system in line with how far an earlier attempt got, such as restoring a
-// setting on the nodes that are already finished. In a forced run, and on a
+// setting on the hosts that are already finished. In a forced run, and on a
 // first attempt, nothing has been reached.
 func (s *StepContext) Prior(path string) ElementState {
 	if s.r == nil {

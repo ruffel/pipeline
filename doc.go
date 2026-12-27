@@ -2,9 +2,9 @@
 // whose outcomes are recorded in a journal, so a run can be stopped, resumed
 // after a crash, rolled back, and watched from another process.
 //
-// This overview says which parts go together. The README walks through a
-// tool built with them a step at a time, docs/reference.md has the rules in
-// full, and docs/model.md has the run model in one place. JOURNAL.md
+// This overview says which parts go together. The README has two programs to
+// start from, docs/guide.md builds a tool a step at a time, docs/reference.md
+// has the rules in full, and docs/model.md has them as tables. JOURNAL.md
 // documents the journal's format, and UPGRADING.md what changed between
 // releases. All are at https://github.com/ruffel/pipeline.
 //
@@ -14,24 +14,24 @@
 // [NewPlanFromGroup]), and does not change during a run.
 // [github.com/ruffel/pipeline/cli.Describe] renders it before anything happens:
 //
-//	plan, err := pipeline.NewPlan("upgrade",
+//	plan, err := pipeline.NewPlan("deploy",
 //	    pipeline.Group("prechecks",
-//	        pipeline.Observe("ring", ring{}),
+//	        pipeline.Observe("health", health{}),
 //	        pipeline.Observe("disk", disk{}),
 //	    ).Parallel(8).ContinueOnError(),
 //	    pipeline.Effect("backup", backup{}),
 //	    pipeline.Gate("approve", pipeline.GateOptions{
 //	        Approvers: []pipeline.Approver{cli.StdinApprover()},
 //	    }),
-//	    pipeline.Group("node1",
-//	        pipeline.Effect("stop", stop{node}),
-//	        pipeline.Effect("packages", packages{node}).Tries(3, 10*time.Second),
-//	        pipeline.Observe("verify", verify{node}),
-//	    ).Labels(pipeline.Labels{"node": "node1"}),
+//	    pipeline.Group("web1",
+//	        pipeline.Effect("stop", stop{host}),
+//	        pipeline.Effect("packages", packages{host}).Tries(3, 10*time.Second),
+//	        pipeline.Observe("verify", verify{host}),
+//	    ).Labels(pipeline.Labels{"host": "web1"}),
 //	)
 //
 // Every element has a path built from its name and its parents' names, such
-// as "upgrade/node1/packages". The path is the element's identity.
+// as "deploy/web1/packages". The path is the element's identity.
 //
 // The kind of each step decides what a resumed run does with it: [Effect]
 // for work that changes the system once, [Ensure] for a setting that can

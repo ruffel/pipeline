@@ -558,7 +558,7 @@ func writeRequest(dir, name string, data []byte) error {
 }
 
 // Approve approves the gate at the path gate (such as
-// "upgrade/region1/continue-DC2") in the run in progress on the journal file
+// "deploy/region1/continue-eu") in the run in progress on the journal file
 // named by journal, from this or any other process. who says who approved; it
 // is recorded in the journal, with the user that wrote the approval.
 //

@@ -153,7 +153,7 @@ func WithFlushTimeout(d time.Duration) Option {
 const MaxRunDataBytes = 64 << 10
 
 // WithRunData records v with the attempt: data about this attempt for
-// whoever reads the journal, such as the layout of a cluster that a viewer
+// whoever reads the journal, such as the layout of a fleet that a viewer
 // draws before any step has reported. It is encoded as JSON and stored in
 // the attempt's run.started event, and [AttemptState] returns it as Data.
 //
@@ -227,68 +227,39 @@ func WithNewInputs() Option {
 // refusing it with [ErrPlanChanged]. It is for a fixed build of a tool
 // resuming the operation the broken build left unfinished.
 //
-// Elements are matched by path, which is their identity:
+// Elements are matched by path. One in both plans keeps its record, and is
+// refused if its kind differs. One only in the new plan has never started, and
+// a group that had settled is entered again for it. One only in the old plan
+// keeps its record, and [State.Removed] lists it; Rollback refuses if it ran
+// and had an Undo, which went with it.
 //
-//   - An element in both plans keeps its record. If its kind differs, the
-//     attempt is refused with an error that matches ErrPlanChanged and names
-//     it: what a passed outcome means depends on the kind.
-//   - An element only in the new plan has never started. If it is inside a
-//     group that had settled, the group is no longer settled, so a resume
-//     enters it and runs the new element. The group's other steps are
-//     treated as on any resume.
-//   - An element only in the old plan keeps its record, and the values it
-//     recorded stay readable. It is listed in [State.Removed]. A later plan
-//     that puts it back carries on from that record, so it must have the
-//     kind it had.
-//
-// A step that moved to another path is one removed and one added.
-//
-// A group that has settled an order, as a [GroupNode.OrderFrom] group does,
-// must still have the children the order names, whether or not the plan
-// still has the option. An attempt whose plan adds one, or no longer has
-// one, is refused with an error that matches ErrPlanChanged and names the
-// group.
-//
-// A rollback can't undo a removed step, because its Undo went with it. If
-// such a step ran and had an Undo, Rollback refuses with an error that
-// matches ErrPlanChanged and names it.
-//
-// The attempt records the new plan, and a [EventPlanChanged] event listing
-// what was added and removed. Later attempts compare with the new plan, so
-// they need no option unless the plan changes again. A journal whose latest
-// attempt passed is still complete: adding a step does not reopen it.
+// The journal then belongs to the new plan, so later attempts need no option
+// unless the plan changes again. The rules in full:
+// https://github.com/ruffel/pipeline/blob/main/docs/reference.md#a-plan-that-changes
 func WithPlanChange() Option {
 	return func(c *config) {
 		c.planChange = true
 	}
 }
 
-// WithRedactor sets a function that removes secrets from text. It is applied to
-// every message, output line, error message and panic stack, and to every
-// string inside the data of a custom event, an item or [WithRunData], before
-// the event is written to the journal or given to an observer. So secrets a
-// step prints never reach either.
-//
-// Every error [Run] returns carries a redacted message too, and still
-// unwraps to the original error.
-//
-// Output is redacted a line at a time, before a long line is split into
-// pieces. A line of [MaxRedactLine] bytes or more is replaced by a notice.
+// WithRedactor sets a function that removes secrets from text, for those the
+// run does not know as input [Secret]s. It is applied to every message, output
+// line, error message and panic stack, and to every string in the data of a
+// custom event, an item or [WithRunData], before the event is written or given
+// to an observer. Every error [Run] returns has a redacted message too, and
+// still unwraps to the original.
 //
 // Names, paths, labels, item IDs and recorded values are not redacted: they
-// must simply never be secret. The function is not used to check them:
-// [Record.Store] and [Items] refuse only the values of
-// input secrets, which the run knows.
+// must simply never be secret.
 //
-// The function is given text as it is written. A secret in another form,
-// such as URL-encoded or escaped inside a JSON string, is caught only if
-// the function looks for that form too. In the data of an event it is given
-// each string decoded, but not the keys of objects, which are kept as they
-// are. Data that holds an input secret's value in a key or a number is
-// refused, as a recorded value is.
+// The function is given text as it is written, output a line at a time, so a
+// secret in another form, such as URL-encoded, is caught only if it looks for
+// that form too. It is called from several goroutines. If it panics, the text
+// it was given is replaced whole, and so is a line of [MaxRedactLine] bytes or
+// more.
 //
-// The function is called from several goroutines, and must be safe for
-// that. If it panics, the text it was given is replaced whole.
+// What is masked and what is refused:
+// https://github.com/ruffel/pipeline/blob/main/docs/reference.md#secrets
 func WithRedactor(fn func(string) string) Option {
 	return func(c *config) {
 		c.redact = fn

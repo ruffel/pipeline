@@ -16,7 +16,7 @@ var ErrNotOwner = errors.New("pipeline: only the record's step stores it")
 // the path are written once, where the value is declared, and not again in
 // every Check, Run, Undo, status command and test that reads or writes it:
 //
-//	var archive = pipeline.Record[string]{Step: "upgrade/backup", Key: "archive"}
+//	var archive = pipeline.Record[string]{Step: "deploy/backup", Key: "archive"}
 //
 // A recorded value is small and durable: a later step, a later attempt or a
 // rollback can read it, even if the step that stored it never finishes.
@@ -37,7 +37,7 @@ var ErrNotOwner = errors.New("pipeline: only the record's step stores it")
 // [ErrNotOwner].
 type Record[T any] struct {
 	// Step is the path of the step that owns the value, such as
-	// "upgrade/backup", or "" for a value private to each step that uses it.
+	// "deploy/backup", or "" for a value private to each step that uses it.
 	Step string
 	// Key is the key the value is recorded under. It must not be empty.
 	Key string

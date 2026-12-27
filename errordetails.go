@@ -8,7 +8,7 @@ import (
 
 // DetailsJSON is an error's details as JSON text, as [ErrorInfo.Details]
 // holds them. It is written in the journal as the JSON value it holds, not
-// as a string: {"details":{"host":"node7"}}. The empty DetailsJSON is no
+// as a string: {"details":{"host":"web7"}}. The empty DetailsJSON is no
 // details.
 type DetailsJSON string
 

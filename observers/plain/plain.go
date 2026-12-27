@@ -17,30 +17,30 @@ import (
 // Observer writes a run as indented plain text, one line per event that
 // matters to a reader:
 //
-//	▶ upgrade
+//	▶ deploy
 //	  ▶ prechecks
-//	    ✓ ring (1.8s)
+//	    ✓ health (1.8s)
 //	  ✓ prechecks (1.9s)
 //	  ⊘ backup — done
 //	    │ apply: E: dpkg was interrupted
 //	  ✗ apply — exit status 1 (0.4s)
-//	✗ upgrade failed (2.3s)
+//	✗ deploy failed (2.3s)
 //
 // An attempt that carries on from one that did not pass says which, and how
 // that one ended: what it was in the middle of, if it was interrupted.
 //
-//	▶ upgrade
-//	  ↻ resuming after attempt 1, interrupted during upgrade/apply
+//	▶ deploy
+//	  ↻ resuming after attempt 1, interrupted during deploy/apply
 //	  ⊘ backup — earlier-attempt
 //	  ✓ apply — recovered (0.2s)
-//	✓ upgrade passed (0.3s)
+//	✓ deploy passed (0.3s)
 //
 // A rollback shows what it undid:
 //
-//	▶ upgrade (rollback)
+//	▶ deploy (rollback)
 //	  ⊘ apply not undone — no-undo
 //	  ↶ backup undone (12s)
-//	✓ upgrade rolled back (12.1s)
+//	✓ deploy rolled back (12.1s)
 //
 // Groups and the run show when they start and finish, steps when they
 // finish. Output, messages, progress, items, custom events and retries are
@@ -51,37 +51,37 @@ import (
 // The targets a step names with [pipeline.StepContext.NewItems] are counted on one
 // line, and each has a line of its own once its result is recorded:
 //
-//	▶ upgrade
-//	    │ highstate: 3 targets pending
-//	    │ highstate: node2 passed — 14 states
-//	    │ highstate: node1 failed — 2 states failed
-//	  ✗ highstate — node1: 2 states failed; pipeline: no result for node3 (2m4s)
+//	▶ deploy
+//	    │ config: 3 targets pending
+//	    │ config: web2 passed — 14 states
+//	    │ config: web1 failed — 2 states failed
+//	  ✗ config — web1: 2 states failed; pipeline: no result for web3 (2m4s)
 //
 // For the same reason, anything beneath a child of a parallel group is named
-// by its path below that group, so the lines of two nodes upgraded side by
+// by its path below that group, so the lines of two hosts worked on side by
 // side can be told apart:
 //
-//	▶ nodes
-//	  ▶ node1
-//	  ▶ node2
-//	    ✓ node2/drain (2s)
-//	    ✓ node1/drain (2.1s)
+//	▶ hosts
+//	  ▶ web1
+//	  ▶ web2
+//	    ✓ web2/drain (2s)
+//	    ✓ web1/drain (2.1s)
 //
 // An error shows on its element's line. An error of several lines, such as
 // a joined error or a stopped run's, has its lines joined with "; ", so the
 // element's line stays one line:
 //
-//	✗ upgrade cancelled — upgrade/apply: context deadline exceeded; pipeline: the run was stopped (2s)
+//	✗ deploy cancelled — deploy/apply: context deadline exceeded; pipeline: the run was stopped (2s)
 //
 // The run's last line is followed by the warnings its steps recorded, with
 // [pipeline.StepContext.RecordWarning] or as items with status [pipeline.ItemWarned], if
 // there are any, so they aren't lost far above it, in the plan's order. An
 // item counts by its latest result. They don't change the run's outcome:
 //
-//	✓ upgrade passed (2.3s)
+//	✓ deploy passed (2.3s)
 //	! 2 warnings
 //	  backup — the snapshot is larger than the last one
-//	  packages: node3 — held back at 2.3
+//	  packages: web3 — held back at 2.3
 //
 // An observer sees only the attempt it watches, so these are the warnings
 // recorded in that attempt. [pipeline.State.Warnings] lists every warning that still

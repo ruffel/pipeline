@@ -15,18 +15,18 @@ import (
 //
 //	items := sc.NewItems()
 //	for _, host := range hosts {
-//		items.Add(host, upgrade(ctx, host), "upgraded")
+//		items.Add(host, deploy(ctx, host), "deployed")
 //	}
 //
 //	return items.Err()
 //
 // A step whose targets take a while to answer, such as one call that runs
-// on every node at once, can name them up front, so that whatever shows the
+// on every host at once, can name them up front, so that whatever shows the
 // run can draw each one as [ItemPending] before any result comes in:
 //
-//	items := sc.NewItems(nodes...)
+//	items := sc.NewItems(hosts...)
 //	for ret := range job.Returns(ctx) {
-//		items.Add(ret.Node, ret.Err(), ret.Summary())
+//		items.Add(ret.Host, ret.Err(), ret.Summary())
 //	}
 //
 //	return items.Err()

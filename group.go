@@ -12,7 +12,7 @@ func (r *runner) group(ctx context.Context, n *node) error {
 	// A group that finished and passed in an earlier attempt is settled: it
 	// is skipped as a unit, with none of its steps or their Checks run.
 	// Deciding step by step would re-run steps that a later step in the same
-	// group reversed, such as a node's stop after its start. A group that
+	// group reversed, such as a host's stop after its start. A group that
 	// only reads has nothing to finish, and runs on every attempt.
 	if r.prior.Element(n.path).Done && !n.readsOnly() {
 		if err := r.emit(Event{

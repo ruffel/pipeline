@@ -11,13 +11,13 @@ import (
 // Describe renders a plan as a tree: every element that may run, with its
 // kind, what it can do on resume and rollback, and its description.
 //
-//	upgrade
+//	deploy
 //	├── prechecks (parallel, limit 8, continue on error)
-//	│   └── ring (observe)
+//	│   └── health (observe)
 //	├── backup (effect, check, undo) — Snapshot the data directory
 //	├── packages (effect, 3 tries, 10s apart, timeout 2m0s)
-//	└── node1
-//	    └── maintenance (ensure, until node1 passes)
+//	└── web1
+//	    └── maintenance (ensure, until web1 passes)
 //
 // It takes the plan's spec, so a tool that has the journal but not the
 // steps, such as a status command, can describe [pipeline.State.Plan], the

@@ -8,10 +8,10 @@
 // would, Check before Run, and returns what the step recorded:
 //
 //	r := pipelinetest.RunStep(t, restartStep,
-//		pipelinetest.Under("upgrade/nodes/node1"),
-//		pipelinetest.Given("upgrade/backup", "archive", "/var/backup.tar"))
+//		pipelinetest.Under("deploy/hosts/web1"),
+//		pipelinetest.Given("deploy/backup", "archive", "/var/backup.tar"))
 //	require.NoError(t, r.Err)
-//	assert.Equal(t, []string{"restarting services on node1"}, r.Messages())
+//	assert.Equal(t, []string{"restarting services on web1"}, r.Messages())
 //
 // The plan RunStep builds has a step only at the paths given to it, so
 // loading a record of any other path fails with
@@ -43,11 +43,11 @@
 // if the process had died there, and the test can inspect what the journal
 // recorded, which is what a resumed run will read:
 //
-//	crash := pipelinetest.CrashAfter("upgrade/node1/packages", pipelinetest.Running)
+//	crash := pipelinetest.CrashAfter("deploy/web1/packages", pipelinetest.Running)
 //	_, err := pipeline.Run(ctx, plan, crash.Journal)
 //	// errors.Is(err, pipelinetest.ErrCrashed), and crash.Crashed() is true.
 //	state, _ := crash.Journal.State()
-//	// state.Element("upgrade/node1/packages") is started, with RunCalled set.
+//	// state.Element("deploy/web1/packages") is started, with RunCalled set.
 //
 //	crash.Restart()
 //	_, err = pipeline.Run(ctx, plan, crash.Journal) // resumes

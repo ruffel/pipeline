@@ -5,23 +5,23 @@
 // attached late with [pipeline.Follow].
 //
 //	╭──────────────────────────────────────╮
-//	│           Pipeline: upgrade          │
-//	│      prechecks ➔ nodes ➔ finalise    │
+//	│           Pipeline: deploy           │
+//	│      prechecks ➔ hosts ➔ finalise    │
 //	╰──────────────────────────────────────╯
 //	▶ prechecks — Read-only checks
-//	│ ✓ ring (1.8s)
+//	│ ✓ health (1.8s)
 //	│ ✓ disks · 3 passed (900ms)
 //	✓ prechecks (2.7s)
-//	▶ nodes
-//	│ ▶ node1
-//	│ ▶ node2
-//	│ │ [node1/packages] │ Unpacking app-core (2.4) ...
-//	│ │ [node2/packages] │ Unpacking app-core (2.4) ...
-//	│ ✓ node1/packages (40s)
-//	│ ✓ node1 (41s)
-//	│ ✗ node2/packages — exit status 1 (38s)
-//	│ ✗ node2 (38s)
-//	✗ nodes (41s)
+//	▶ hosts
+//	│ ▶ web1
+//	│ ▶ web2
+//	│ │ [web1/packages] │ Unpacking app-core (2.4) ...
+//	│ │ [web2/packages] │ Unpacking app-core (2.4) ...
+//	│ ✓ web1/packages (40s)
+//	│ ✓ web1 (41s)
+//	│ ✗ web2/packages — exit status 1 (38s)
+//	│ ✗ web2 (38s)
+//	✗ hosts (41s)
 //
 // Lines from below a parallel group interleave, so they all sit one level below
 // it and name their element by its path below the group. Item results are rows
@@ -31,18 +31,18 @@
 // how many of them are back; the step's line counts those that never got a
 // result:
 //
-//	· upgrade
+//	· deploy
 //	│ ◌ 12 targets pending
-//	│ ✓ node3 · 1 of 12 back
-//	│ ✓ node1 · 2 of 12 back
+//	│ ✓ web3 · 1 of 12 back
+//	│ ✓ web1 · 2 of 12 back
 //	…
-//	│ ✓ node12 · 11 of 12 back
-//	✗ upgrade — pipeline: no result for node7 · 11 passed, 1 pending
+//	│ ✓ web12 · 11 of 12 back
+//	✗ deploy — pipeline: no result for web7 · 11 passed, 1 pending
 //
 // An attempt that resumes one that did not pass says so under its opening
 // box, and what that one was in the middle of if it was interrupted:
 //
-//	↻ resuming after attempt 1, interrupted during nodes/node2/packages
+//	↻ resuming after attempt 1, interrupted during hosts/web2/packages
 //
 // The closing box lists what failed, what a cancel cut short, and the warnings
 // steps recorded, with [pipeline.StepContext.RecordWarning] or as items with
@@ -54,7 +54,7 @@
 //	│                                      │
 //	│ 2 warnings:                          │
 //	│   ! backup — snapshot is 40% larger  │
-//	│   ! packages: node3 — held back      │
+//	│   ! packages: web3 — held back       │
 //	│                                      │
 //	│ Total time: 1m12s                    │
 //	╰──────────────────────────────────────╯
@@ -71,7 +71,7 @@
 // a SkipWhen condition gives the condition's reason, and a rollback gives the
 // reason a step marked NoUndo has nothing to undo:
 //
-//	⊘ ring — condition: the upgrade has started
+//	⊘ health — condition: the deploy has started
 //	✗ connect — ssh: handshake failed [SSH_AUTH_FAILED] (permanent)
 //	⊘ edit not undone — no undo: archive's Undo restores /etc/app
 //

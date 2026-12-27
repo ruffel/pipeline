@@ -32,7 +32,7 @@ const (
 
 // GateOptions configures a [Gate].
 type GateOptions struct {
-	// Prompt says what is being approved, such as "Upgrade datacenter DC2?".
+	// Prompt says what is being approved, such as "Deploy to region EU?".
 	Prompt string
 	// Approvers can each release the gate; the first to approve wins. A gate
 	// needs none: [Journal.Approve] can always release it, from the program

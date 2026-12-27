@@ -31,7 +31,7 @@ type given struct {
 }
 
 // Under runs the step inside the groups of parent, such as
-// "upgrade/nodes/node1", so its path is parent's plus its own name, as in
+// "deploy/hosts/web1", so its path is parent's plus its own name, as in
 // the real plan. The default parent is "test".
 func Under(parent string) StepOption {
 	return func(c *stepConfig) {

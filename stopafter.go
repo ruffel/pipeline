@@ -12,54 +12,26 @@ import (
 // before it writes anything, and returns a nil Result.
 var ErrBadStopAfter = errors.New("pipeline: the run can't stop after that element")
 
-// WithStopAfter stops the run once the element at path has finished as
-// passed or skipped, as a graceful stop does. It is for staged execution, a
-// tool's "upgrade --stop-after prechecks" that leaves the operator to look at
-// what was done before a later Run carries on, and for tests that stop a run
-// at each element in turn to prove that it resumes from there.
+// WithStopAfter stops the run once the element at path has passed or been
+// skipped, as a graceful stop does. It is for running an operation in stages,
+// such as a tool's "deploy --stop-after prechecks", and for tests that stop a
+// run at each element in turn to prove that it resumes from there. A later
+// Run, without the option, carries on.
 //
-// path names a step or a group, in full ("upgrade/dc1/node1") or from below
-// the plan's root ("dc1/node1"). [Run] refuses a path that names no element,
-// or names one in full and another from below the root, and one that names
-// the root, a gate, or a group's failure handler. A gate's release is leave
-// to carry on, so stopping straight after it asks for two things at once:
-// to stop before what a gate guards, name the element before the gate. Run
-// refuses before it writes anything, with an error that matches
-// [ErrBadStopAfter], and a nil Result. [Rollback] refuses the option in the
-// same way: it undoes everything it reaches, and a [Stopper] stops it.
+// path names a step or a group, in full ("deploy/eu/web1") or from below
+// the plan's root ("eu/web1"). [Run] refuses one that names no element or is
+// ambiguous, and the root, a gate or a failure handler, with an error that
+// matches [ErrBadStopAfter], before it writes anything. [Rollback] refuses the
+// option.
 //
-// The run makes the stop itself, as the element finishes and before its
-// group goes on: nothing starts in between, and nothing hangs on an
-// observer seeing the element finish in time and asking a Stopper. The
-// element's finished event is followed by an [EventStopRequested] whose By
-// is "stop-after" and whose Who is the element's full path, so [State] and
-// cli.DescribeState say why the attempt stopped. From there it is a graceful
-// stop like any other: nothing new starts, a sibling in a parallel group
-// included; siblings already running finish; a [GroupNode.DrainOnStop]
-// group that has started runs to its end first; and the run's outcome is
-// [OutcomeStopped], with an error that matches [ErrStopped].
-// [Result.StoppedCleanly] tells such a stop from one that also found a failure, and
-// [Result.StoppedAfter] from one that something else made before the run reached
-// the element: a [Stopper], [RequestStop], or a gate's [TimeoutStop]. A
-// later Run, without the option, carries on from where it stopped.
+// Nothing starts between the element finishing and the stop. The outcome is
+// [OutcomeStopped], with an error that matches [ErrStopped], and
+// [Result.StoppedAfter] tells this stop from any other. If the element fails,
+// or the run never reaches it, the option changes nothing, and if nothing is
+// left to do after it, the run passes.
 //
-// What counts as finishing:
-//
-//   - A step or group that passes, including a step whose Run returned
-//     [ErrSkipGroup].
-//   - One skipped because an earlier attempt finished it: an Effect step
-//     skipped as done, or a group skipped as settled. A group settled with
-//     the element inside it counts too. So a Run given the same path again
-//     stops at the same place, and does nothing past it.
-//   - One skipped because a step before it ended its group early.
-//
-// Anything else leaves the run as it would have been. If the element fails,
-// the run fails as it would have without the option. If the run never
-// reaches it, as after a failure, the option does nothing; nor does it if a
-// step's [ErrSkipRun], the element's own included, ends the run early as
-// passed. And if nothing is left to do after the element, the run passes.
-//
-// Given more than once, the last one counts.
+// Given more than once, the last one counts. The rules in full:
+// https://github.com/ruffel/pipeline/blob/main/docs/reference.md#stopping-after-an-element
 func WithStopAfter(path string) Option {
 	return func(c *config) {
 		c.stopAfter = &path
