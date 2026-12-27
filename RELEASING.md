@@ -32,7 +32,8 @@ gh workflow run release.yaml --ref main -f version=v0.7.0 -f dry-run=false
 
 The run:
 
-1. checks that the version is well formed, unused, and newer than the last;
+1. checks that the version is well formed, unused, and newer than the last
+   one not retracted;
 2. runs everything CI runs;
 3. tags both modules locally and builds a consumer of them;
 4. waits for approval, then pushes both tags together, or neither;
@@ -97,3 +98,22 @@ without a new tag:
 ```bash
 gh workflow run release-verify.yaml -f version=v0.7.0
 ```
+
+### Returning to a lower version
+
+The go command reads retractions from the highest version of a module and
+from no other. So a release with a lower number than the one it replaces
+cannot retract it: the retraction needs a higher version of its own, which
+retracts itself too, and goes out first.
+
+That is how v1.0.0 was retracted. v1.0.1 is v1.0.0 with
+`retract [v1.0.0, v1.0.1]` in both `go.mod` files, and nothing else for a
+consumer. Once it is public the latest version is v0.11.0 again, and the
+next release is v0.12.0. The Release workflow refuses v0.12.0 until then,
+because it reads retractions as the go command does. Three things to know:
+
+- Release Drafter counts on from the last release it finds, so it may name
+  a v1 version in the draft. Type the version by hand.
+- The `retract` lines stay in both `go.mod` files, so that the next v1
+  release, which becomes the highest version, still carries them.
+- v1.0.0 and v1.0.1 cannot be used again. The next v1 release is v1.1.0.

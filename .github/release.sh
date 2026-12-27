@@ -61,9 +61,43 @@ for tag in "$version" "$sub/$version"; do
 	fi
 done
 
+# The versions of one module, given its tag prefix, that a release has to be
+# newer than: all but the retracted ones. They are read the way the go
+# command reads them, from the go.mod of the highest version published. A
+# retraction that is only on main hides nothing from a consumer yet, so it
+# does not count here either.
+standing() {
+	local prefix=$1 versions highest retracted low high v
+	# errexit does not reach into a command substitution, and this function
+	# runs in one, so each step says what a failure does.
+	versions=$(git tag --list "${prefix}v*" | sed "s|^$prefix||" | sort -V) || return 1
+	if [[ -z $versions ]]; then
+		return
+	fi
+
+	highest=$(tail -n 1 <<<"$versions")
+	git show "$prefix$highest:${prefix}go.mod" >"$scratch/go.mod" || return 1
+	# One "low high" pair a line. The JSON puts Low before High in each.
+	retracted=$(cd "$scratch" && go mod edit -json |
+		sed -nE 's/^[[:space:]]*"(Low|High)": "([^"]+)".*/\2/p' | paste -d ' ' - -) || return 1
+
+	while read -r v; do
+		while read -r low high; do
+			if [[ -n $low && $(printf '%s\n' "$low" "$v" "$high" | sort -V | sed -n 2p) == "$v" ]]; then
+				continue 2
+			fi
+		done <<<"$retracted"
+		echo "$v"
+	done <<<"$versions"
+}
+
 # Compared across both modules, so a version only one of them reached is
 # still passed.
-latest=$(git tag --list 'v*' "$sub/v*" | sed "s|^$sub/||" | sort -V | tail -n 1)
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/pipeline-release.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+core_versions=$(standing "")
+sub_versions=$(standing "$sub/")
+latest=$(printf '%s\n' "$core_versions" "$sub_versions" | sort -V | tail -n 1)
 if [[ -n $latest && $(printf '%s\n' "$latest" "$version" | sort -V | tail -n 1) != "$version" ]]; then
 	fail "$version is not newer than $latest"
 fi
@@ -90,7 +124,7 @@ cleanup() {
 	# git runs nowhere that no longer exists.
 	cd "$root"
 	git worktree remove --force "$work/tree" 2>/dev/null || true
-	rm -rf "$work"
+	rm -rf "$work" "$scratch"
 
 	if [[ ($mode != keep || $finished != true) && ${#created[@]} -gt 0 ]]; then
 		git tag -d "${created[@]}" >/dev/null 2>&1 || true

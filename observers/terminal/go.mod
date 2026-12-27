@@ -2,6 +2,12 @@ module github.com/ruffel/pipeline/observers/terminal
 
 go 1.26.0
 
+// Published before the API was ready to be kept: use a v0 release.
+//
+// v1.0.1 exists only to retract both. The go command reads retractions from
+// the highest version alone, so v0.12.0, the next release, could not.
+retract [v1.0.0, v1.0.1]
+
 require (
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/muesli/termenv v0.16.0
