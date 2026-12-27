@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,10 +13,6 @@ import (
 	"github.com/ruffel/pipeline"
 	"github.com/ruffel/pipeline/internal/eventtext"
 )
-
-// answered is the status v0.11 and earlier gave a target that had replied,
-// before its result.
-const answered pipeline.ItemStatus = "answered"
 
 // Observer writes a run as indented plain text, one line per event that
 // matters to a reader:
@@ -80,8 +75,8 @@ const answered pipeline.ItemStatus = "answered"
 //
 // The run's last line is followed by the warnings its steps recorded, with
 // [pipeline.StepContext.RecordWarning] or as items with status [pipeline.ItemWarned], if
-// there are any, so they aren't lost far above it. An item counts by its
-// latest result. They don't change the run's outcome:
+// there are any, so they aren't lost far above it, in the plan's order. An
+// item counts by its latest result. They don't change the run's outcome:
 //
 //	✓ upgrade passed (2.3s)
 //	! 2 warnings
@@ -102,14 +97,16 @@ type Observer struct {
 	// names holds what to call each element that is not called by the last
 	// segment of its path.
 	names map[string]string
-	// warnings holds the warnings recorded in this attempt, in the order
-	// they were recorded.
-	warnings warnings
+	// attempt is this attempt alone, replayed: it knows which of the
+	// warnings recorded in it still stand.
+	attempt *pipeline.State
 }
 
 // New returns an Observer writing to w.
 func New(w io.Writer) *Observer {
-	return &Observer{w: w, descriptions: map[string]string{}, names: map[string]string{}}
+	return &Observer{
+		w: w, descriptions: map[string]string{}, names: map[string]string{}, attempt: &pipeline.State{},
+	}
 }
 
 // OnEvent implements [pipeline.Observer].
@@ -119,7 +116,7 @@ func (o *Observer) OnEvent(_ context.Context, e pipeline.Event) {
 
 	indent := strings.Repeat("  ", strings.Count(e.Path, "/"))
 
-	o.warnings.note(e)
+	o.replay(e)
 
 	switch e.Kind {
 	case pipeline.EventRunStarted, pipeline.EventPlanChanged:
@@ -159,6 +156,18 @@ func (o *Observer) OnEvent(_ context.Context, e pipeline.Event) {
 	}
 }
 
+// replay adds an event to the attempt's state. An attempt is replayed on its
+// own, so events are numbered afresh: what matters here is their order.
+func (o *Observer) replay(e pipeline.Event) {
+	if e.Kind == pipeline.EventRunStarted {
+		o.attempt = &pipeline.State{}
+	}
+
+	e.V, e.Seq = pipeline.SchemaVersion, o.attempt.LastSeq+1
+
+	_ = o.attempt.Apply(e)
+}
+
 // started writes a run's first line, and keeps what it needs of its plan.
 func (o *Observer) started(e pipeline.Event) {
 	if e.Kind == pipeline.EventPlanChanged {
@@ -169,7 +178,6 @@ func (o *Observer) started(e pipeline.Event) {
 
 	o.root = e.Path
 	o.rollback = e.Rollback
-	o.warnings = warnings{}
 	o.capture(e.Plan)
 
 	rollback := ""
@@ -215,7 +223,7 @@ func resumesText(rollback bool, r *pipeline.ResumeInfo) string {
 // warned writes the warnings recorded in this attempt, after the run's last
 // line, one line each.
 func (o *Observer) warned() {
-	standing := o.warnings.standing()
+	standing := o.attempt.Warnings()
 	if len(standing) == 0 {
 		return
 	}
@@ -223,126 +231,13 @@ func (o *Observer) warned() {
 	o.printf("! %s\n", eventtext.Count(len(standing), "warning"))
 
 	for _, w := range standing {
-		path := strings.TrimPrefix(w.path, o.root+"/")
-		if w.item != "" {
-			path += ": " + eventtext.OneLine(w.item)
+		path := strings.TrimPrefix(w.Path, o.root+"/")
+		if w.Item != "" {
+			path += ": " + eventtext.OneLine(w.Item)
 		}
 
-		o.printf("  %s%s\n", path, dash(eventtext.OneLine(w.message)))
+		o.printf("  %s%s\n", path, dash(eventtext.OneLine(w.Message)))
 	}
-}
-
-// warnings is what an observer keeps of the warnings recorded in the attempt
-// it watches, in the order they were recorded, as [pipeline.State] keeps them: a
-// step's warnings, and its items whose latest result is [pipeline.ItemWarned].
-type warnings struct {
-	// list holds the warnings in the order they were recorded. An item's
-	// warning its next result replaced stays in it, marked gone, until
-	// enough are gone to compact it.
-	list []warning
-	// items finds an item's warning in list by its step's path and the
-	// item, so an item's result needs no search.
-	items map[itemKey]int
-	// gone counts the warnings in list that are marked gone.
-	gone int
-}
-
-type warning struct {
-	path, item, message string
-	// try is the try that recorded a step's own warning, if the event says.
-	try  int
-	gone bool
-}
-
-type itemKey struct{ path, item string }
-
-// note applies an event to the warnings: it keeps a warning a step
-// recorded, and an item's latest result, and drops those that no longer
-// stand: a step's own from the tries before the one that calls its Run
-// again, and those beneath a group that is reset.
-//
-// A step that a rollback undoes keeps what its Undo recorded, as in
-// [pipeline.State.Warnings]: the undoing is what they are about. The rollback is an
-// attempt of its own, and calls each step's Undo once, so the Undo recorded
-// all the step has in it.
-func (ws *warnings) note(e pipeline.Event) {
-	// Only a step records a warning.
-	if e.Path == "" {
-		return
-	}
-
-	switch e.Kind { //nolint:exhaustive // Only these change what stands.
-	case pipeline.EventWarning:
-		ws.list = append(ws.list, warning{path: e.Path, message: e.Message, try: e.Try})
-	case pipeline.EventStepRunning:
-		ws.drop(func(w warning) bool { return w.path == e.Path && w.item == "" && w.try < e.Try })
-	case pipeline.EventTargets:
-		// A target that is pending again has no result, warned or not. A status this release doesn't know changes nothing, as
-		// in replay.
-		if e.ItemStatus != pipeline.ItemPending && e.ItemStatus != answered {
-			return
-		}
-
-		for _, id := range e.Targets {
-			ws.replaced(itemKey{e.Path, id})
-		}
-
-		if ws.gone > len(ws.list)/2 {
-			ws.drop(nil)
-		}
-	case pipeline.EventItem:
-		key := itemKey{e.Path, e.Item}
-		ws.replaced(key)
-
-		if e.ItemStatus == pipeline.ItemWarned {
-			if ws.items == nil {
-				ws.items = map[itemKey]int{}
-			}
-
-			ws.items[key] = len(ws.list)
-			ws.list = append(ws.list, warning{path: e.Path, item: e.Item, message: e.Message})
-		}
-
-		if ws.gone > len(ws.list)/2 {
-			ws.drop(nil)
-		}
-	case pipeline.EventGroupReset:
-		ws.drop(func(w warning) bool { return strings.HasPrefix(w.path, e.Path+"/") })
-	}
-}
-
-// replaced marks the warning of the item at key, if it has one, gone: the
-// item has something new recorded for it.
-func (ws *warnings) replaced(key itemKey) {
-	if i, ok := ws.items[key]; ok {
-		ws.list[i].gone = true
-		ws.gone++
-		delete(ws.items, key)
-	}
-}
-
-// drop removes the warnings marked gone, and those gone says no longer
-// stand, if it is not nil, and finds the items' warnings again.
-func (ws *warnings) drop(gone func(warning) bool) {
-	ws.list = slices.DeleteFunc(ws.list, func(w warning) bool { return w.gone || gone != nil && gone(w) })
-	ws.gone = 0
-	clear(ws.items)
-
-	for i, w := range ws.list {
-		if w.item != "" {
-			ws.items[itemKey{w.path, w.item}] = i
-		}
-	}
-}
-
-// standing returns the warnings that stand, in the order they were
-// recorded.
-func (ws *warnings) standing() []warning {
-	if ws.gone > 0 {
-		ws.drop(nil)
-	}
-
-	return ws.list
 }
 
 // listed names what a change of plan added or removed, if anything.

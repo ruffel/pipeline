@@ -230,7 +230,7 @@ func Replay(events []Event) (*State, error) {
 	s := newState()
 
 	for _, e := range events {
-		if err := s.add(e); err != nil {
+		if err := s.Apply(e); err != nil {
 			return nil, err
 		}
 	}
@@ -267,20 +267,10 @@ func SplitAttempts(events []Event) [][]Event {
 }
 
 func newState() *State {
-	return &State{
-		elements: map[string]ElementState{},
-		kinds:    map[string]Kind{},
-		marked:   map[string]bool{},
-		values:   map[string]map[string]json.RawMessage{},
-		items:    map[string]map[string]ItemState{},
-		gates:    map[string]bool{},
-		ran:      map[string]int{},
-		noReturn: map[string]noReturn{},
-		begun:    map[string]bool{},
-		orders:   map[string][]string{},
-		ranIn:    map[string][]string{},
-		warnings: map[string][]stepWarning{},
-	}
+	s := &State{}
+	s.init()
+
+	return s
 }
 
 // Element returns where the element at path stands. An element no attempt
@@ -400,6 +390,56 @@ func (s *State) Order(path string) []string {
 	return slices.Clone(s.orders[path])
 }
 
+// Apply replays one more event, as [Replay] does each of its events. The
+// zero State is ready to use. It is for a viewer that is given events one at
+// a time, such as an [Observer]: it keeps a State beside what it shows, and
+// asks it what stands, with [State.Element], [State.Warnings] or
+// [State.Next].
+//
+// A viewer that joins late starts from the State that [Inspect] or
+// [Journal.State] returns, and applies the events after its LastSeq. One
+// given a single attempt's events, as a run's own observers are, has a State
+// of that attempt alone.
+//
+// Apply refuses an event from a newer schema version, or whose sequence
+// number is not greater than LastSeq, and then changes nothing. It leaves
+// Live as it is, as no event says whether the runner is still there: a
+// viewer that knows it is sets it, so that Next says what a live run is
+// doing rather than how to resume one that is gone.
+//
+// A State is not safe for concurrent use: a viewer that applies events on
+// one goroutine and reads on another guards it with a lock.
+func (s *State) Apply(e Event) error {
+	if err := s.follows(e.V, e.Seq); err != nil {
+		return err
+	}
+
+	if s.elements == nil {
+		s.init()
+	}
+
+	s.LastSeq = e.Seq
+	s.apply(e)
+
+	return nil
+}
+
+// init makes the maps that applying an event writes to.
+func (s *State) init() {
+	s.elements = map[string]ElementState{}
+	s.kinds = map[string]Kind{}
+	s.marked = map[string]bool{}
+	s.values = map[string]map[string]json.RawMessage{}
+	s.items = map[string]map[string]ItemState{}
+	s.gates = map[string]bool{}
+	s.ran = map[string]int{}
+	s.noReturn = map[string]noReturn{}
+	s.begun = map[string]bool{}
+	s.orders = map[string][]string{}
+	s.ranIn = map[string][]string{}
+	s.warnings = map[string][]stepWarning{}
+}
+
 // draining returns the [GroupNode.DrainOnStop] groups that a graceful stop
 // is waiting for, in plan order: those that had started when the latest
 // attempt was asked to stop, and have not finished. The stop takes effect
@@ -515,18 +555,6 @@ func (s *State) waitingNow(path string) bool {
 	return el.Waiting && el.Run == s.Attempts[n-1].Run
 }
 
-// add replays one more event, which must follow the last one.
-func (s *State) add(e Event) error {
-	if err := s.follows(e.V, e.Seq); err != nil {
-		return err
-	}
-
-	s.LastSeq = e.Seq
-	s.apply(e)
-
-	return nil
-}
-
 // follows checks an event's version and place in the sequence.
 func (s *State) follows(v int, seq int64) error {
 	if v > SchemaVersion {
@@ -560,7 +588,7 @@ func (s *State) addLine(line []byte) error {
 		return err
 	}
 
-	return s.add(e)
+	return s.Apply(e)
 }
 
 func (s *State) apply(e Event) {

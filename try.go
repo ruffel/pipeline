@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/ruffel/pipeline/internal/clockhook"
 )
 
 // step runs a step's tries: Check, then Run if the work isn't done. A fresh
@@ -350,9 +348,7 @@ func clockTimeout(parent context.Context, clock Clock, timeout time.Duration) (c
 		c.end(context.Canceled)
 		cancel(context.Canceled)
 
-		if release := clockhook.Release; release != nil {
-			release(clock, due)
-		}
+		release(clock, due)
 	}
 }
 

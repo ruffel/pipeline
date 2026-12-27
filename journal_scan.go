@@ -254,7 +254,7 @@ func ReadEvents(journal string) ([]Event, *State, error) {
 			return err
 		}
 
-		if err := state.add(e); err != nil {
+		if err := state.Apply(e); err != nil {
 			return err
 		}
 

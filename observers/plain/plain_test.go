@@ -510,9 +510,9 @@ func TestObserver_KeepsALiveItemOnOneLine(t *testing.T) {
 `, buf.String())
 }
 
-// An item's warning is listed where its latest result put it: one that
-// warns again moves after those recorded since, and those of many items
-// that warn and then pass are all gone.
+// An item is listed once, by its latest result, step by step: one that warns
+// again says what it said last, and those of many items that warn and then
+// pass are all gone.
 func TestObserver_ListsAnItemByItsLatestResult(t *testing.T) {
 	t.Parallel()
 
@@ -544,9 +544,9 @@ func TestObserver_ListsAnItemByItsLatestResult(t *testing.T) {
 	}
 
 	assert.Equal(t, `! 3 warnings
+  a: x — four
   a: y — two
   b: x — three
-  a: x — four
 `, lastLines(buf.String(), 4))
 }
 

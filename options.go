@@ -60,6 +60,21 @@ type Clock interface {
 	After(d time.Duration) <-chan time.Time
 }
 
+// ClockReleaser is a [Clock] that is told when a run no longer waits on a
+// channel its After returned, such as a step's timeout once the step has
+// finished. A clock that a test moves forward can then forget the wait. It is
+// optional: a Clock without it is not told.
+type ClockReleaser interface {
+	Release(ch <-chan time.Time)
+}
+
+// release tells clock, if it wants to know, that nothing waits on ch.
+func release(clock Clock, ch <-chan time.Time) {
+	if c, ok := clock.(ClockReleaser); ok {
+		c.Release(ch)
+	}
+}
+
 // Option configures [Run] and [Rollback]. A nil Option is ignored.
 type Option func(*config)
 

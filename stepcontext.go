@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ruffel/pipeline/internal/clockhook"
 	"github.com/ruffel/pipeline/internal/linesplit"
 )
 
@@ -169,9 +168,7 @@ func (s *StepContext) Sleep(ctx context.Context, d time.Duration) error {
 	select {
 	case <-ctx.Done():
 		// Nothing will receive from due: a test's clock can forget it.
-		if release := clockhook.Release; release != nil {
-			release(clock, due)
-		}
+		release(clock, due)
 
 		return context.Cause(ctx)
 	case <-due:

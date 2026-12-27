@@ -113,9 +113,9 @@ func TestRecordWarning_AnUndoThatPassesKeepsWhatItRecorded(t *testing.T) {
 
 	assert.Contains(t, b.String(), `! 3 warnings
   a — restored the config; could not remove a temp archive
-  a: node9 — restored by hand
   a: node8 — left a lock file
-`, "the rollback's own list has them, in the order they were recorded")
+  a: node9 — restored by hand
+`, "the rollback's own list has them, as State.Warnings orders them")
 
 	undone = true
 

@@ -112,7 +112,6 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
-	"github.com/ruffel/pipeline/internal/clockhook"
 	"github.com/ruffel/pipeline/internal/journalhook"
 )
 
@@ -311,22 +310,13 @@ func (c *FakeClock) Waiters() int {
 	return len(c.waiters)
 }
 
-// release forgets the wait that returned ch, if it has not fallen due.
-func (c *FakeClock) release(ch <-chan time.Time) {
+// Release implements [pipeline.ClockReleaser]: it forgets the wait that
+// returned ch, if it has not fallen due.
+func (c *FakeClock) Release(ch <-chan time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	c.waiters = slices.DeleteFunc(c.waiters, func(w waiter) bool { return w.ch == ch })
-}
-
-// A step's timeout is a wait the run gives up once the try ends: see the
-// internal clockhook package.
-func init() { //nolint:gochecknoinits // The only way to reach a FakeClock without exporting the hook.
-	clockhook.Release = func(clock any, ch <-chan time.Time) {
-		if c, ok := clock.(*FakeClock); ok {
-			c.release(ch)
-		}
-	}
 }
 
 // Trace renders a journal's lifecycle events as "kind path [outcome[/reason]]"
