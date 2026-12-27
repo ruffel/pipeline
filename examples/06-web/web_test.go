@@ -400,3 +400,76 @@ func TestReleasesHaveNamesOfTheirOwn(t *testing.T) {
 		}
 	}
 }
+
+// slowPage is a page's end of its stream: a write to it waits until it is read.
+type slowPage struct{ *io.PipeWriter }
+
+func (slowPage) Header() http.Header { return http.Header{} }
+func (slowPage) WriteHeader(int)     {}
+func (slowPage) Flush()              {}
+
+// A page opened while a deploy is stopped, and behind when it is resumed,
+// misses none of its output.
+func TestASlowPageSeesAllOfEveryAttempt(t *testing.T) {
+	t.Parallel()
+
+	s := open(t, t.TempDir())
+	s.post(t, "/deploys", shop)
+
+	j, err := s.d.journal("shop@1.4.0", pipeline.OpenExistingJournal)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reach := func(want pipeline.Situation) {
+		for ; ; time.Sleep(time.Millisecond) {
+			if st, err := j.State(); err != nil || st.Next().Situation == want {
+				return
+			}
+		}
+	}
+	reach(pipeline.SituationWaiting)
+
+	stop := func() {
+		s.post(t, "/deploys/shop@1.4.0/stop", nil)
+		reach(pipeline.SituationResume)
+	}
+	resume := func() {
+		s.post(t, "/deploys/shop@1.4.0/resume", nil)
+		reach(pipeline.SituationWaiting)
+	}
+
+	stop()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	req.SetPathValue("name", "shop@1.4.0")
+
+	r, w := io.Pipe()
+	defer func() { _ = r.Close() }()
+
+	go func() { handlers{s.d}.events(slowPage{w}, req); _ = w.Close() }()
+
+	// The page has read where the deploy stands, and reads nothing more until
+	// it has been resumed twice.
+	lines := bufio.NewScanner(r)
+	lines.Scan()
+
+	resume()
+	stop()
+	resume()
+
+	for seen := 0; lines.Scan(); {
+		if strings.Contains(lines.Text(), `"line":"the service is healthy"`) {
+			seen++
+		}
+
+		if seen == 2 {
+			return
+		}
+	}
+
+	t.Error("the page was not sent the output of both attempts")
+}

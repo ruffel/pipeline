@@ -153,9 +153,9 @@ func (h handlers) events(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Follow one attempt at a time, on from that state, keeping it up to date
-	// with each event. Look again after each: one that could not write its
-	// journal ends with no event to say so.
-	for err == nil {
+	// with each event. Once Follow returns, the attempt is over, even one that
+	// could not write its journal and so has no event to say so.
+	for err == nil || errors.Is(err, pipeline.ErrRunnerGone) {
 		send(update{State: view(st)})
 
 		_, err = j.Follow(r.Context(), pipeline.FollowOptions{After: st.LastSeq, Next: !st.Live},
@@ -165,9 +165,7 @@ func (h handlers) events(w http.ResponseWriter, r *http.Request) {
 
 				send(update{Event: &e, State: view(st)})
 			}))
-		if err == nil || errors.Is(err, pipeline.ErrRunnerGone) {
-			st, err = j.State()
-		}
+		st.Live = false
 	}
 }
 
