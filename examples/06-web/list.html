@@ -16,7 +16,7 @@
 <h1>Deploys</h1>
 <form method="post" action="/deploys">
   <label>Service <input name="service" value="shop" required pattern="[a-z0-9][a-z0-9.\-]*"></label>
-  <label>Version <input name="version" value="1.4.0" required pattern="[a-z0-9.\-]+"></label>
+  <label>Version <input name="version" value="1.4.0" required pattern="[a-z0-9][a-z0-9.\-]*"></label>
   <button>Deploy</button>
 </form>
 {{if .}}

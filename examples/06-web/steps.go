@@ -14,8 +14,9 @@ type release struct {
 	Version string `json:"version"`
 }
 
-// name names the deploy, and its journal: one operation for each release.
-func (r release) name() string { return r.Service + "-" + r.Version }
+// name names the deploy, and its journal: one operation for each release. No
+// service or version has an @, so no two releases share a name.
+func (r release) name() string { return r.Service + "@" + r.Version }
 
 // newPlan is a mock deploy. Its steps only wait and print, but each has the
 // shape a real one would.

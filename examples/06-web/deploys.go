@@ -26,6 +26,10 @@ type deploys struct {
 	// options are given to every run. The tests set a clock.
 	options []pipeline.Option
 
+	// stop ends the runs in progress when the server does, and any that is
+	// only about to start, which Journal.RequestStop can't reach.
+	stop pipeline.Stopper
+
 	mu       sync.Mutex
 	journals map[string]*pipeline.Journal // By the deploy's name.
 	closing  bool
@@ -54,8 +58,9 @@ func (d *deploys) names() ([]string, error) {
 	return files, nil
 }
 
-// validName keeps a name from the browser inside dir.
-var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,60}$`)
+// validName keeps a name from the browser inside dir: a service, an @ and a
+// version.
+var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,60}@[a-z0-9][a-z0-9.-]{0,60}$`)
 
 // journal returns the journal of a deploy, opening it with open if it isn't
 // open yet: OpenJournal makes one, and OpenExistingJournal does not.
@@ -129,14 +134,16 @@ func (d *deploys) attempt(ctx context.Context, j *pipeline.Journal, r release) e
 		return err
 	}
 
-	started, refused := make(chan struct{}), make(chan error, 1)
+	started, ended := make(chan struct{}), make(chan error, 1)
 	onStart := pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
 		if e.Kind == pipeline.EventRunStarted {
 			close(started)
 		}
 	})
 
-	options := append([]pipeline.Option{pipeline.WithInputs(r), pipeline.WithObservers(onStart)}, d.options...)
+	options := append([]pipeline.Option{
+		pipeline.WithInputs(r), pipeline.WithObservers(onStart), pipeline.WithStopper(&d.stop),
+	}, d.options...)
 
 	d.mu.Lock()
 
@@ -149,18 +156,21 @@ func (d *deploys) attempt(ctx context.Context, j *pipeline.Journal, r release) e
 	d.running.Go(func() {
 		// The run outlives the request that began it. How it ends is in the
 		// journal, for every page to show.
-		res, err := pipeline.Run(context.WithoutCancel(ctx), plan, j, options...)
-		if res == nil {
-			refused <- err
-		}
+		_, err := pipeline.Run(context.WithoutCancel(ctx), plan, j, options...)
+		ended <- err
 	})
 	d.mu.Unlock()
 
 	select {
 	case <-started:
 		return nil
-	case err := <-refused:
-		return err
+	case err := <-ended:
+		select {
+		case <-started: // It was over before this looked.
+			return nil
+		default:
+			return err
+		}
 	}
 }
 
@@ -171,16 +181,10 @@ func (d *deploys) close() error {
 	d.closing = true
 	d.mu.Unlock()
 
-	var errs []error
-
-	for _, j := range d.journals {
-		err := j.RequestStop(context.Background(), pipeline.StopGraceful, "the server, to shut down")
-		if !errors.Is(err, pipeline.ErrNotRunning) {
-			errs = append(errs, err)
-		}
-	}
-
+	d.stop.Stop("the server, to shut down")
 	d.running.Wait()
+
+	errs := make([]error, 0, len(d.journals))
 
 	for _, j := range d.journals {
 		errs = append(errs, j.Close())

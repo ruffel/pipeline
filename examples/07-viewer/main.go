@@ -9,7 +9,7 @@
 //	cd ../04-detached && go run . run
 //
 //	# terminal 2: watch it, then open http://127.0.0.1:8080
-//	go run . -journal ../04-detached/upgrade.jsonl
+//	go run . -journal ../04-detached/deploy.jsonl
 //
 // A server that runs its operations itself has no need of this: 06-web is one.
 //
@@ -52,7 +52,7 @@ const (
 )
 
 func main() {
-	journal := flag.String("journal", "../04-detached/upgrade.jsonl", "the journal of the run to show")
+	journal := flag.String("journal", "../04-detached/deploy.jsonl", "the journal of the run to show")
 	addr := flag.String("addr", "127.0.0.1:8080", "where to listen; keep it on this machine")
 
 	flag.Parse()
@@ -262,6 +262,7 @@ type nextView struct {
 	Rollback        string   `json:"rollback"`
 	PointOfNoReturn string   `json:"pointOfNoReturn,omitempty"`
 	Removed         []string `json:"removed,omitempty"`
+	Undeclared      []string `json:"undeclared,omitempty"`
 	Gates           []string `json:"gates,omitempty"`
 	Draining        []string `json:"draining,omitempty"`
 }
@@ -269,7 +270,8 @@ type nextView struct {
 func nextOf(next pipeline.Next) *nextView {
 	out := &nextView{
 		Situation: string(next.Situation), Rollback: string(next.Rollback),
-		PointOfNoReturn: next.PointOfNoReturn, Removed: next.Removed, Draining: next.Draining,
+		PointOfNoReturn: next.PointOfNoReturn, Removed: next.Removed, Undeclared: next.Undeclared,
+		Draining: next.Draining,
 	}
 
 	for _, g := range next.Gates {

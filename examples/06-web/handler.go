@@ -152,16 +152,23 @@ func (h handlers) events(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).Flush()
 	}
 
-	send(update{State: view(st)})
+	// Follow one attempt at a time, on from that state, keeping it up to date
+	// with each event. Look again after each: one that could not write its
+	// journal ends with no event to say so.
+	for err == nil {
+		send(update{State: view(st)})
 
-	// Follow on from that state, and keep it up to date with each event.
-	_, _ = j.Follow(r.Context(), pipeline.FollowOptions{After: st.LastSeq, KeepFollowing: true},
-		pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
-			_ = st.Apply(e) // It can only refuse an event out of its order.
-			st.Live = e.Kind != pipeline.EventRunFinished
+		_, err = j.Follow(r.Context(), pipeline.FollowOptions{After: st.LastSeq, Next: !st.Live},
+			pipeline.ObserverFunc(func(_ context.Context, e pipeline.Event) {
+				_ = st.Apply(e) // It can only refuse an event out of its order.
+				st.Live = e.Kind != pipeline.EventRunFinished
 
-			send(update{Event: &e, State: view(st)})
-		}))
+				send(update{Event: &e, State: view(st)})
+			}))
+		if err == nil || errors.Is(err, pipeline.ErrRunnerGone) {
+			st, err = j.State()
+		}
+	}
 }
 
 func fail(w http.ResponseWriter, err error) {

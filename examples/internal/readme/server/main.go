@@ -37,9 +37,9 @@ func handler(plan *pipeline.Plan, j *pipeline.Journal) http.Handler {
 		ctx := context.WithoutCancel(r.Context())
 
 		go func() {
-			// If it started, how it ended is in the journal. If not, res is nil.
-			if res, err := pipeline.Run(ctx, plan, j); res == nil {
-				log.Print("not started: ", err)
+			// How it ended is in the journal, unless it could not start.
+			if _, err := pipeline.Run(ctx, plan, j); err != nil {
+				log.Print("deploy: ", err)
 			}
 		}()
 

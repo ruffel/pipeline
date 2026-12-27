@@ -166,6 +166,9 @@ function rollbackNote(next) {
       return 'rollback is refused: ' + next.removed.join(', ') +
         (next.removed.length === 1 ? ' ran and was removed from the plan, with its Undo'
           : ' ran and were removed from the plan, with their Undo');
+    case 'undeclared':
+      return 'rollback is refused: ' + next.undeclared.join(', ') +
+        (next.undeclared.length === 1 ? ' has no Undo, and gives no reason' : ' have no Undo, and give no reason');
     default: return '';
   }
 }
