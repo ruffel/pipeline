@@ -17,9 +17,9 @@ var (
 	ErrPlanChanged = errors.New("pipeline: the plan has changed since the journal's last attempt")
 
 	// ErrInputsChanged is returned by [Run] when the inputs differ from those
-	// the journal's latest attempt recorded. [WithNewInputs] accepts the
-	// change, and [WithInputConsumers] one that nothing has used yet.
-	// Secrets are not compared: they are never recorded.
+	// the journal's latest attempt recorded. The error names the fields that
+	// differ, as JSON pointers. [WithNewInputs] accepts the change. Secrets
+	// are not compared: they are never recorded.
 	ErrInputsChanged = errors.New("pipeline: the inputs have changed since the journal's last attempt")
 
 	// ErrAlreadyComplete is returned by [Run] when the journal's latest

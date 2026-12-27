@@ -553,7 +553,7 @@ func TestOrderFrom_AChangedPlanKeepsTheChildrenTheOrderNames(t *testing.T) {
 			d, j := start(t)
 			changed := mustPlan(t, d.decide(), d.dc("p/decide", nodes...))
 
-			out := resumeOn(t, j, changed, matchByPath())
+			out := resumeOn(t, j, changed, pipeline.WithPlanChange())
 
 			require.ErrorIs(t, out.err, pipeline.ErrPlanChanged)
 			require.ErrorContains(t, out.err, "the children of p/dc1 are no longer those its order names")
@@ -562,7 +562,7 @@ func TestOrderFrom_AChangedPlanKeepsTheChildrenTheOrderNames(t *testing.T) {
 
 			// A rollback is refused too: for this, or because a child that
 			// ran has gone, and its Undo with it.
-			back := resumeRollback(t, j, changed, matchByPath())
+			back := resumeRollback(t, j, changed, pipeline.WithPlanChange())
 
 			require.ErrorIs(t, back.err, pipeline.ErrPlanChanged)
 			assert.Empty(t, back.events)
@@ -576,7 +576,7 @@ func TestOrderFrom_AChangedPlanKeepsTheChildrenTheOrderNames(t *testing.T) {
 		d, j := start(t)
 		changed := mustPlan(t, d.decide(), d.dc("p/decide", "n1", "n2", "n3"), pipeline.Effect("after", ok()))
 
-		out := resumeOn(t, j, changed, matchByPath())
+		out := resumeOn(t, j, changed, pipeline.WithPlanChange())
 
 		require.NoError(t, out.err)
 		assert.Equal(t, []string{"n1", "n2"}, d.took())
@@ -589,7 +589,7 @@ func TestOrderFrom_AChangedPlanKeepsTheChildrenTheOrderNames(t *testing.T) {
 		d.order = names("n4", "n3", "n2", "n1")
 		changed := mustPlan(t, d.decide(), d.dc("p/decide", "n1", "n2", "n3", "n4"))
 
-		out := resumeOn(t, j, changed, matchByPath(), pipeline.Force())
+		out := resumeOn(t, j, changed, pipeline.WithPlanChange(), pipeline.Force())
 
 		require.NoError(t, out.err)
 		assert.Equal(t, []string{"n4", "n3", "n2", "n1"}, d.took())
@@ -674,7 +674,7 @@ func TestOrderFrom_ASettledOrderStandsWithoutTheOption(t *testing.T) {
 
 		d, j, plain := start(t)
 
-		out := resumeOn(t, j, mustPlan(t, d.decide(), plain("n1", "n2", "n3", "n4")), matchByPath())
+		out := resumeOn(t, j, mustPlan(t, d.decide(), plain("n1", "n2", "n3", "n4")), pipeline.WithPlanChange())
 
 		require.ErrorIs(t, out.err, pipeline.ErrPlanChanged)
 		require.ErrorContains(t, out.err, "the children of p/dc1 are no longer those its order names")
@@ -747,7 +747,7 @@ func TestOrderFrom_AGroupWithNoChildrenSettlesNoOrder(t *testing.T) {
 	assert.Nil(t, stateOf(t, j).Order("p/dc1"))
 
 	fails, order = false, []string{"n2", "n1"}
-	out = resumeOn(t, j, mustPlan(t, d.decide(), d.dc("p/decide", "n1", "n2"), after), matchByPath())
+	out = resumeOn(t, j, mustPlan(t, d.decide(), d.dc("p/decide", "n1", "n2"), after), pipeline.WithPlanChange())
 
 	require.NoError(t, out.err)
 	assert.Equal(t, []string{"n2", "n1"}, d.took())

@@ -1212,9 +1212,8 @@ uses what it was given.
 ### Changing an input
 
 The usual fix after a failed run is to correct one input and run again.
-`WithInputConsumers` says which steps use which fields of the inputs, so that
-a resume accepts a change to a field none of them has used yet, and
-`WithNewInputs` accepts any change:
+`WithNewInputs` accepts the change. The tool decides first, from the open
+journal, whether a step has already used the old one:
 [Changing an input](./docs/reference.md#changing-an-input) shows how. A
 `Secret` is not compared, so a resume can be given a new password.
 

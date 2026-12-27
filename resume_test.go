@@ -295,56 +295,34 @@ func TestResume_AFinishedGroupIsNotEnteredAgain(t *testing.T) {
 	assert.False(t, sys.is("auto-repair"))
 }
 
-func TestResume_VerifyRunsCheckAgainAndTrustDoesNot(t *testing.T) {
+// A finished Effect step with a Check is checked, not trusted: drift between
+// attempts is found, and its Run applied again.
+func TestResume_AFinishedStepIsCheckedForDrift(t *testing.T) {
 	t.Parallel()
 
-	for name, tc := range map[string]struct {
-		mode      pipeline.ResumeMode
-		wantTrace []string
-		wantRuns  int
-	}{
-		"verify finds the drift and applies again": {
-			mode: pipeline.ResumeVerify,
-			wantTrace: []string{
-				"step.started p/config", "step.running p/config", "step.finished p/config passed",
-				"step.started p/after", "step.running p/after", "step.finished p/after passed",
-			},
-			wantRuns: 2,
-		},
-		"trust skips without checking": {
-			mode: pipeline.ResumeTrust,
-			wantTrace: []string{
-				"step.finished p/config skipped/earlier-attempt",
-				"step.started p/after", "step.running p/after", "step.finished p/after passed",
-			},
-			wantRuns: 1,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	sys, c := &system{}, &calls{}
+	failing := true
 
-			sys, c := &system{}, &calls{}
-			failing := true
+	plan := mustPlan(t,
+		pipeline.Effect("config", setter{sys: sys, c: c, label: "config", name: "config", want: true}),
+		pipeline.Effect("after", counted(c, "after", &failing)),
+	)
+	j := pipeline.MemoryJournal()
 
-			plan := mustPlan(t,
-				pipeline.Effect("config", setter{sys: sys, c: c, label: "config", name: "config", want: true}),
-				pipeline.Effect("after", counted(c, "after", &failing)),
-			)
-			j := pipeline.MemoryJournal()
+	require.Error(t, resumeOn(t, j, plan).err)
 
-			require.Error(t, resumeOn(t, j, plan).err)
+	sys.set("config", false) // drift between attempts
+	c.reset()
 
-			sys.set("config", false) // drift between attempts
-			c.reset()
+	failing = false
 
-			failing = false
-
-			second := resumeOn(t, j, plan, pipeline.WithResume(tc.mode))
-			require.NoError(t, second.err)
-			assert.Equal(t, tc.wantTrace, trace(second.events))
-			assert.Equal(t, tc.wantRuns-1, c.get("run config"))
-		})
-	}
+	second := resumeOn(t, j, plan)
+	require.NoError(t, second.err)
+	assert.Equal(t, []string{
+		"step.started p/config", "step.running p/config", "step.finished p/config passed",
+		"step.started p/after", "step.running p/after", "step.finished p/after passed",
+	}, trace(second.events))
+	assert.Equal(t, 1, c.get("run config"))
 }
 
 func TestResume_AVerifiedStepThatIsStillDoneIsSkipped(t *testing.T) {

@@ -547,7 +547,7 @@ func TestDescribeState_RemovedStepsAndASettledOrder(t *testing.T) {
 		return namedPlan(t, "site", elems...)
 	}
 
-	st := shownState(t, plan, runIt(), runIt(pipeline.WithPlanChange(pipeline.MatchByPath)))
+	st := shownState(t, plan, runIt(), runIt(pipeline.WithPlanChange()))
 
 	//nolint:dupword // An attempt and the root can end alike.
 	assert.Equal(t, `attempt 1  run       failed
@@ -607,13 +607,13 @@ func TestDescribeState_RemovedStepsKeepARollbackFromStarting(t *testing.T) {
 			_, err := pipeline.Run(context.Background(), before(tc.undoable), j)
 			require.Error(t, err)
 
-			_, err = pipeline.Run(context.Background(), after, j, pipeline.WithPlanChange(pipeline.MatchByPath))
+			_, err = pipeline.Run(context.Background(), after, j, pipeline.WithPlanChange())
 			require.NoError(t, err)
 
 			st, err := j.State()
 			require.NoError(t, err)
 
-			_, err = pipeline.Rollback(context.Background(), after, j, pipeline.WithPlanChange(pipeline.MatchByPath))
+			_, err = pipeline.Rollback(context.Background(), after, j, pipeline.WithPlanChange())
 			require.ErrorIs(t, err, pipeline.ErrPlanChanged)
 
 			//nolint:dupword // An attempt and the root can end alike.
@@ -648,14 +648,14 @@ next: nothing to do; `+tc.next+`
 	), j)
 	require.Error(t, err)
 
-	_, err = pipeline.Run(context.Background(), after, j, pipeline.WithPlanChange(pipeline.MatchByPath))
+	_, err = pipeline.Run(context.Background(), after, j, pipeline.WithPlanChange())
 	require.NoError(t, err)
 
 	st, err := j.State()
 	require.NoError(t, err)
 	assert.Contains(t, pipeline.DescribeState(st), "next: nothing to do; rollback undoes it\n")
 
-	_, err = pipeline.Rollback(context.Background(), after, j, pipeline.WithPlanChange(pipeline.MatchByPath))
+	_, err = pipeline.Rollback(context.Background(), after, j, pipeline.WithPlanChange())
 	require.NoError(t, err)
 }
 

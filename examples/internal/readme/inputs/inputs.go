@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/ruffel/pipeline"
 )
@@ -115,12 +116,28 @@ func run(ctx context.Context, journal string, in inputs) error {
 	return err
 }
 
-// Consumers is from "Changing an input": which steps use which fields of the
-// inputs, for a plan of two hosts.
-func Consumers() pipeline.Option {
-	return pipeline.WithInputConsumers(map[string][]string{
-		"/hosts/0": {"install/node1"},
-		"/hosts/1": {"install/node2"},
-		"/edition": {"install/activate"},
-	})
+// resumeOptions returns the options for an attempt with in, or an error if
+// the journal's steps have already used an input that in changes.
+func resumeOptions(j *pipeline.Journal, in inputs) ([]pipeline.Option, error) {
+	st, err := j.State()
+	if err != nil {
+		return nil, err
+	}
+
+	unchanged := []pipeline.Option{pipeline.WithInputs(in)}
+
+	was, found, err := pipeline.DecodeInputsOf[inputs](st)
+	if err != nil || !found {
+		return unchanged, err
+	}
+
+	if in.Edition == was.Edition || !slices.Equal(in.Hosts, was.Hosts) {
+		return unchanged, nil // Run refuses a change of hosts, and names them.
+	}
+
+	if st.Element("install/activate").RunCalled {
+		return nil, fmt.Errorf("%s has been activated already: roll back to change it", was.Edition)
+	}
+
+	return []pipeline.Option{pipeline.WithInputs(in), pipeline.WithNewInputs()}, nil
 }

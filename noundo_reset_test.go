@@ -266,7 +266,7 @@ func TestRollback_ARemovedNoUndoStepKeepsItsRecord(t *testing.T) {
 
 	after := mustPlan(t, pipeline.Effect("archive", undoable{c: &c, name: "archive"}))
 
-	back := resumeRollback(t, j, after, matchByPath(), pipeline.WithStrictUndo())
+	back := resumeRollback(t, j, after, pipeline.WithPlanChange(), pipeline.WithStrictUndo())
 	require.NoError(t, back.err)
 	assert.Equal(t, 1, noundo10Version(t, back.events))
 

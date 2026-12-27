@@ -132,7 +132,7 @@ type AttemptState struct {
 	Forced bool
 	// InputsChanged are the fields of the inputs that differ from the
 	// attempt before, as JSON pointers, when the attempt accepted a change:
-	// under [WithInputConsumers], [WithInputChange] or [WithNewInputs].
+	// under [WithNewInputs].
 	InputsChanged []string
 	// Data is what the attempt was given with [WithRunData], encoded, if
 	// anything: its own, whatever the attempts around it were given.
@@ -516,20 +516,6 @@ func (s *State) waitingNow(path string) bool {
 	el := s.elements[path]
 
 	return el.Waiting && el.Run == s.Attempts[n-1].Run
-}
-
-// started reports whether the step or gate at path, or any beneath it, has
-// been started by an attempt and not taken back since: by an Undo, or by its
-// group's reset. One that was only recorded as skipped, because its group or
-// the run ended before reaching it, has not.
-func (s *State) started(path string) bool {
-	for p := range s.begun {
-		if p == path || strings.HasPrefix(p, path+"/") {
-			return true
-		}
-	}
-
-	return false
 }
 
 // add replays one more event, which must follow the last one.

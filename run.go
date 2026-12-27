@@ -74,8 +74,8 @@ type Result struct {
 //     with only Observe steps beneath it, or nothing at all, never settles;
 //     failure handlers do not count.
 //   - Elsewhere, an Effect step that an earlier attempt finished has its
-//     Check run again, and its Run if the work is no longer done
-//     ([ResumeVerify]). With no Check, or under [ResumeTrust], it is skipped.
+//     Check run again, and its Run if the work is no longer done. With no
+//     Check, it is skipped.
 //     A skipped step's ErrSkipGroup or ErrSkipRun is applied again, and so
 //     is an ErrSkipRun from inside a settled group.
 //   - Ensure and Observe steps run again whenever their group is entered,
@@ -169,7 +169,7 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, stopAf
 	}
 
 	// A refusal can carry a secret, in a hook's error or a value it names.
-	inputsChanged, err := changedInputsAccepted(prev, plan, in, cfg)
+	inputsChanged, err := changedInputsAccepted(prev, in, cfg)
 	if err != nil {
 		return nil, redact.err(err)
 	}
@@ -211,7 +211,6 @@ func attemptHeld(ctx context.Context, plan *Plan, j *Journal, cfg config, stopAf
 		prior:         prior,
 		changed:       changed,
 		inputsChanged: inputsChanged,
-		trust:         cfg.resume == ResumeTrust,
 		redact:        redact,
 		inputs:        in,
 		stopper:       cfg.stopper,
@@ -250,7 +249,6 @@ type runner struct {
 	// what resume decides from: prev, or nothing for a forced run.
 	prev   *State
 	prior  *State
-	trust  bool
 	forced bool
 	// rollingBack marks a rollback: it undoes steps instead of running them.
 	rollingBack bool

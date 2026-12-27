@@ -165,14 +165,14 @@ func TestRollback_StrictUndoAcceptsARemovedNoUndoStep(t *testing.T) {
 
 	after := mustPlan(t, pipeline.Effect("archive", undoable{c: &c, name: "archive"}))
 
-	back := resumeRollback(t, j, after, matchByPath(), pipeline.WithStrictUndo())
+	back := resumeRollback(t, j, after, pipeline.WithPlanChange(), pipeline.WithStrictUndo())
 	require.NoError(t, back.err)
 	assert.Equal(t, 1, c.get("undo archive"))
 
 	j = pipeline.MemoryJournal()
 	require.NoError(t, resumeOn(t, j, archivePlan(t, &c, pipeline.Effect("restart", ok()))).err)
 
-	back = resumeRollback(t, j, after, matchByPath(), pipeline.WithStrictUndo())
+	back = resumeRollback(t, j, after, pipeline.WithPlanChange(), pipeline.WithStrictUndo())
 
 	var refused *pipeline.NoUndoError
 

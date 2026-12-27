@@ -73,7 +73,7 @@ first row that matches an element decides it:
 | `Observe` step or group with `SkipWhen` | anything                             | Asks the condition. True: `skipped`, `condition`, Done unchanged |
 | Group                                | Done, with more than `Observe` beneath (handlers aside) | `skipped`, `settled`: nothing beneath it runs, not even `Check` |
 | Group                                | anything else                           | Starts, and decides each child                                  |
-| `Effect`                             | Done, and has no `Check`, or `ResumeTrust` is given | `skipped`, `earlier-attempt`                                    |
+| `Effect`                             | Done, and has no `Check`                            | `skipped`, `earlier-attempt`                                    |
 | `Effect`                             | anything else                           | `Check` if it has one, then `Run` if not done                   |
 | `Ensure`, `Observe`                  | anything                                | `Check` if it has one, then `Run`: on every attempt             |
 | Gate                                 | released, and not declined              | `skipped`, `earlier-attempt`                                    |
@@ -90,7 +90,7 @@ The exceptions:
    inside it.
 3. **A group stops being settled** when something in it fails, a rollback
    undoes something in it, a recovery handler resets a group around it, or
-   `WithPlanChange(MatchByPath)` adds an element to it.
+   `WithPlanChange()` adds an element to it.
 4. **`Force`** decides everything as never started. Recorded values stay
    readable, and what ran stays for a rollback to undo.
 5. **An `OrderFrom` group** keeps the order it first started in, until it goes

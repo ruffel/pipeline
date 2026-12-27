@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"maps"
 	"time"
 )
 
@@ -64,38 +63,20 @@ type Clock interface {
 // Option configures [Run] and [Rollback]. A nil Option is ignored.
 type Option func(*config)
 
-// ResumeMode says how a resumed run treats an Effect step that an earlier
-// attempt finished.
-type ResumeMode int
-
-// The resume modes.
-const (
-	// ResumeVerify runs the step's Check again, and its Run if the work is
-	// no longer done. A step with no Check is skipped. It is the default.
-	ResumeVerify ResumeMode = iota
-	// ResumeTrust skips the step without calling Check.
-	ResumeTrust
-)
-
 type config struct {
 	observers []Observer
 	// data is what the attempt was given with WithRunData.
-	data      any
-	clock     Clock
-	resume    ResumeMode
-	force     bool
-	redact    func(string) string
-	inputs    any
-	newInputs bool
-	// inputChange are the hooks that decide whether changed inputs are
-	// accepted, and inputConsumers what WithInputConsumers was given.
-	inputChange    []func(InputChange) error
-	inputConsumers map[string][]string
-	strictUndo     bool
-	planChange     PlanChange
-	stopper        *Stopper
-	controlPoll    time.Duration
-	flushTimeout   time.Duration
+	data         any
+	clock        Clock
+	force        bool
+	redact       func(string) string
+	inputs       any
+	newInputs    bool
+	strictUndo   bool
+	planChange   bool
+	stopper      *Stopper
+	controlPoll  time.Duration
+	flushTimeout time.Duration
 
 	// stopAfter is the path WithStopAfter was given, if it was.
 	stopAfter *string
@@ -179,14 +160,6 @@ func WithRunData(v any) Option {
 	}
 }
 
-// WithResume sets how a resumed run treats Effect steps that an earlier
-// attempt finished. The default is [ResumeVerify].
-func WithResume(mode ResumeMode) Option {
-	return func(c *config) {
-		c.resume = mode
-	}
-}
-
 // Force runs the whole plan again, whatever the journal says: nothing is
 // skipped because an earlier attempt did it, and a journal whose latest attempt
 // passed is accepted. Check still decides whether each Run is needed, so an
@@ -218,81 +191,29 @@ func WithInputs(v any) Option {
 	}
 }
 
-// WithInputConsumers says which steps use which inputs, so that a resume can
-// accept a change to an input that nothing has used yet: the usual fix
-// after a failed run is to correct an address or a flag and run again.
-//
-// It maps a field of the inputs to the paths of the steps and groups that
-// use it. A field is named by its JSON pointer into the encoded inputs, such
-// as "/hosts/2/address". A pointer covers everything beneath it, and ""
-// covers all the inputs.
-//
-// On a resume whose inputs differ from the latest attempt's, each changed
-// field is checked:
-//
-//   - If every consumer that covers it has never started, the change is
-//     accepted. A group has started once anything beneath it has. A step
-//     that a rollback undid, or its group's recovery reset, has not.
-//   - If a consumer has started, whatever its outcome, the attempt is
-//     refused with an [*InputChangeError], which matches [ErrInputsChanged]
-//     and lists each such field, its old and new value, and the consumer.
-//   - If no consumer covers it, it counts as used by every step, and the
-//     change is refused in the same way.
-//
-// An accepted change is recorded with the new attempt, as the pointers that
-// changed: see [AttemptState.InputsChanged]. A consumer that the plan does
-// not have is an error on every attempt, changed inputs or not.
-// [WithNewInputs] accepts any change without asking.
-//
-// A change to a whole container, such as a list that was removed, is also a
-// change to everything beneath it, so the consumers declared beneath it must
-// not have started either.
-func WithInputConsumers(consumers map[string][]string) Option {
-	return func(c *config) {
-		c.inputConsumers = maps.Clone(consumers)
-	}
-}
-
-// WithInputChange sets a function that decides whether a resume may go
-// ahead with inputs that differ from the latest attempt's, for a rule that
-// [WithInputConsumers] can't express. It is called once, before the attempt
-// starts, with what changed and the journal's state. If it returns nil, the
-// change is accepted and recorded with the attempt. If it returns an error,
-// the attempt is refused with an error that matches both it and
-// [ErrInputsChanged].
-//
-// Given more than once, or with WithInputConsumers, every one must accept.
-func WithInputChange(decide func(InputChange) error) Option {
-	return func(c *config) {
-		if decide != nil {
-			c.inputChange = append(c.inputChange, decide)
-		}
-	}
-}
-
 // WithNewInputs lets a resume go ahead with inputs that differ from the
 // latest attempt's, whatever has used them. The new inputs are recorded
-// with the new attempt.
+// with the new attempt, and so are the fields that changed: see
+// [AttemptState.InputsChanged].
+//
+// Work already done under the old inputs is not done again for the new ones.
+// So a tool that lets an operator correct an input decides first whether it
+// is too late to, from [Journal.State]: what the latest attempt was given,
+// with [DecodeInputsOf], and which steps have run, with [State.Element].
+// Nothing can come between that and the attempt, because a journal is held
+// from the time it is opened until it is closed.
 func WithNewInputs() Option {
 	return func(c *config) {
 		c.newInputs = true
 	}
 }
 
-// PlanChange says how an attempt treats a journal whose latest attempt used
-// a plan of a different shape.
-type PlanChange int
-
-// MatchByPath carries each element's record over to the element of the new
-// plan with the same path. See [WithPlanChange].
-const MatchByPath PlanChange = 1
-
 // WithPlanChange lets [Run] and [Rollback] go ahead with a plan whose shape
 // differs from the one the journal's latest attempt used, instead of
 // refusing it with [ErrPlanChanged]. It is for a fixed build of a tool
 // resuming the operation the broken build left unfinished.
 //
-// With [MatchByPath], elements are matched by path, which is their identity:
+// Elements are matched by path, which is their identity:
 //
 //   - An element in both plans keeps its record. If its kind differs, the
 //     attempt is refused with an error that matches ErrPlanChanged and names
@@ -322,9 +243,9 @@ const MatchByPath PlanChange = 1
 // what was added and removed. Later attempts compare with the new plan, so
 // they need no option unless the plan changes again. A journal whose latest
 // attempt passed is still complete: adding a step does not reopen it.
-func WithPlanChange(how PlanChange) Option {
+func WithPlanChange() Option {
 	return func(c *config) {
-		c.planChange = how
+		c.planChange = true
 	}
 }
 

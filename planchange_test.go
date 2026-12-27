@@ -18,8 +18,6 @@ func effect(c *calls, name string, fails *bool) pipeline.StepNode {
 	return pipeline.Effect(name, undoable{c: c, name: name, runFails: fails})
 }
 
-func matchByPath() pipeline.Option { return pipeline.WithPlanChange(pipeline.MatchByPath) }
-
 // A fixed build adds a step and resumes what the broken build left.
 func TestPlanChange_ResumesWithAnAddedStep(t *testing.T) {
 	t.Parallel()
@@ -38,7 +36,7 @@ func TestPlanChange_ResumesWithAnAddedStep(t *testing.T) {
 	require.ErrorIs(t, refused.err, pipeline.ErrPlanChanged)
 	assert.Empty(t, refused.events)
 
-	out := resumeOn(t, j, after, matchByPath())
+	out := resumeOn(t, j, after, pipeline.WithPlanChange())
 	require.NoError(t, out.err)
 	assert.Equal(t, 1, c.get("a"), "a is not run again")
 	assert.Equal(t, 1, c.get("hotfix"))
@@ -90,7 +88,7 @@ func TestPlanChange_ANewStepUnsettlesItsGroup(t *testing.T) {
 	require.Error(t, resumeOn(t, j, before).err)
 
 	fails = false
-	out := resumeOn(t, j, after, matchByPath())
+	out := resumeOn(t, j, after, pipeline.WithPlanChange())
 	require.NoError(t, out.err)
 
 	assert.Equal(t, 1, c.get("repair"), "the new step runs")
@@ -118,7 +116,7 @@ func TestPlanChange_AChangedKindIsRefused(t *testing.T) {
 
 	require.Error(t, resumeOn(t, j, before).err)
 
-	out := resumeOn(t, j, after, matchByPath())
+	out := resumeOn(t, j, after, pipeline.WithPlanChange())
 	require.ErrorIs(t, out.err, pipeline.ErrPlanChanged)
 	require.ErrorContains(t, out.err, "the kind of p/a differs")
 	assert.Empty(t, out.events)
@@ -139,10 +137,10 @@ func TestPlanChange_ARemovedPathMayNotComeBackAsAnotherKind(t *testing.T) {
 	j := pipeline.MemoryJournal()
 
 	require.Error(t, resumeOn(t, j, before).err)
-	require.Error(t, resumeOn(t, j, without, matchByPath()).err)
+	require.Error(t, resumeOn(t, j, without, pipeline.WithPlanChange()).err)
 
 	rekinded := mustPlan(t, effect(&c, "setting", nil), effect(&c, "b", nil))
-	out := resumeOn(t, j, rekinded, matchByPath())
+	out := resumeOn(t, j, rekinded, pipeline.WithPlanChange())
 	require.ErrorIs(t, out.err, pipeline.ErrPlanChanged)
 	require.ErrorContains(t, out.err, "the kind of p/setting differs")
 	assert.Empty(t, out.events)
@@ -151,7 +149,7 @@ func TestPlanChange_ARemovedPathMayNotComeBackAsAnotherKind(t *testing.T) {
 	// With the kind it had, it carries on from its record.
 	fails = false
 
-	require.NoError(t, resumeOn(t, j, before, matchByPath()).err)
+	require.NoError(t, resumeOn(t, j, before, pipeline.WithPlanChange()).err)
 
 	state, err := j.State()
 	require.NoError(t, err)
@@ -178,7 +176,7 @@ func TestPlanChange_RemovedSteps(t *testing.T) {
 
 	require.Error(t, resumeOn(t, j, before).err)
 
-	out := resumeOn(t, j, after, matchByPath())
+	out := resumeOn(t, j, after, pipeline.WithPlanChange())
 	require.Error(t, out.err)
 
 	changed := kinds(out.events, pipeline.EventPlanChanged)
@@ -204,7 +202,7 @@ func TestPlanChange_RemovedSteps(t *testing.T) {
 	assert.Zero(t, c.get("undo a"), "nothing is undone")
 
 	// Putting the step back makes the rollback possible again.
-	back = resumeRollback(t, j, before, matchByPath())
+	back = resumeRollback(t, j, before, pipeline.WithPlanChange())
 	require.NoError(t, back.err)
 	assert.Equal(t, 1, c.get("undo old"))
 	assert.Equal(t, 1, c.get("undo a"))
@@ -227,10 +225,10 @@ func TestPlanChange_RollbackWithAChangedPlan(t *testing.T) {
 	j := pipeline.MemoryJournal()
 	require.NoError(t, resumeOn(t, j, before).err)
 
-	require.ErrorIs(t, resumeRollback(t, j, gone, matchByPath()).err, pipeline.ErrPlanChanged)
-	require.ErrorIs(t, resumeRollback(t, j, after, matchByPath(), pipeline.WithStrictUndo()).err, pipeline.ErrNoUndo)
+	require.ErrorIs(t, resumeRollback(t, j, gone, pipeline.WithPlanChange()).err, pipeline.ErrPlanChanged)
+	require.ErrorIs(t, resumeRollback(t, j, after, pipeline.WithPlanChange(), pipeline.WithStrictUndo()).err, pipeline.ErrNoUndo)
 
-	back := resumeRollback(t, j, after, matchByPath())
+	back := resumeRollback(t, j, after, pipeline.WithPlanChange())
 	require.NoError(t, back.err)
 	assert.Equal(t, 1, c.get("undo a"))
 	assert.Zero(t, c.get("undo new"))
@@ -251,7 +249,7 @@ func TestPlanChange_ARemovedIrreversibleStepStillRefusesRollback(t *testing.T) {
 	j := pipeline.MemoryJournal()
 
 	require.Error(t, resumeOn(t, j, before).err)
-	require.NoError(t, resumeOn(t, j, after, matchByPath()).err)
+	require.NoError(t, resumeOn(t, j, after, pipeline.WithPlanChange()).err)
 
 	state, err := j.State()
 	require.NoError(t, err)
@@ -300,13 +298,13 @@ func TestPlanChange_ACrashAtAnyPointEndsTheSame(t *testing.T) {
 
 		armed, written = true, 0
 
-		_, err = pipeline.Run(t.Context(), after, j, matchByPath())
+		_, err = pipeline.Run(t.Context(), after, j, pipeline.WithPlanChange())
 		if crashAt > 0 && written >= crashAt {
 			require.ErrorIs(t, err, pipelinetest.ErrCrashed)
 
 			armed = false
 
-			_, err = pipeline.Run(t.Context(), after, j, matchByPath())
+			_, err = pipeline.Run(t.Context(), after, j, pipeline.WithPlanChange())
 		}
 
 		require.NoError(t, err)
@@ -363,7 +361,7 @@ func TestPlanChange_InspectAndFollow(t *testing.T) {
 	_, err = pipeline.Run(t.Context(), before, j)
 	require.Error(t, err)
 
-	_, err = pipeline.Run(t.Context(), after, j, matchByPath())
+	_, err = pipeline.Run(t.Context(), after, j, pipeline.WithPlanChange())
 	require.NoError(t, err)
 	require.NoError(t, j.Close())
 

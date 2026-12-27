@@ -51,7 +51,6 @@ attempt that does only what is left:
 | It never started       | `Check`, then `Run` if not done   | `Run`             | Runs                |
 
 An `Ensure` step with a `Check` is checked before each `Run`, like any other.
-`WithResume(ResumeTrust)` skips passed `Effect` steps without calling `Check`.
 
 "Runs again" has one exception of its own: an `Observe` step, or a group of
 nothing but `Observe` steps, with a `SkipWhen` condition. The condition is
@@ -108,7 +107,7 @@ The journal belongs to one operation and one plan:
 - **A changed plan is refused** with `ErrPlanChanged`, if its paths or kinds
   differ. Descriptions, labels, limits, timeouts and retries can change, so a
   rebuilt tool can resume.
-- **`WithPlanChange(MatchByPath)` accepts one**, for a fixed build that adds or
+- **`WithPlanChange()` accepts one**, for a fixed build that adds or
   removes steps. Elements are matched by path. One in both plans keeps its
   record, and a changed kind is still refused. A new one has never started, and
   a group that had settled is entered again for it. A removed one keeps its
@@ -783,31 +782,47 @@ cancel as it stopped.
 
 ## Changing an input
 
-The usual fix after a failed run is to correct one input and run again.
-`WithNewInputs` accepts any change, but work already done under the old
-inputs is not done again for it. A change is safe if nothing has used the
-input yet, and `WithInputConsumers`, given to `Run` beside `WithInputs`, says
-what uses what:
+The usual fix after a failed run is to correct one input and run again. A
+resume given other inputs is refused with an error that matches
+`ErrInputsChanged` and names the fields that differ, as JSON pointers into
+the encoded inputs: `/hosts/1` is the second of `Hosts`, by its `json` tag.
+
+`WithNewInputs` accepts the change, whatever it is, and the attempt records
+which fields changed. Work already done under the old inputs is not done
+again for the new ones, so the change is safe only if nothing has used the
+input yet. The tool knows what uses what, so the tool decides, from the
+journal it holds open:
 
 ```go
-pipeline.WithInputConsumers(map[string][]string{
-	"/hosts/0": {"install/node1"},
-	"/hosts/1": {"install/node2"},
-	"/edition": {"install/activate"},
-})
+// resumeOptions returns the options for an attempt with in, or an error if
+// the journal's steps have already used an input that in changes.
+func resumeOptions(j *pipeline.Journal, in inputs) ([]pipeline.Option, error) {
+	st, err := j.State()
+	if err != nil {
+		return nil, err
+	}
+
+	unchanged := []pipeline.Option{pipeline.WithInputs(in)}
+
+	was, found, err := pipeline.DecodeInputsOf[inputs](st)
+	if err != nil || !found {
+		return unchanged, err
+	}
+
+	if in.Edition == was.Edition || !slices.Equal(in.Hosts, was.Hosts) {
+		return unchanged, nil // Run refuses a change of hosts, and names them.
+	}
+
+	if st.Element("install/activate").RunCalled {
+		return nil, fmt.Errorf("%s has been activated already: roll back to change it", was.Edition)
+	}
+
+	return []pipeline.Option{pipeline.WithInputs(in), pipeline.WithNewInputs()}, nil
+}
 ```
 
-A field is named by its JSON pointer into the encoded inputs: `/hosts/1` is
-the second of `Hosts`, by its `json` tag, and the step built from it is
-`install/node2`. A pointer covers everything beneath it, so `/hosts` would
-cover every host. On resume, a changed field is accepted if none of its
-consumers has started, and the attempt records which fields changed. If a
-consumer has started, or the field has no consumer declared, `Run` returns
-an `*InputChangeError`, which matches `ErrInputsChanged` and lists each
-field, its old and new value, and the step that used it. A group counts as
-started once anything in it has. For a rule that isn't a list of paths,
-`WithInputChange` takes a function that is given the change and the
-journal's state.
+Nothing can be written between the check and the attempt: `OpenJournal`'s
+lock keeps every other writer out until the journal is closed.
 
 A `Secret` is not compared, so a resume can be given a new password.
 
@@ -842,35 +857,32 @@ type contracts struct {
 
 - **A build with other contracts is refused** before any `Check`, `Run` or
   `Undo` is called and before anything is written, whether it calls `Run`,
-  `Run` with `Force`, or `Rollback`. The error is `ErrInputsChanged`. If the
-  plan's shape differs as well, the shape is asked about first: the error is
-  `ErrPlanChanged`, and the function below is not called, until
+  `Run` with `Force`, or `Rollback`. The error is `ErrInputsChanged`, and
+  names each contract that differs. If the plan's shape differs as well, the
+  shape is asked about first: the error is `ErrPlanChanged` until
   `WithPlanChange` accepts the shape.
-- **A transition the tool supports is its own to approve**, in a
-  `WithInputChange` function. It is given the old and new inputs, the fields
-  that differ and the journal's state, and its error comes back from `Run`.
-  The attempt's `run.started` then records the new contracts, the name of the
-  migration and the fields that changed, before any step starts. The old ones
-  stay in the attempt before it.
+- **A transition the tool supports is its own to approve.** Before it calls
+  `Run`, it compares the contracts the journal has, from `Journal.State()`
+  and `DecodeInputsOf[T]`, with its own, as in
+  [Changing an input](#changing-an-input), and gives `WithNewInputs` only for
+  a transition it knows. The attempt's `run.started` then records the new
+  contracts, the name of the migration and the fields that changed, before
+  any step starts. The old ones stay in the attempt before it.
 - **A journal with no contracts is refused in the same way**, until the tool
   approves that one: nothing makes a matching identifier up.
 - **It works both ways.** A build from before the tool had contracts brings
   none, and is refused a journal that has them. `WithNewInputs` is the way
-  round all of this, so a tool that relies on it never gives that option to a
-  resume.
+  round all of this, so a tool that relies on it gives that option only to a
+  change it has looked at.
 - **The approval does not outrank the journal.** A rollback past an
   irreversible step, a step with no `Undo` and no `NoUndo` under
-  `WithStrictUndo` and a changed kind are refused whatever the function says.
+  `WithStrictUndo` and a changed kind are refused whatever the tool gives.
 
-The function is asked only when the inputs differ. A check to make on every
-attempt is made by the tool, before it calls `Run`, from the journal it holds
-open: `Journal.State()` is the journal as it stands, and `OpenJournal`'s lock
-keeps every other writer out until the journal is closed. One worth making
-under `WithPlanChange`: a step added to a group that had finished makes a
-resume enter that group again, where its `Ensure` steps run and its `Check`s
-are called. By the time `WithInputChange` is asked, the state it is given
-already has the group as unfinished, so only the tool's own look at
-`Journal.State()` shows that it had finished.
+The tool can check anything else the same way, on every attempt. One worth
+making under `WithPlanChange`: a step added to a group that had finished
+makes a resume enter that group again, where its `Ensure` steps run and its
+`Check`s are called. `Journal.State()`, read before the attempt, shows that
+the group had finished.
 
 ## A status command
 

@@ -418,11 +418,11 @@ func TestRollback_ARemovedPathComingBackDoesNotForgetAnIrreversibleStep(t *testi
 
 	j := pipeline.MemoryJournal()
 	require.Error(t, resumeOn(t, j, marked).err)
-	require.Error(t, resumeOn(t, j, without, matchByPath()).err)
+	require.Error(t, resumeOn(t, j, without, pipeline.WithPlanChange()).err)
 	refusesAt(t, &c, j, without)
 
-	refusesAt(t, &c, j, unmarked, matchByPath())
-	require.Error(t, resumeOn(t, j, unmarked, matchByPath()).err)
+	refusesAt(t, &c, j, unmarked, pipeline.WithPlanChange())
+	require.Error(t, resumeOn(t, j, unmarked, pipeline.WithPlanChange()).err)
 	refusesAt(t, &c, j, unmarked)
 
 	state, err := j.State()
@@ -447,7 +447,7 @@ func TestRollback_ARemovedStepThatLostItsMarkerFirstIsNotForgotten(t *testing.T)
 	j := pipeline.MemoryJournal()
 	require.Error(t, resumeOn(t, j, marked).err)
 	require.Error(t, resumeOn(t, j, unmarked).err)
-	require.Error(t, resumeOn(t, j, without, matchByPath()).err)
+	require.Error(t, resumeOn(t, j, without, pipeline.WithPlanChange()).err)
 
 	state, err := j.State()
 	require.NoError(t, err)

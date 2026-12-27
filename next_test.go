@@ -140,13 +140,13 @@ func TestNext_RemovedWithItsUndo(t *testing.T) {
 		pipeline.Next{Situation: pipeline.SituationResume, Rollback: pipeline.RollbackUndoes},
 		"next: run resumes it, or rollback undoes it")
 
-	_, err = pipeline.Run(context.Background(), after, j, pipeline.WithPlanChange(pipeline.MatchByPath))
+	_, err = pipeline.Run(context.Background(), after, j, pipeline.WithPlanChange())
 	require.NoError(t, err)
 
 	next10Check(t, next10State(t, j),
 		pipeline.Next{Situation: pipeline.SituationFinished, Rollback: pipeline.RollbackRemoved, Removed: []string{"p/b", "p/c"}},
 		"next: nothing to do; rollback is refused: p/b, p/c ran and were removed from the plan, with their Undo")
-	next10Rollback(t, after, j, pipeline.RollbackRemoved, pipeline.WithPlanChange(pipeline.MatchByPath))
+	next10Rollback(t, after, j, pipeline.RollbackRemoved, pipeline.WithPlanChange())
 }
 
 // A run that failed, was stopped or cancelled, or whose runner died, is

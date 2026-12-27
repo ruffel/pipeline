@@ -4,12 +4,10 @@ package pipeline_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/ruffel/pipeline"
@@ -67,14 +65,14 @@ func v2(migration string) toolInputs {
 	return in
 }
 
-// contractError is the tool's own refusal. It names what differs.
+// contractError is the tool's own refusal. It says what differs.
 type contractError struct {
-	Intent  string
-	Changed []string
+	Intent   string
+	From, To contracts
 }
 
 func (e *contractError) Error() string {
-	return fmt.Sprintf("%s refused: this build can't carry on from the journal's %s", e.Intent, strings.Join(e.Changed, ", "))
+	return fmt.Sprintf("%s refused: this build, %v, can't carry on from the journal's %v", e.Intent, e.To, e.From)
 }
 
 // transition is one change of contracts that the tool supports, and the
@@ -83,35 +81,39 @@ type transition struct {
 	from, to contracts
 }
 
-// supporting returns the tool's validator: it lets an attempt carry on from
-// other contracts only by a transition it knows, recorded under its name.
-// intent is what the tool is about to do, which only the tool knows.
-func supporting(intent string, known ...transition) pipeline.Option {
-	return pipeline.WithInputChange(func(c pipeline.InputChange) error {
-		var was, now toolInputs
+// carryOn is what the tool asks before every attempt, of the journal it
+// holds open: may this build, with these inputs, carry on from it? It returns
+// the options to do so with, or the tool's own refusal. It accepts other
+// contracts only by a transition it knows, recorded under its name. intent is
+// what the tool is about to do.
+func carryOn(t *testing.T, j *pipeline.Journal, intent string, now toolInputs, known ...transition) ([]pipeline.Option, error) {
+	t.Helper()
 
-		if err := json.Unmarshal(c.New, &now); err != nil {
-			return err
-		}
+	state, err := j.State()
+	require.NoError(t, err)
 
+	was, found, err := pipeline.DecodeInputsOf[toolInputs](state)
+	require.NoError(t, err)
+
+	if !found {
 		// A journal from before the tool recorded any inputs has none, and
 		// so no target to have changed.
 		was.Target = now.Target
+	}
 
-		if len(c.Old) > 0 {
-			if err := json.Unmarshal(c.Old, &was); err != nil {
-				return err
-			}
+	opts := []pipeline.Option{pipeline.WithInputs(now)}
+
+	if found && reflect.DeepEqual(was, now) {
+		return opts, nil
+	}
+
+	for _, t := range known {
+		if reflect.DeepEqual(was.Contracts, t.from) && reflect.DeepEqual(now.Contracts, t.to) && was.Target == now.Target {
+			return append(opts, pipeline.WithNewInputs()), nil
 		}
+	}
 
-		for _, t := range known {
-			if reflect.DeepEqual(was.Contracts, t.from) && reflect.DeepEqual(now.Contracts, t.to) && was.Target == now.Target {
-				return nil
-			}
-		}
-
-		return &contractError{Intent: intent, Changed: c.Changed}
-	})
+	return nil, &contractError{Intent: intent, From: was.Contracts, To: now.Contracts}
 }
 
 // probe counts every call a run or a rollback can make into a step.
@@ -236,16 +238,16 @@ func TestContracts_AChangedContractIsRefusedBeforeAnythingIsCalled(t *testing.T)
 			require.ErrorIs(t, out.err, pipeline.ErrInputsChanged)
 			assert.Nil(t, out.res)
 
-			// With the tool's validator, the refusal is the tool's, and says
-			// which contract: a step's is named by its path.
-			out = attempt(t, j, plan, pipeline.WithInputs(v2("")), supporting(intent))
+			require.ErrorContains(t, out.err, "/contracts/steps/p~1node1~1install", "it says which contract, by path")
+
+			// A tool that asks first says so in its own words.
+			_, err = carryOn(t, j, intent, v2(""))
 
 			var refused *contractError
 
-			require.ErrorAs(t, out.err, &refused)
-			require.ErrorIs(t, out.err, pipeline.ErrInputsChanged)
+			require.ErrorAs(t, err, &refused)
 			assert.Equal(t, intent, refused.Intent)
-			assert.Equal(t, []string{"/contracts/steps/p~1node1~1install"}, refused.Changed)
+			assert.Equal(t, v1().Contracts, refused.From)
 
 			assert.Equal(t, called, c.total(), "no Check, Run or Undo is called")
 			assert.Equal(t, before, fileBytes(t, path), "the journal is as it was")
@@ -272,10 +274,13 @@ func TestContracts_ASupportedTransitionIsRecordedBeforeAnythingIsCalled(t *testi
 
 	// The migration is part of what is approved: the same contracts without
 	// its name are not the transition the tool knows.
-	out := resumeOn(t, j, nodePlan(t, &c, &fails), pipeline.WithInputs(v2("")), supporting("run", known))
-	require.ErrorIs(t, out.err, pipeline.ErrInputsChanged)
+	_, err := carryOn(t, j, "run", v2(""), known)
+	require.Error(t, err)
 
-	out = resumeOn(t, j, nodePlan(t, &c, &fails), pipeline.WithInputs(to), supporting("run", known))
+	opts, err := carryOn(t, j, "run", to, known)
+	require.NoError(t, err)
+
+	out := resumeOn(t, j, nodePlan(t, &c, &fails), opts...)
 	require.NoError(t, out.err)
 
 	started := out.events[0]
@@ -323,16 +328,19 @@ func TestContracts_AJournalWithoutThemIsRefusedUntilTheToolApprovesIt(t *testing
 			plan := nodePlan(t, &c, &fails)
 
 			require.ErrorIs(t, resumeOn(t, j, plan, pipeline.WithInputs(v1())).err, pipeline.ErrInputsChanged)
-			require.ErrorIs(t, resumeOn(t, j, plan, pipeline.WithInputs(v1()), supporting("run")).err,
-				pipeline.ErrInputsChanged)
+
+			_, err := carryOn(t, j, "run", v1())
+			require.Error(t, err)
 			assert.Equal(t, before, fileBytes(t, path))
 
 			// The tool adopts a journal it has looked at, under a name.
 			adopted := v1()
 			adopted.Contracts.Migration = "adopt-legacy"
 
-			out := resumeOn(t, j, plan, pipeline.WithInputs(adopted),
-				supporting("run", transition{from: contracts{}, to: adopted.Contracts}))
+			opts, err := carryOn(t, j, "run", adopted, transition{from: contracts{}, to: adopted.Contracts})
+			require.NoError(t, err)
+
+			out := resumeOn(t, j, plan, opts...)
 			require.NoError(t, out.err)
 			assert.Contains(t, string(out.events[0].Inputs), `"migration":"adopt-legacy"`)
 		})
@@ -341,8 +349,8 @@ func TestContracts_AJournalWithoutThemIsRefusedUntilTheToolApprovesIt(t *testing
 
 // It works the other way too: a build from before the tool had contracts
 // brings none, and is refused a journal that has them. What gets it through
-// is WithNewInputs, which accepts any change: a tool that needs this must
-// not give that option to a resume.
+// is WithNewInputs, which accepts any change: a tool that needs this gives
+// that option only to a change it has looked at.
 func TestContracts_AnOlderBuildIsRefusedAJournalThatHasThem(t *testing.T) {
 	t.Parallel()
 
@@ -376,33 +384,24 @@ func TestContracts_ApprovalDoesNotOverrideTheJournalsOwnRefusals(t *testing.T) {
 		next         func(string, pipeline.Step) pipeline.StepNode
 		opts         []pipeline.Option
 		want         error
-		asked        int
 	}{
 		"an irreversible step": {
 			irreversible: true, attempt: resumeRollback, next: pipeline.Effect,
-			want: pipeline.ErrIrreversible, asked: 1,
+			want: pipeline.ErrIrreversible,
 		},
 		"a step with no Undo": {
 			attempt: resumeRollback, next: pipeline.Effect, opts: []pipeline.Option{pipeline.WithStrictUndo()},
-			want: pipeline.ErrNoUndo, asked: 1,
+			want: pipeline.ErrNoUndo,
 		},
-		// A changed kind is refused before the tool is asked at all.
 		"a changed kind": {
-			attempt: resumeOn, next: pipeline.Ensure, opts: []pipeline.Option{matchByPath()},
-			want: pipeline.ErrPlanChanged, asked: 0,
+			attempt: resumeOn, next: pipeline.Ensure, opts: []pipeline.Option{pipeline.WithPlanChange()},
+			want: pipeline.ErrPlanChanged,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			var c calls
-
-			asked := 0
-			approves := pipeline.WithInputChange(func(pipeline.InputChange) error {
-				asked++
-
-				return nil
-			})
 
 			fails := true
 			plan := func(kind func(string, pipeline.Step) pipeline.StepNode) *pipeline.Plan {
@@ -430,11 +429,10 @@ func TestContracts_ApprovalDoesNotOverrideTheJournalsOwnRefusals(t *testing.T) {
 
 			before, called := fileBytes(t, path), c.total()
 
-			opts := append([]pipeline.Option{pipeline.WithInputs(v2("install-1-to-2")), approves}, tc.opts...)
+			opts := append([]pipeline.Option{pipeline.WithInputs(v2("install-1-to-2")), pipeline.WithNewInputs()}, tc.opts...)
 
 			out := tc.attempt(t, j, plan(tc.next), opts...)
 			require.ErrorIs(t, out.err, tc.want)
-			assert.Equal(t, tc.asked, asked)
 			assert.Equal(t, called, c.total(), "nothing is called")
 			assert.Equal(t, before, fileBytes(t, path), "and nothing is written")
 		})
@@ -468,26 +466,17 @@ func TestContracts_ShapeAndContractAreDecidedSeparately(t *testing.T) {
 	next := v1()
 	next.Contracts.Operation = "upgrade/2"
 
-	// The shape is asked about first. Until WithPlanChange accepts it, the
-	// refusal is about the shape, and the validator is never asked.
-	asked := false
-	validator := pipeline.WithInputChange(func(pipeline.InputChange) error {
-		asked = true
-
-		return nil
-	})
-
-	out := resumeOn(t, j, reordered, pipeline.WithInputs(next), validator)
+	// The shape is asked about first: accepting the inputs does not accept it.
+	out := resumeOn(t, j, reordered, pipeline.WithInputs(next), pipeline.WithNewInputs())
 	require.ErrorIs(t, out.err, pipeline.ErrPlanChanged)
 	require.NotErrorIs(t, out.err, pipeline.ErrInputsChanged)
-	assert.False(t, asked)
 
-	out = resumeOn(t, j, reordered, pipeline.WithInputs(next), matchByPath())
+	out = resumeOn(t, j, reordered, pipeline.WithInputs(next), pipeline.WithPlanChange())
 	require.ErrorIs(t, out.err, pipeline.ErrInputsChanged)
 	assert.Equal(t, before, fileBytes(t, path))
 
 	// With the contract it had, the shape alone is WithPlanChange's to allow.
-	require.NoError(t, resumeOn(t, j, reordered, pipeline.WithInputs(v1()), matchByPath()).err)
+	require.NoError(t, resumeOn(t, j, reordered, pipeline.WithInputs(v1()), pipeline.WithPlanChange()).err)
 }
 
 // within returns what a group has in it: its children, and its failure
@@ -540,9 +529,8 @@ func addedToSettled(prior *pipeline.State, next pipeline.NodeSpec) []string {
 	return added
 }
 
-// The validator is asked only when the inputs differ. A check that must be
-// made on every attempt is the tool's to make before it calls Run, from the
-// journal it holds open: OpenJournal's lock keeps every other writer out, so
+// A check that must be made on every attempt is the tool's to make before it
+// calls Run, from the journal it holds open: OpenJournal's lock keeps every other writer out, so
 // nothing is written between the check and the attempt.
 //
 // The example is a step added to a group that had finished. WithPlanChange
@@ -584,27 +572,8 @@ func TestContracts_ACheckOnEveryAttemptIsMadeFromTheOpenJournal(t *testing.T) {
 	assert.Equal(t, called, c.total())
 	assert.Equal(t, before, fileBytes(t, path))
 
-	// The validator can't make this check: by the time it is asked, the
-	// state it is given has the change of plan applied, and the group is
-	// no longer done.
-	var seen *pipeline.State
-
-	next := v1()
-	next.Contracts.Operation = "upgrade/2"
-
-	out := resumeOn(t, j, hotfix, pipeline.WithInputs(next), matchByPath(),
-		pipeline.WithInputChange(func(change pipeline.InputChange) error {
-			seen = change.State
-
-			return errors.New("not this time")
-		}))
-	require.ErrorIs(t, out.err, pipeline.ErrInputsChanged)
-	require.NotNil(t, seen)
-	assert.False(t, seen.Element("p/node1").Done)
-	assert.Equal(t, before, fileBytes(t, path))
-
 	// Left to itself, the library enters the group again for the new step.
-	require.NoError(t, resumeOn(t, j, hotfix, pipeline.WithInputs(v1()), matchByPath()).err)
+	require.NoError(t, resumeOn(t, j, hotfix, pipeline.WithInputs(v1()), pipeline.WithPlanChange()).err)
 	assert.Equal(t, 1, c.get("run repair"))
 	assert.Equal(t, 2, c.get("check install"), "a step of the group with a Check has it called again")
 	assert.Equal(t, 2, c.get("run install"), "and its Run, if the Check doesn't find the work done")

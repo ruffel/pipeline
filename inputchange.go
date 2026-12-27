@@ -4,159 +4,20 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
 )
 
-// InputChange is a change of inputs on resume: what the journal's latest
-// attempt was given with [WithInputs], and what this one was.
-type InputChange struct {
-	// Old and New are the encoded inputs, without their secrets.
-	Old, New json.RawMessage
-	// Changed are the fields that differ, each named by its JSON pointer
-	// into the encoded inputs, such as "/hosts/2/address", in sorted order.
-	// A pointer names the deepest value that differs: a field of an object,
-	// or an element of an array. A field that is null, empty or left out is
-	// the same field, as it is to [ErrInputsChanged], and a [Secret] never
-	// differs.
-	Changed []string
-	// State is the journal, replayed: what has started, and what was
-	// recorded. Under [WithPlanChange] it already has the change of plan
-	// applied: what the new plan removes is in [State.Removed], and a group
-	// that the new plan adds a step to is no longer done. [Journal.State],
-	// read before the attempt, is the journal as it stood.
-	State *State
-}
-
-// InputFieldChange is one changed field of the inputs that a resume could
-// not accept.
-type InputFieldChange struct {
-	// Pointer is the field's JSON pointer into the encoded inputs.
-	Pointer string
-	// Old and New are its values, encoded. One that was not there is nil.
-	Old, New json.RawMessage
-	// Consumer is the path of a step or group that uses the field and has
-	// already started. It is empty when the field has no consumer declared,
-	// and so counts as used by every step.
-	Consumer string
-}
-
-// InputChangeError is why a resume under [WithInputConsumers] refused its
-// inputs: each changed field that something has already used. It matches
-// [ErrInputsChanged].
-type InputChangeError struct {
-	Fields []InputFieldChange
-}
-
-// Error implements error.
-func (e *InputChangeError) Error() string {
-	parts := make([]string, 0, len(e.Fields))
-
-	for _, f := range e.Fields {
-		by := "no consumer is declared for it"
-		if f.Consumer != "" {
-			by = f.Consumer + " has already used it"
-		}
-
-		parts = append(parts, fmt.Sprintf("%s changed from %s to %s, and %s",
-			shownPointer(f.Pointer), shownValue(f.Old), shownValue(f.New), by))
+// inputsChangedError is a refusal of inputs that differ from the latest
+// attempt's. It names the fields, not their values, which are the tool's to
+// show or not.
+func inputsChangedError(changed []string) error {
+	if len(changed) == 0 || changed[0] == "" {
+		return ErrInputsChanged
 	}
 
-	return ErrInputsChanged.Error() + ": " + strings.Join(parts, "; ")
-}
-
-// Unwrap returns [ErrInputsChanged].
-func (e *InputChangeError) Unwrap() error {
-	return ErrInputsChanged
-}
-
-func shownPointer(p string) string {
-	if p == "" {
-		return "the inputs"
-	}
-
-	return p
-}
-
-func shownValue(v json.RawMessage) string {
-	if v == nil {
-		return "nothing"
-	}
-
-	return string(v)
-}
-
-// checkConsumers reports the first consumer that plan does not have. It is
-// checked on every attempt, whether or not the inputs have changed, so a
-// mistyped path is found before the run that needs it.
-func checkConsumers(plan *Plan, consumers map[string][]string) error {
-	known := map[string]bool{}
-
-	plan.root.walk(func(n *node) { known[n.path] = true })
-
-	for _, pointer := range slices.Sorted(maps.Keys(consumers)) {
-		for _, path := range consumers[pointer] {
-			if !known[path] {
-				return fmt.Errorf("pipeline: input consumer %s, of %s, is not in the plan", path, shownPointer(pointer))
-			}
-		}
-	}
-
-	return nil
-}
-
-// consumersHook is the rule of WithInputConsumers, as a WithInputChange hook.
-func consumersHook(consumers map[string][]string) func(InputChange) error {
-	return func(c InputChange) error {
-		var refused []InputFieldChange
-
-		for _, pointer := range c.Changed {
-			used, declared := usedBy(c.State, consumers, pointer)
-			if declared && used == "" {
-				continue
-			}
-
-			refused = append(refused, InputFieldChange{
-				Pointer: pointer, Old: valueAt(c.Old, pointer), New: valueAt(c.New, pointer), Consumer: used,
-			})
-		}
-
-		if len(refused) > 0 {
-			return &InputChangeError{Fields: refused}
-		}
-
-		return nil
-	}
-}
-
-// usedBy returns the first consumer of the field at pointer that has
-// started, and whether the field has any consumer declared: under its own
-// pointer, or under one that covers it.
-//
-// A change to a whole container, such as a list that was removed, changes
-// every field beneath it too. So the consumers declared beneath pointer are
-// asked as well, though they do not make the field itself declared.
-func usedBy(s *State, consumers map[string][]string, pointer string) (string, bool) {
-	declared, used := false, ""
-
-	for _, key := range slices.Sorted(maps.Keys(consumers)) {
-		covers := key == "" || key == pointer || strings.HasPrefix(pointer, key+"/")
-		beneath := pointer == "" || strings.HasPrefix(key, pointer+"/")
-
-		if !covers && !beneath {
-			continue
-		}
-
-		declared = declared || covers
-
-		if i := slices.IndexFunc(consumers[key], s.started); i >= 0 && used == "" {
-			used = consumers[key][i]
-		}
-	}
-
-	return used, declared
+	return fmt.Errorf("%w: %s", ErrInputsChanged, strings.Join(changed, ", "))
 }
 
 // changedInputs returns the JSON pointers of the fields that differ between
@@ -255,53 +116,4 @@ func diffInputs(at string, was, now any, changed *[]string) {
 // escapePointer escapes an object key for a JSON pointer (RFC 6901).
 func escapePointer(key string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
-}
-
-// valueAt returns the value at pointer in encoded, or nil if there is none.
-func valueAt(encoded json.RawMessage, pointer string) json.RawMessage {
-	if len(encoded) == 0 {
-		return nil
-	}
-
-	// Numbers stay as they were written: a float64 would round a large one.
-	dec := json.NewDecoder(bytes.NewReader(encoded))
-	dec.UseNumber()
-
-	var v any
-
-	if dec.Decode(&v) != nil {
-		return nil
-	}
-
-	if pointer != "" {
-		for token := range strings.SplitSeq(pointer[1:], "/") {
-			token = strings.ReplaceAll(strings.ReplaceAll(token, "~1", "/"), "~0", "~")
-
-			switch x := v.(type) {
-			case map[string]any:
-				inner, ok := x[token]
-				if !ok {
-					return nil
-				}
-
-				v = inner
-			case []any:
-				i, err := strconv.Atoi(token)
-				if err != nil || i < 0 || i >= len(x) {
-					return nil
-				}
-
-				v = x[i]
-			default:
-				return nil
-			}
-		}
-	}
-
-	out, err := json.Marshal(v)
-	if err != nil {
-		return nil
-	}
-
-	return out
 }
