@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
-	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -70,7 +69,7 @@ func TestObserver_TargetsNamedBeforeTheirResults(t *testing.T) {
 	_, err = pipeline.Run(t.Context(), plan, pipeline.MemoryJournal(), catchupOpts(&buf)...)
 	require.Error(t, err)
 
-	pipelinetest.Golden(t, "targets-named", buf.Bytes())
+	golden(t, "targets-named", buf.Bytes())
 
 	// A viewer that replays the journal draws the same.
 	j := pipeline.MemoryJournal()

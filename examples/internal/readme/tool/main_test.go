@@ -56,6 +56,29 @@ func TestFile_SurvivesACrash(t *testing.T) {
 	})
 }
 
+// golden compares got with testdata/<name>.golden, which a run of the tests
+// with UPDATE_GOLDEN=1 writes.
+func golden(t *testing.T, name string, got []byte) {
+	t.Helper()
+
+	path := filepath.Join("testdata", name+".golden")
+
+	if os.Getenv("UPDATE_GOLDEN") != "" {
+		if err := os.WriteFile(path, got, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want, err := os.ReadFile(path) //nolint:gosec // A file in this package's own testdata.
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Equal(want, got) {
+		t.Errorf("%s differs from what the test got:\n%s", path, got)
+	}
+}
+
 func TestPublish_ShowsARecordedJournal(t *testing.T) {
 	t.Parallel()
 
@@ -67,7 +90,7 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 		pipelinetest.Play(t, attempt, plain.New(&view))
 	}
 
-	pipelinetest.Golden(t, "view", view.Bytes())
+	golden(t, "view", view.Bytes())
 
 	// What the status command says of the journal.
 	st, err := pipeline.Replay(events)
@@ -75,5 +98,5 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pipelinetest.Golden(t, "status", []byte(cli.DescribeState(st)))
+	golden(t, "status", []byte(cli.DescribeState(st)))
 }

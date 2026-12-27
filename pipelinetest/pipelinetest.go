@@ -80,30 +80,24 @@
 // and a step's own waits take no real time. [Trace] renders a journal's
 // lifecycle events as short lines, for asserting the order a run took.
 //
-// # Golden files
+// # Recorded journals
 //
 // An observer or a status view is tested against journals recorded from
 // real runs, checked in under testdata. [ReadJournal] reads one,
-// [pipeline.SplitAttempts] splits its events by attempt, [Play] gives them to
-// an observer as a run would, and [Golden] compares the text with
-// testdata/<name>.golden:
+// [pipeline.SplitAttempts] splits its events by attempt, and [Play] gives
+// them to an observer as a run would. The text is the same each time, so a
+// test can compare it with a file:
 //
 //	events := pipelinetest.ReadJournal(t, "testdata/deploy.jsonl")
 //
 //	var out bytes.Buffer
 //	for _, attempt := range pipeline.SplitAttempts(events) {
-//		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&out))
+//		pipelinetest.Play(t, attempt, plain.New(&out))
 //	}
-//	pipelinetest.Golden(t, "deploy-plain", out.Bytes())
 //
-//	st, err := pipeline.Replay(events)
+//	want, err := os.ReadFile("testdata/deploy.golden")
 //	require.NoError(t, err)
-//	pipelinetest.Golden(t, "deploy-state", []byte(pipeline.DescribeState(st)))
-//
-// A golden file that differs fails the test with a line diff. Run the tests
-// with PIPELINETEST_UPDATE=1, [UpdateEnv], to write what they got instead:
-//
-//	PIPELINETEST_UPDATE=1 go test ./...
+//	assert.Equal(t, string(want), out.String())
 //
 // Reading a journal takes no lock, so these work on every platform; only
 // recording one to a file needs a platform with file journals.

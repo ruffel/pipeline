@@ -64,7 +64,7 @@ func deployPlan(t *testing.T, clock *pipelinetest.FakeClock) *pipeline.Plan {
 // A run recorded to a file journal replays to what its observer printed
 // live, and to the goldens the checked-in recording of the same plan gives:
 // what testdata/deploy.jsonl holds is what this plan records.
-func TestGolden_ARecordedRunReplaysAsItRan(t *testing.T) {
+func TestPlay_ARecordedRunReplaysAsItRan(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "deploy.jsonl")
@@ -91,9 +91,9 @@ func TestGolden_ARecordedRunReplaysAsItRan(t *testing.T) {
 	}
 
 	assert.Equal(t, live.String(), replayed.String())
-	pipelinetest.Golden(t, "deploy-plain", replayed.Bytes())
+	golden(t, "deploy-plain", replayed.Bytes())
 
 	st, err := pipeline.Replay(events)
 	require.NoError(t, err)
-	pipelinetest.Golden(t, "deploy-state", []byte(cli.DescribeState(st)))
+	golden(t, "deploy-state", []byte(cli.DescribeState(st)))
 }

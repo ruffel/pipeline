@@ -1331,10 +1331,6 @@ copied from a run or written by a test, and hold the text to a golden file:
   `AsyncObserver` to catch up. The journal holds the events a run's
   observers were given, so an observer shows what it showed live. A panic in
   an observer fails the test rather than being recovered.
-- **`pipelinetest.Golden(t, name, got)`** compares `got` with
-  `testdata/<name>.golden`, byte for byte, and fails the test with a line
-  diff, `-want +got`, if they differ or the file is missing. The name may
-  have slashes, but may not leave `testdata`.
 
 Here a run of the README's publish tool and its rollback are held to what
 the plain view showed and what its `status` command says:
@@ -1351,7 +1347,7 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 		pipelinetest.Play(t, attempt, plain.New(&view))
 	}
 
-	pipelinetest.Golden(t, "view", view.Bytes())
+	golden(t, "view", view.Bytes())
 
 	// What the status command says of the journal.
 	st, err := pipeline.Replay(events)
@@ -1359,28 +1355,17 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pipelinetest.Golden(t, "status", []byte(cli.DescribeState(st)))
+	golden(t, "status", []byte(cli.DescribeState(st)))
 }
 ```
 
 The test is in
 [examples/internal/readme/tool](../examples/internal/readme/tool/main_test.go).
 
-With `PIPELINETEST_UPDATE` set to a true value, `Golden` writes what the test
-got instead, making the directories it needs, and leaves a file that already
-holds it untouched:
-
-```sh
-PIPELINETEST_UPDATE=1 go test ./...
-```
-
-It is an environment variable rather than a flag. A flag registered by a
-library is defined in every test binary that imports it, and fails one that
-defines its own `-update`; `go test ./...` with a flag fails in the packages
-that don't define it, and an environment variable reaches them all. `go test`
-caches results by the variables a test reads, so a cached pass is not reused
-when it changes. A value that is not a boolean fails the test rather than
-being taken as no.
+`golden` is the test's own: it compares the text with
+`testdata/<name>.golden`, and writes that file instead when the environment
+variable `UPDATE_GOLDEN` is set. A flag would do as well in one package, but
+`go test ./...` with a flag fails in the packages that don't define it.
 
 Golden files and journals are compared byte for byte. Keep a checkout on
 Windows from changing their line ends with a `.gitattributes` beside them:

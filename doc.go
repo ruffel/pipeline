@@ -134,6 +134,6 @@
 //
 // The pipelinetest package runs one step, or its Undo, on its own; checks
 // that a step survives a crash at any point; simulates a crash anywhere in a
-// run; controls the run's clock; and compares what an observer or
-// [DescribeState] makes of a recorded journal with a golden file.
+// run; controls the run's clock; and plays a recorded journal to an observer,
+// for a test of what it shows.
 package pipeline
