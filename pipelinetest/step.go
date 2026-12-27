@@ -351,7 +351,9 @@ func (t *tree) elements() []pipeline.Element {
 		case c.step != nil:
 			out = append(out, *c.step)
 		case c.values != nil:
-			out = append(out, pipeline.Effect(c.name, record(c.values)))
+			// Marked, so that a rollback of the step under test isn't refused
+			// for it.
+			out = append(out, pipeline.Effect(c.name, record(c.values)).NoUndo("it stands in for the real step"))
 		default:
 			out = append(out, pipeline.Group(c.name, c.elements()...))
 		}

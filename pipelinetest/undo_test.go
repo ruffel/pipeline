@@ -296,3 +296,23 @@ func TestRunUndo_AnUndoThatReturnsPastItsTimeoutTimesOut(t *testing.T) {
 	assert.Equal(t, []string{"undo.finished test/drain failed"},
 		pipelinetest.Trace(r.Events(), pipeline.EventUndoFinished))
 }
+
+// The steps that stand in for those that recorded what an Undo reads have
+// nothing to undo, and don't have the rollback refused.
+func TestRunUndo_WithAGivenRecord(t *testing.T) {
+	t.Parallel()
+
+	opts := []pipelinetest.StepOption{
+		pipelinetest.Under("upgrade"), pipelinetest.Given("upgrade/pick", "name", "app"), pipelinetest.Ran("upgrade/other"),
+	}
+
+	b := newBox(t)
+
+	r := pipelinetest.RunUndo(t, pipeline.Effect("deploy", deploy{b}), opts...)
+	require.NoError(t, r.Err)
+	assert.Empty(t, b.files)
+
+	pipelinetest.CheckUndoIdempotent(t, newBox, func(b *box) pipeline.StepNode {
+		return pipeline.Effect("deploy", deploy{b})
+	}, opts...)
+}
