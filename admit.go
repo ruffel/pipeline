@@ -16,11 +16,11 @@ func applyPlanChange(prev *State, plan *Plan, how PlanChange) (*planDiff, error)
 		return nil, nil //nolint:nilnil // No change is not an error.
 	}
 
-	if how != MatchByPath || prev.Plan == nil {
+	if how != MatchByPath || prev.basePlan == nil {
 		return nil, ErrPlanChanged
 	}
 
-	d := diffPlans(*prev.Plan, plan.Spec())
+	d := diffPlans(*prev.basePlan, plan.Spec())
 
 	// A path that an earlier change removed still has its record, which a
 	// plan that puts it back carries on from: its kind must not differ
@@ -106,6 +106,10 @@ func admit(prev *State, plan *Plan, cfg config, rollback bool) (*State, error) {
 		return nil, err
 	}
 
+	if err := misexpanded(prior, plan); err != nil {
+		return nil, err
+	}
+
 	return prior, nil
 }
 
@@ -161,6 +165,42 @@ func misordered(prior *State, plan *Plan) error {
 			err = fmt.Errorf("%w: %s has settled the order of its children, and may not now be parallel", ErrPlanChanged, n.path)
 		}
 	})
+
+	return err
+}
+
+// misexpanded returns why plan can't carry on from the groups that the
+// journal's Expand elements were built into, or nil: the first whose build
+// no longer gives the same shape from the same value. Nested Expand elements
+// are checked inside the groups that hold them.
+func misexpanded(prior *State, plan *Plan) error {
+	var err error
+
+	var visit func(n *node)
+
+	visit = func(n *node) {
+		if err != nil || n.expand == nil {
+			return
+		}
+
+		rec, ok := prior.expansions[n.path]
+		if !ok {
+			return
+		}
+
+		g, berr := n.rebuild(rec)
+		if berr != nil {
+			err = berr
+
+			return
+		}
+
+		for _, c := range g.children {
+			c.walk(visit)
+		}
+	}
+
+	plan.root.walk(visit)
 
 	return err
 }

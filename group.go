@@ -9,6 +9,29 @@ import (
 )
 
 func (r *runner) group(ctx context.Context, n *node) error {
+	// An Expand element runs the group it is built into: the one an earlier
+	// attempt built, from the same value, or one built now.
+	var (
+		expandValue json.RawMessage
+		expandSpec  *NodeSpec
+	)
+
+	if n.expand != nil {
+		g, raw, err := r.expanded(n)
+		if err != nil {
+			if ferr := r.emit(Event{
+				Kind: EventGroupFinished, Path: n.path, Outcome: OutcomeFailed, Error: errorInfo(err),
+			}); ferr != nil {
+				return ferr
+			}
+
+			return &StepError{Path: n.path, Err: err}
+		}
+
+		spec := g.spec()
+		n, expandValue, expandSpec = g, raw, &spec
+	}
+
 	// A group that finished and passed in an earlier attempt is settled: it
 	// is skipped as a unit, with none of its steps or their Checks run.
 	// Deciding step by step would re-run steps that a later step in the same
@@ -47,7 +70,9 @@ func (r *runner) group(ctx context.Context, n *node) error {
 
 	start := r.clock.Now()
 
-	if err := r.emit(Event{Kind: EventGroupStarted, Path: n.path, Order: settled}); err != nil {
+	if err := r.emit(Event{
+		Kind: EventGroupStarted, Path: n.path, Order: settled, Expanded: expandSpec, ExpandValue: expandValue,
+	}); err != nil {
 		return err
 	}
 

@@ -322,6 +322,11 @@ type runner struct {
 
 	// workEnded is config.workEnded.
 	workEnded func()
+
+	// expSteps, guarded by expMu, are the steps of the groups this attempt
+	// has expanded, by path.
+	expMu    sync.Mutex
+	expSteps map[string]bool
 }
 
 func (r *runner) run(ctx context.Context, given any) (*Result, error) {

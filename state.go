@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -94,6 +95,17 @@ type State struct {
 	// reached, in the order it reached them. Once it passes, they go back
 	// to never started.
 	passedOver []string
+	// expansions are the groups that Expand elements were built into and
+	// that still stand, by path, as orders are for OrderFrom groups: a
+	// resume builds the same group from the same value. expandedIn is every
+	// group each was built into, oldest first, which a forced attempt does
+	// not forget: like ranIn, it is what a rollback goes by.
+	expansions map[string]expansion
+	expandedIn map[string][]expansion
+	// basePlan is the latest attempt's plan as it started, before the groups
+	// its Expand elements were built into are grafted onto Plan. A change of
+	// plan is worked out from it.
+	basePlan *NodeSpec
 }
 
 // noReturn is a step's Run called while the step was irreversible.
@@ -269,18 +281,20 @@ func SplitAttempts(events []Event) [][]Event {
 
 func newState() *State {
 	return &State{
-		elements: map[string]ElementState{},
-		kinds:    map[string]Kind{},
-		marked:   map[string]bool{},
-		values:   map[string]map[string]json.RawMessage{},
-		items:    map[string]map[string]ItemState{},
-		gates:    map[string]bool{},
-		ran:      map[string]int{},
-		noReturn: map[string]noReturn{},
-		begun:    map[string]bool{},
-		orders:   map[string][]string{},
-		ranIn:    map[string][]string{},
-		warnings: map[string][]stepWarning{},
+		elements:   map[string]ElementState{},
+		kinds:      map[string]Kind{},
+		marked:     map[string]bool{},
+		values:     map[string]map[string]json.RawMessage{},
+		items:      map[string]map[string]ItemState{},
+		gates:      map[string]bool{},
+		ran:        map[string]int{},
+		noReturn:   map[string]noReturn{},
+		begun:      map[string]bool{},
+		orders:     map[string][]string{},
+		expansions: map[string]expansion{},
+		expandedIn: map[string][]expansion{},
+		ranIn:      map[string][]string{},
+		warnings:   map[string][]stepWarning{},
 	}
 }
 
@@ -734,6 +748,18 @@ func (s *State) start(e Event) {
 			delete(s.orders, e.Path)
 			delete(s.ranIn, e.Path)
 		}
+
+		if e.Expanded != nil {
+			rec := expansion{value: e.ExpandValue, spec: *e.Expanded}
+			s.expansions[e.Path] = rec
+
+			if !slices.ContainsFunc(s.expandedIn[e.Path], func(x expansion) bool { return bytes.Equal(x.value, rec.value) }) {
+				s.expandedIn[e.Path] = append(s.expandedIn[e.Path], rec)
+			}
+
+			s.index(rec.spec)
+			s.graft(e.Path, rec.spec)
+		}
 	}
 }
 
@@ -797,6 +823,20 @@ func (s *State) applyAttempt(e Event) {
 			s.index(*e.Plan)
 		}
 
+		// What expanded groups hold stays known, for the undos and resets
+		// of later attempts, and the latest each was built into stays in
+		// the plan, outer groups first.
+		for _, recs := range s.expandedIn {
+			for _, rec := range recs {
+				s.index(rec.spec)
+			}
+		}
+
+		for _, p := range slices.SortedFunc(maps.Keys(s.expandedIn), func(a, b string) int { return len(a) - len(b) }) {
+			recs := s.expandedIn[p]
+			s.graft(p, recs[len(recs)-1].spec)
+		}
+
 		// The root has no group events of its own: a run starts and
 		// finishes it. A rollback leaves it to what it undoes.
 		if !e.Rollback {
@@ -839,11 +879,11 @@ func (s *State) applyAttempt(e Event) {
 // is worked out here, from the two plans, and not from the plan.changed
 // event that follows: a crash between the two events must not lose it.
 func (s *State) replan(plan *NodeSpec, fingerprint string) {
-	if s.Plan != nil && plan != nil && s.Fingerprint != fingerprint {
-		s.changePlan(diffPlans(*s.Plan, *plan))
+	if s.basePlan != nil && plan != nil && s.Fingerprint != fingerprint {
+		s.changePlan(diffPlans(*s.basePlan, *plan))
 	}
 
-	s.Plan, s.Fingerprint = plan, fingerprint
+	s.Plan, s.basePlan, s.Fingerprint = plan, plan, fingerprint
 }
 
 // planDiff is what changed between the plans of two attempts.
@@ -963,6 +1003,7 @@ func (s *State) startOver() {
 	clear(s.items)
 	clear(s.warnings)
 	clear(s.orders)
+	clear(s.expansions)
 }
 
 // reset applies a group's reset: everything beneath it goes back to never
@@ -1004,6 +1045,8 @@ func (s *State) reset(path string, unwound bool) {
 
 	maps.DeleteFunc(s.orders, within)
 	maps.DeleteFunc(s.ranIn, within)
+	maps.DeleteFunc(s.expansions, func(p string, _ expansion) bool { return p == path || beneath(p) })
+	maps.DeleteFunc(s.expandedIn, func(p string, _ []expansion) bool { return p == path || beneath(p) })
 }
 
 // gate applies a gate waiting or being released.
@@ -1207,4 +1250,49 @@ func (s *State) finish(e Event) {
 	}
 
 	s.elements[e.Path] = el
+}
+
+// graft puts the group an Expand element was built into in the plan, in
+// place of the element, which keeps its own marker.
+func (s *State) graft(path string, g NodeSpec) {
+	if s.Plan == nil {
+		return
+	}
+
+	if out, ok := graftSpec(*s.Plan, path, g); ok {
+		s.Plan = &out
+	}
+}
+
+// graftSpec returns n with the element at path replaced by g, copying only
+// what lies on the way to it.
+func graftSpec(n NodeSpec, path string, g NodeSpec) (NodeSpec, bool) {
+	if n.Path == path {
+		g.Expand = n.Expand
+
+		return g, true
+	}
+
+	if !strings.HasPrefix(path, n.Path+"/") {
+		return n, false
+	}
+
+	for i := range n.Children {
+		if c, ok := graftSpec(n.Children[i], path, g); ok {
+			n.Children = slices.Clone(n.Children)
+			n.Children[i] = c
+
+			return n, true
+		}
+	}
+
+	if n.OnFailure != nil {
+		if h, ok := graftSpec(*n.OnFailure, path, g); ok {
+			n.OnFailure = &h
+
+			return n, true
+		}
+	}
+
+	return n, false
 }

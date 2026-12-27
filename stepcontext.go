@@ -426,7 +426,7 @@ func (s *StepContext) Recorded(path, key string, v any) (bool, error) {
 		return false, ErrStepReturned
 	}
 
-	if !s.r.plan.steps[path] {
+	if !s.r.isStep(path) {
 		return false, fmt.Errorf("%w: %s", ErrUnknownPath, path)
 	}
 

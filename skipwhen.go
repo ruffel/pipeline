@@ -142,7 +142,7 @@ func (c *SkipContext) Recorded(path, key string, v any) (bool, error) {
 		return false, errNoRun
 	}
 
-	if !c.r.plan.steps[path] {
+	if !c.r.isStep(path) {
 		return false, fmt.Errorf("%w: %s", ErrUnknownPath, path)
 	}
 
