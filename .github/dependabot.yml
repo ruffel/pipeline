@@ -28,8 +28,9 @@ updates:
         patterns:
           - "*"
     ignore:
-      # The core's version in the other modules is not Dependabot's to move:
-      # observers/terminal follows main through `just sync-submodules`, and
-      # the release script pins its tag to the matching core. examples
-      # replaces the core with the local checkout.
+      # This repository's own modules are not Dependabot's to move:
+      # observers/terminal follows the core on main through
+      # `just sync-submodules`, and the release script pins its tag to the
+      # matching core. examples replaces both with the local checkout.
       - dependency-name: "github.com/ruffel/pipeline"
+      - dependency-name: "github.com/ruffel/pipeline/observers/terminal"
