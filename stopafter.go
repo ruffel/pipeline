@@ -38,8 +38,8 @@ var ErrBadStopAfter = errors.New("pipeline: the run can't stop after that elemen
 // included; siblings already running finish; a [GroupNode.DrainOnStop]
 // group that has started runs to its end first; and the run's outcome is
 // [OutcomeStopped], with an error that matches [ErrStopped].
-// [StoppedCleanly] tells such a stop from one that also found a failure, and
-// [StoppedAfter] from one that something else made before the run reached
+// [Result.StoppedCleanly] tells such a stop from one that also found a failure, and
+// [Result.StoppedAfter] from one that something else made before the run reached
 // the element: a [Stopper], [RequestStop], or a gate's [TimeoutStop]. A
 // later Run, without the option, carries on from where it stopped.
 //
@@ -171,12 +171,11 @@ func (r *runner) startRefused(e Event) bool {
 }
 
 // StoppedCleanly reports whether a run or a rollback was stopped and nothing
-// else went wrong: res and err are what [Run] or [Rollback] returned, the
-// outcome is [OutcomeStopped], and err is [ErrStopped] alone. It does not
-// say who stopped it, which the Result's Stop does: a tool that stops after
-// an element on request uses [StoppedAfter], which is false for a stop made
-// before the run got there. A tool uses StoppedCleanly to tell a clean stop
-// from the rest, which all need someone to look:
+// else went wrong: the outcome is [OutcomeStopped], and nothing that ran
+// failed. It does not say who stopped it, which Stop does: a tool that stops
+// after an element on request uses [Result.StoppedAfter], which is false for
+// a stop made before the run got there. A tool uses StoppedCleanly to tell a
+// clean stop from the rest, which all need someone to look:
 //
 //   - a stop that found a failure: a step in a parallel group, running beside
 //     the one the run stopped after, that failed. Its error matches
@@ -184,36 +183,27 @@ func (r *runner) startRefused(e Event) bool {
 //   - a cancel, whose outcome is [OutcomeCancelled], though its error
 //     matches ErrStopped too.
 //   - a failure, a journal that could not be written, or a refusal.
-//   - a run that passed, which err == nil already says.
+//   - a run that passed.
 //
-// Pass err as it was returned: wrapping it hides that it was ErrStopped
-// alone. A [WithRedactor] wrapper on it is looked through.
-func StoppedCleanly(res *Result, err error) bool {
-	if res == nil || res.Outcome != OutcomeStopped {
-		return false
-	}
-
-	if red, ok := err.(*redactedError); ok { //nolint:errorlint // Only the wrapper Run itself puts on.
-		err = red.err
-	}
-
-	return err != nil && onlyStopped(err)
+// It is false for a nil Result, which is what [Run] returns when it refuses
+// to start an attempt.
+func (r *Result) StoppedCleanly() bool {
+	return r != nil && r.clean
 }
 
 // StoppedAfter reports whether a run stopped where [WithStopAfter] asked,
-// and nothing else went wrong: [StoppedCleanly] is true, and the stop that
-// ended the run is the one WithStopAfter made, as the Result's Stop says.
-// A tool that stops after an element on request uses it to tell that stop,
-// which went as asked, from every other stop, which left the run short of
-// the element: one made by a [Stopper] (Ctrl-C under [HandleSignals]), by
-// another process with [RequestStop], or by a gate's [TimeoutStop].
+// and nothing else went wrong: [Result.StoppedCleanly] is true, and the stop
+// that ended the run is the one WithStopAfter made, as Stop says. A tool that
+// stops after an element on request uses it to tell that stop, which went as
+// asked, from every other stop, which left the run short of the element: one
+// made by a [Stopper] (Ctrl-C under [HandleSignals]), by another process with
+// [RequestStop], or by a gate's [TimeoutStop].
 //
 // A graceful stop asked for before the run reached the element is the stop
 // that ended it, and StoppedAfter is false. One asked for after it is not,
 // and changes nothing. A cancel outranks any stop: a run asked to cancel
 // while it stopped, as steps already running finished, is not stopped as
 // asked, even if the cancel came too late to keep anything from happening.
-// Pass err as it was returned, as for StoppedCleanly.
-func StoppedAfter(res *Result, err error) bool {
-	return StoppedCleanly(res, err) && res.Stop != nil && res.Stop.By == byStopAfter
+func (r *Result) StoppedAfter() bool {
+	return r.StoppedCleanly() && r.Stop != nil && r.Stop.By == byStopAfter
 }

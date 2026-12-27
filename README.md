@@ -1230,7 +1230,7 @@ A stopped, cancelled or crashed attempt leaves the operation unfinished, and
 the next `Run` resumes it. When `Run` returns after a stop or a cancel, its
 error matches `ErrStopped`, joined with the errors of any steps that failed,
 `res.Outcome` says which it was, and `res.Stop` who asked for it.
-`StoppedCleanly(res, err)` tells a stop with nothing failed from one that
+`res.StoppedCleanly()` tells a stop with nothing failed from one that
 found a failure too.
 
 `WithStopAfter` runs an operation in stages, leaving the operator to look at
@@ -1250,7 +1250,7 @@ parallel group. The publish tool's `run` takes a `--stop-after` flag for it:
 and two cases join its `switch`, after `err == nil`:
 
 ```go
-	case pipeline.StoppedAfter(res, err): // not Ctrl-C, another process, or a gate's timeout
+	case res.StoppedAfter(): // not Ctrl-C, another process, or a gate's timeout
 		fmt.Println("stopped, and nothing failed: run again to carry on")
 
 		return nil

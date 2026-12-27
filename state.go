@@ -26,8 +26,8 @@ const (
 	// children from starting, when none of those that ran failed, or a
 	// waiting gate from being released. The plan's root has the run's
 	// outcome, which is [OutcomeStopped] whenever a stop kept anything from
-	// starting, even with a failed child beneath it: [StoppedCleanly] tells
-	// the two apart.
+	// starting, even with a failed child beneath it: [Result.StoppedCleanly]
+	// tells the two apart.
 	StatusStopped Status = "stopped"
 )
 

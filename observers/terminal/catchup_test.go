@@ -153,7 +153,7 @@ func TestObserver_CatchupStoppedAfter(t *testing.T) {
 
 	res, err := pipeline.Run(t.Context(), plan, pipeline.MemoryJournal(),
 		catchupOpts(&buf, pipeline.WithStopAfter("prechecks"))...)
-	require.True(t, pipeline.StoppedCleanly(res, err))
+	require.True(t, res.StoppedCleanly())
 
 	out := lines(buf.String())
 	assert.Contains(t, out, "■ stop requested after upgrade/prechecks; running steps will finish\n")

@@ -98,8 +98,8 @@
 // with no Undo; [Force] starts the plan over; [WithObservers] adds observers.
 //
 // Run returns a [Result]: how the attempt ended, and in its Stop field what
-// asked it to stop. [StoppedCleanly] and [StoppedAfter] tell a stop that
-// went as asked from a failure.
+// asked it to stop. Its StoppedCleanly and StoppedAfter methods tell a stop
+// that went as asked from a failure.
 //
 // A [Stopper] stops a run gracefully, and [HandleSignals] wires one to
 // Ctrl-C. From another process, [RequestStop] stops a run and [Approve]

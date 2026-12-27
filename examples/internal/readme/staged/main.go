@@ -114,7 +114,7 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopA
 	switch {
 	case err == nil:
 		return nil
-	case pipeline.StoppedAfter(res, err): // not Ctrl-C, another process, or a gate's timeout
+	case res.StoppedAfter(): // not Ctrl-C, another process, or a gate's timeout
 		fmt.Println("stopped, and nothing failed: run again to carry on")
 
 		return nil

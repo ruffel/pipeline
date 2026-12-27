@@ -45,7 +45,7 @@ func TestResultStop_NilWhenNothingAskedToStop(t *testing.T) {
 
 		require.NoError(t, out.err)
 		assert.Nil(t, stop11SameAsJournal(t, out))
-		assert.False(t, pipeline.StoppedAfter(out.res, out.err))
+		assert.False(t, out.res.StoppedAfter())
 	})
 
 	t.Run("failed", func(t *testing.T) {
@@ -74,7 +74,7 @@ func TestResultStop_NilWhenNothingAskedToStop(t *testing.T) {
 		require.ErrorIs(t, out.err, context.Canceled)
 		assert.Equal(t, pipeline.OutcomeCancelled, out.res.Outcome)
 		assert.Nil(t, stop11SameAsJournal(t, out))
-		assert.False(t, pipeline.StoppedAfter(out.res, out.err))
+		assert.False(t, out.res.StoppedAfter())
 	})
 }
 
@@ -87,8 +87,8 @@ func TestResultStop_AStopperStop(t *testing.T) {
 	assert.Equal(t, pipeline.ErrStopped, out.err)
 	assert.Equal(t, &pipeline.StopRequest{Mode: pipeline.StopGraceful, By: "stopper", Who: "alice"},
 		stop11SameAsJournal(t, out))
-	assert.True(t, pipeline.StoppedCleanly(out.res, out.err))
-	assert.False(t, pipeline.StoppedAfter(out.res, out.err), "a Stopper's stop is not WithStopAfter's")
+	assert.True(t, out.res.StoppedCleanly())
+	assert.False(t, out.res.StoppedAfter(), "a Stopper's stop is not WithStopAfter's")
 }
 
 func TestResultStop_AStopperCancel(t *testing.T) {
@@ -107,7 +107,7 @@ func TestResultStop_AStopperCancel(t *testing.T) {
 	assert.Equal(t, pipeline.OutcomeCancelled, out.res.Outcome)
 	assert.Equal(t, &pipeline.StopRequest{Mode: pipeline.StopCancel, By: "stopper", Who: "bob"},
 		stop11SameAsJournal(t, out), "a cancel outranks the stop asked for first")
-	assert.False(t, pipeline.StoppedAfter(out.res, out.err))
+	assert.False(t, out.res.StoppedAfter())
 }
 
 // A stop asked for while the last step runs keeps nothing from happening,
@@ -122,7 +122,7 @@ func TestResultStop_AStopTooLateToChangeAnything(t *testing.T) {
 	assert.Equal(t, pipeline.OutcomePassed, out.res.Outcome)
 	assert.Equal(t, &pipeline.StopRequest{Mode: pipeline.StopGraceful, By: "stopper", Who: "alice"},
 		stop11SameAsJournal(t, out))
-	assert.False(t, pipeline.StoppedAfter(out.res, out.err), "a run that passed did not stop")
+	assert.False(t, out.res.StoppedAfter(), "a run that passed did not stop")
 }
 
 func TestResultStop_WithStopAfter(t *testing.T) {
@@ -133,7 +133,7 @@ func TestResultStop_WithStopAfter(t *testing.T) {
 	assert.Equal(t, pipeline.ErrStopped, out.err)
 	assert.Equal(t, &pipeline.StopRequest{Mode: pipeline.StopGraceful, By: "stop-after", Who: "p/a"},
 		stop11SameAsJournal(t, out))
-	assert.True(t, pipeline.StoppedAfter(out.res, out.err))
+	assert.True(t, out.res.StoppedAfter())
 }
 
 // A stop made before the run reaches the element WithStopAfter named is the
@@ -146,9 +146,9 @@ func TestResultStop_AStopBeforeTheElementIsNotStoppedAfter(t *testing.T) {
 		pipeline.WithStopper(stopper), pipeline.WithStopAfter("b"))
 
 	assert.Equal(t, pipeline.ErrStopped, out.err)
-	assert.True(t, pipeline.StoppedCleanly(out.res, out.err), "a clean stop")
+	assert.True(t, out.res.StoppedCleanly(), "a clean stop")
 	assert.Equal(t, "stopper", stop11SameAsJournal(t, out).By)
-	assert.False(t, pipeline.StoppedAfter(out.res, out.err), "but not after b")
+	assert.False(t, out.res.StoppedAfter(), "but not after b")
 	assert.Equal(t, pipeline.StatusNotReached, out.state.Element("p/b").Status)
 }
 
@@ -169,7 +169,7 @@ func TestResultStop_AStopAfterTheElementChangesNothing(t *testing.T) {
 
 	assert.Equal(t, pipeline.ErrStopped, out.err)
 	assert.Equal(t, "stop-after", stop11SameAsJournal(t, out).By)
-	assert.True(t, pipeline.StoppedAfter(out.res, out.err))
+	assert.True(t, out.res.StoppedAfter())
 }
 
 // A stop after the element, with a failure beside it, is no clean stop.
@@ -194,7 +194,7 @@ func TestResultStop_StoppedAfterWithAFailureBesideIt(t *testing.T) {
 	require.ErrorIs(t, out.err, pipeline.ErrStopped)
 	assert.Equal(t, pipeline.OutcomeStopped, out.res.Outcome)
 	assert.Equal(t, "stop-after", stop11SameAsJournal(t, out).By)
-	assert.False(t, pipeline.StoppedAfter(out.res, out.err), "b failed")
+	assert.False(t, out.res.StoppedAfter(), "b failed")
 }
 
 func TestResultStop_AGateTimeout(t *testing.T) {
@@ -215,8 +215,8 @@ func TestResultStop_AGateTimeout(t *testing.T) {
 	assert.Equal(t, pipeline.ErrStopped, out.err)
 	assert.Equal(t, &pipeline.StopRequest{Mode: pipeline.StopGraceful, By: "timeout", Who: "p/go"},
 		stop11SameAsJournal(t, out))
-	assert.True(t, pipeline.StoppedCleanly(out.res, out.err))
-	assert.False(t, pipeline.StoppedAfter(out.res, out.err), "the run never reached after")
+	assert.True(t, out.res.StoppedCleanly())
+	assert.False(t, out.res.StoppedAfter(), "the run never reached after")
 }
 
 func TestResultStop_ARollback(t *testing.T) {
@@ -244,23 +244,10 @@ func TestResultStop_ARollback(t *testing.T) {
 	state, err := j.State()
 	require.NoError(t, err)
 	assert.Equal(t, state.Attempts[len(state.Attempts)-1].Stop, out.res.Stop)
-	assert.True(t, pipeline.StoppedCleanly(out.res, out.err))
-	assert.False(t, pipeline.StoppedAfter(out.res, out.err), "a rollback never stops after an element")
+	assert.True(t, out.res.StoppedCleanly())
+	assert.False(t, out.res.StoppedAfter(), "a rollback never stops after an element")
 
 	again := resumeRollback(t, j, plan)
 	require.NoError(t, again.err)
 	assert.Nil(t, again.res.Stop)
-}
-
-func TestStoppedAfter_NilResult(t *testing.T) {
-	t.Parallel()
-
-	assert.False(t, pipeline.StoppedAfter(nil, pipeline.ErrStopped))
-	assert.False(t, pipeline.StoppedAfter(&pipeline.Result{
-		Outcome: pipeline.OutcomeStopped,
-	}, pipeline.ErrStopped), "no stop recorded")
-	assert.True(t, pipeline.StoppedAfter(&pipeline.Result{
-		Outcome: pipeline.OutcomeStopped,
-		Stop:    &pipeline.StopRequest{Mode: pipeline.StopGraceful, By: "stop-after", Who: "p/a"},
-	}, pipeline.ErrStopped))
 }

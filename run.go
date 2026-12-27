@@ -30,9 +30,13 @@ type Result struct {
 	// the context given to [Run] or [Rollback], which records no request.
 	// It is set for a request that came too late to keep anything from
 	// happening too, whose attempt passed or failed as it would have: the
-	// Outcome says how the attempt ended. [StoppedAfter] reports whether it
-	// was stopped where WithStopAfter asked, and nothing else went wrong.
+	// Outcome says how the attempt ended. [Result.StoppedAfter] reports
+	// whether it was stopped where WithStopAfter asked, and nothing else went
+	// wrong.
 	Stop *StopRequest
+
+	// clean is that the attempt was stopped, and nothing in it failed.
+	clean bool
 }
 
 // Run runs plan, recording every outcome in j before observers are told.
@@ -57,9 +61,9 @@ type Result struct {
 // unfinished, and Run returns an error that matches [ErrStopped], joined
 // with the errors of any steps that failed. A cancel's error matches the
 // context's error too, such as [context.Canceled]. The Result's Outcome
-// says which it was, its Stop who asked, [StoppedCleanly] whether it was a
-// stop and nothing else, and [StoppedAfter] whether it was the stop
-// WithStopAfter asked for.
+// says which it was, its Stop who asked, [Result.StoppedCleanly] whether it
+// was a stop and nothing else, and [Result.StoppedAfter] whether it was the
+// stop WithStopAfter asked for.
 //
 // Other processes stop or cancel a run on a file journal with
 // [RequestStop], and approve its gates with [Approve]. Run makes a
@@ -396,7 +400,10 @@ func (r *runner) run(ctx context.Context, given any) (*Result, error) {
 		return r.result(OutcomeFailed), ferr
 	}
 
-	return r.result(outcome), err
+	res := r.result(outcome)
+	res.clean = outcome == OutcomeStopped && onlyStopped(err)
+
+	return res, err
 }
 
 // result is the attempt's Result, with the stop it recorded, if any.

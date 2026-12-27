@@ -727,13 +727,13 @@ each element in turn and resumes it each time.
   step's `ErrSkipRun`, ends as it would have. With nothing left to do after
   the element, the run passes.
 
-`StoppedCleanly(res, err)` is true when the outcome is `stopped` and the
-error is `ErrStopped` alone. It is false for a stop whose error also has a
+`res.StoppedCleanly()` is true when the outcome is `stopped` and nothing that
+ran failed. It is false for a stop whose error also has a
 failure in it, such as a parallel sibling that failed while the run stopped;
 for a cancel, whose error matches `ErrStopped` too; for a failure; and for a
 run that passed. It does not say who made the stop.
 
-`StoppedAfter(res, err)` is `StoppedCleanly` and the stop was the one
+`res.StoppedAfter()` is `StoppedCleanly` and the stop was the one
 `WithStopAfter` made. A tool uses it to tell "stopped where you asked" from
 everything that needs someone to look, which includes a clean stop made
 before the run got there: by Ctrl-C through a `Stopper`, by another process
