@@ -307,7 +307,7 @@ func (r *runner) watchStop(done <-chan struct{}) {
 // noteDrain says, once for each DrainOnStop group, that the group is
 // carrying on past a stop, so that whoever is following the run knows why
 // steps still start after the request. It is a message, and best-effort:
-// [State.Draining] is what a status command reads.
+// [Next.Draining] is what a status command reads.
 func (r *runner) noteDrain(boundary *node) {
 	r.drainMu.Lock()
 	said := r.draining[boundary.path]

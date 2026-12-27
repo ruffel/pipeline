@@ -84,11 +84,10 @@ a released core with `just terminal-require vX.Y.Z`.
     tool has to act on, such as a fix that changes what a tool sees. It
     needs a note in UPGRADING.md.
     The API Compatibility check lists what a pull request changes in each
-    module's exported API in its job summary. From v1.0.0 an incompatible
-    change fails it: keep the old API working beside the new, or make the
-    change under a new major version's module path, such as `/v2`. So a
-    `!` marks only the changes the README's Stability section allows in a
-    minor release.
+    module's exported API in its job summary. At v0 it only reports. Once
+    the latest release is v1 or later an incompatible change fails it: keep
+    the old API working beside the new, or make the change under a new major
+    version's module path, such as `/v2`.
 - Add tests for behaviour changes; event-sequence assertions preferred.
 - The title is the changelog entry. A workflow labels each pull request
   from its title (`.github/pr-label.sh`), and the labels decide its section

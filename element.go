@@ -166,7 +166,7 @@ func (g GroupNode) OnFailure(step StepNode) GroupNode {
 // the run. A journal that can't be written stops the run. So a stop can
 // still find the group failed, part-way through: finishing it is what a
 // healthy group does, not a promise, and it is no protection against the
-// process dying. [State.Draining] says which groups a stop is waiting for.
+// process dying. [Next.Draining] says which groups a stop is waiting for.
 //
 // A stop that comes while a step is waiting to be tried again ends the
 // wait, and the step has failed in the same way. When the stop came makes

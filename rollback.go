@@ -203,7 +203,7 @@ func (s *State) judgeRollback(plan *NodeSpec) Next {
 }
 
 // canUndo reports why a rollback of plan may not start against a journal
-// that stands at prev, which has attempts, as [State.judgeRollback] says. It
+// that stands at prev, which has attempts, as judgeRollback says. It
 // is decided before the attempt is recorded, because a rollback that was
 // recorded and then refused would leave the journal with an unfinished
 // rollback, which Run refuses.
