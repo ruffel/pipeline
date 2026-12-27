@@ -81,8 +81,7 @@ const (
 	// EventItem is a step's result for one target.
 	EventItem EventKind = "item"
 	// EventTargets declares targets of a step that have no result yet, as
-	// [ItemPending], or marks them [ItemAnswered]: they have replied, and
-	// their results are still to be recorded. See [StepContext.NewItems].
+	// [ItemPending]. See [StepContext.NewItems].
 	EventTargets EventKind = "targets"
 	// EventWarning is something a step recorded as wrong that did not fail
 	// it, with RecordWarning. Unlike a message it is durable, and replayed
@@ -290,7 +289,7 @@ const (
 )
 
 // ItemStatus is a step's result for one target, or, for a target that has
-// none yet, [ItemPending] or [ItemAnswered].
+// none yet, [ItemPending].
 type ItemStatus string
 
 // The item statuses.
@@ -304,13 +303,13 @@ const (
 
 	// ItemPending is a target a step declared with [StepContext.NewItems],
 	// and that has had no result since. It is not a result: a step records
-	// none with [StepContext.Item], and only a targets event carries it.
+	// none with [Items.Record], and only a targets event carries it.
 	ItemPending ItemStatus = "pending"
-	// ItemAnswered is a target that has replied, as [Items.Answered]
-	// marks it, and whose result is not recorded yet. It is not a result
-	// either.
-	ItemAnswered ItemStatus = "answered"
 )
+
+// itemAnswered is what v0.11 and earlier could mark a target that had
+// replied, and had no result yet. It reads as pending.
+const itemAnswered = "answered"
 
 // Event is one line of the journal, and what observers receive. Which fields
 // are set depends on Kind: JOURNAL.md, in the repository, lists them for each
@@ -360,7 +359,7 @@ type Event struct {
 	Order []string `json:"order,omitempty"`
 
 	// *.finished and step.retry. Error is on a failed item too, when it was
-	// recorded with Items.Add or Items.AddWith. Try is on step.running and
+	// recorded with Items.Add. Try is on step.running and
 	// a step's warning too: the try that called Run, or that recorded the
 	// warning.
 	Outcome    Outcome    `json:"outcome,omitempty"`
@@ -381,8 +380,8 @@ type Event struct {
 
 	// item, targets, message and progress.
 	// Item and ItemStatus are an item event's target and its result.
-	// Targets are a targets event's, and ItemStatus is then what they are:
-	// ItemPending or ItemAnswered.
+	// Targets are a targets event's, and ItemStatus is then
+	// ItemPending.
 	Item       string     `json:"item,omitempty"`
 	ItemStatus ItemStatus `json:"itemStatus,omitempty"`
 	Targets    []string   `json:"targets,omitempty"`
@@ -399,7 +398,7 @@ type Event struct {
 	Line      string `json:"line,omitempty"`
 	Continued bool   `json:"continued,omitempty"`
 
-	// custom, and an item recorded with ItemWith: the step's own data. On
+	// custom, and an item recorded with Items.Record: the step's own data. On
 	// run.started, what the attempt was given with WithRunData.
 	Type string          `json:"type,omitempty"`
 	Data json.RawMessage `json:"data,omitempty"`

@@ -211,15 +211,14 @@ type Warning struct {
 
 // ItemState is the latest result recorded for one target of a step, or,
 // for a target named with [StepContext.NewItems] that has had no result
-// since, that it is [ItemPending] or [ItemAnswered], with no message, data
-// or error.
+// since, that it is [ItemPending], with no message, data or error.
 type ItemState struct {
 	Status  ItemStatus
 	Message string
-	// Data is what the step gave with [StepContext.ItemWith], if anything.
+	// Data is what the step gave with [Items.Record], if anything.
 	Data json.RawMessage
-	// Error is the error of a failed item recorded with [Items.Add] or
-	// [Items.AddWith]: its code and details, if it has them.
+	// Error is the error of a failed item recorded with [Items.Add]: its
+	// code and details, if it has them.
 	Error *ErrorInfo
 	Run   string
 }
@@ -383,7 +382,7 @@ func (s *State) Warnings() []Warning {
 
 // Items returns the latest result for each target of the step at path. A
 // target the step named with [StepContext.NewItems] and that has had no
-// result since is [ItemPending] or [ItemAnswered]: in the attempt running
+// result since is [ItemPending]: in the attempt running
 // now, still to come, and in one that has ended, never recorded.
 func (s *State) Items(path string) map[string]ItemState {
 	out := make(map[string]ItemState, len(s.items[path]))
@@ -608,11 +607,12 @@ func (s *State) apply(e Event) {
 }
 
 // item applies a result for one of a step's targets, or some of its
-// targets becoming pending or answered: each replaces what was recorded for
+// targets becoming pending: each replaces what was recorded for
 // its target before. Targets with a status this release doesn't know change
-// nothing.
+// nothing. One that had answered, which v0.11 and earlier marked, still has
+// no result.
 func (s *State) item(e Event) {
-	if e.Kind == EventTargets && e.ItemStatus != ItemPending && e.ItemStatus != ItemAnswered {
+	if e.Kind == EventTargets && e.ItemStatus != ItemPending && e.ItemStatus != itemAnswered {
 		return
 	}
 
@@ -629,7 +629,7 @@ func (s *State) item(e Event) {
 	}
 
 	for _, id := range e.Targets {
-		s.items[e.Path][id] = ItemState{Status: e.ItemStatus, Run: e.Run}
+		s.items[e.Path][id] = ItemState{Status: ItemPending, Run: e.Run}
 	}
 }
 

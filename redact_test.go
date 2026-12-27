@@ -38,7 +38,7 @@ func TestRedactor_NothingASecretStepWritesReachesTheJournalOrObservers(t *testin
 			_, _ = s.Stdout().Write([]byte("PASSWORD=" + secret + "\n"))
 			_, _ = s.Stderr().Write([]byte("bad password " + secret + "\n"))
 
-			if err := s.Item("node1", pipeline.ItemFailed, "rejected "+secret); err != nil {
+			if err := putItem(s, "node1", pipeline.ItemFailed, "rejected "+secret, nil); err != nil {
 				return err
 			}
 

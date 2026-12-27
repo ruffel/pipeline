@@ -277,7 +277,7 @@ func WithStrictUndo() Option {
 //
 // Names, paths, labels, item IDs and recorded values are not redacted: they
 // must simply never be secret. The function is not used to check them:
-// [Record.Store] and [StepContext.Item] refuse only the values of
+// [Record.Store] and [Items] refuse only the values of
 // input secrets, which the run knows.
 //
 // The function is given text as it is written. A secret in another form,

@@ -35,7 +35,7 @@ func (w warns) Check(_ context.Context, s *pipeline.StepContext) (bool, error) {
 
 func (w warns) Run(_ context.Context, s *pipeline.StepContext) error {
 	if w.item {
-		if err := s.Item("node7", pipeline.ItemWarned, "clock is 2s out"); err != nil {
+		if err := putItem(s, "node7", pipeline.ItemWarned, "clock is 2s out", nil); err != nil {
 			return err
 		}
 	}
@@ -85,9 +85,9 @@ func TestRecordWarning_IsKeptAndListedInPlanOrder(t *testing.T) {
 			s.Warn("a message, for whoever is watching")
 
 			return errors.Join(
-				s.Item("node9", pipeline.ItemWarned, "clock is 3s out"),
-				s.Item("node8", pipeline.ItemPassed, ""),
-				s.Item("node7", pipeline.ItemWarned, "clock is 2s out"),
+				putItem(s, "node9", pipeline.ItemWarned, "clock is 3s out", nil),
+				putItem(s, "node8", pipeline.ItemPassed, "", nil),
+				putItem(s, "node7", pipeline.ItemWarned, "clock is 2s out", nil),
 				s.RecordWarning("the old packages could not be removed"),
 				s.RecordWarning("the cache was not warmed"),
 			)

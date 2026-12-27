@@ -428,8 +428,8 @@ back, so a secret recorded there stays there. Redaction masks the inputs'
 secrets in what a step writes, but a recorded value is stored as it is, and a
 redacted one would come back wrong. So the run refuses what it knows: storing
 a `Record` fails with `ErrSecretRecorded` on a key or value that holds an
-input `Secret`'s value, or a `Secret` itself, and `Item` on an ID that holds
-one. Event data is masked string by string, so `Custom`, `ItemWith` and
+input `Secret`'s value, or a `Secret` itself, and so does an item whose ID holds
+one. Event data is masked string by string, so `Custom`, `Items.Record` and
 `WithRunData` refuse data with one in an object's key or a number, where
 masking does not reach. A secret a step makes for itself is not caught.
 

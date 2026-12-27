@@ -5,10 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/ruffel/pipeline"
@@ -41,8 +39,7 @@ func items10Run(t *testing.T, j *pipeline.Journal, do func(*pipeline.StepContext
 }
 
 // The targets NewItems names are recorded at once, in one event, as
-// pending, before any result; a reply marks one answered, and a result
-// replaces either.
+// pending, before any result, which replaces that.
 func TestNewItems_NamesItsTargetsAsPending(t *testing.T) {
 	t.Parallel()
 
@@ -61,8 +58,6 @@ func TestNewItems_NamesItsTargetsAsPending(t *testing.T) {
 
 		before = st.Items("p/a")
 
-		items.Answered("node2")
-		items.Answered("node3")
 		items.Add("node3", nil, "14 states")
 
 		st, err = j.State()
@@ -83,7 +78,7 @@ func TestNewItems_NamesItsTargetsAsPending(t *testing.T) {
 	assert.NotEmpty(t, before["node1"].Run)
 
 	assert.Equal(t, map[string]pipeline.ItemStatus{
-		"node1": pipeline.ItemPending, "node2": pipeline.ItemAnswered, "node3": pipeline.ItemPassed,
+		"node1": pipeline.ItemPending, "node2": pipeline.ItemPending, "node3": pipeline.ItemPassed,
 	}, items10Statuses(after))
 	assert.Equal(t, "14 states", after["node3"].Message)
 
@@ -94,60 +89,10 @@ func TestNewItems_NamesItsTargetsAsPending(t *testing.T) {
 	require.NoError(t, err)
 
 	targets := kinds(events, pipeline.EventTargets)
-	require.Len(t, targets, 3, "the names in one event, and one for each reply")
+	require.Len(t, targets, 1, "the names are in one event")
 	assert.Equal(t, []string{"node1", "node2", "node3"}, targets[0].Targets, "each target once")
 	assert.Equal(t, pipeline.ItemPending, targets[0].ItemStatus)
-	assert.Equal(t, []string{"node2"}, targets[1].Targets)
-	assert.Equal(t, pipeline.ItemAnswered, targets[1].ItemStatus)
 	assert.True(t, pipeline.EventTargets.Durable())
-}
-
-// A reply that comes after its target's result, or a second one, records
-// nothing: the result stands.
-func TestItems_AnsweredAfterTheResultRecordsNothing(t *testing.T) {
-	t.Parallel()
-
-	out, errs := recordInStep(t, nil, func(s *pipeline.StepContext) error {
-		items := s.NewItems("node1", "node2")
-		items.Add("node1", nil, "ok")
-		items.Answered("node1")
-		items.Answered("node2")
-		items.Answered("node2")
-		items.Warn("node2", "slow")
-
-		return items.Err()
-	})
-
-	require.NoError(t, errs)
-	assert.Equal(t, map[string]pipeline.ItemStatus{
-		"node1": pipeline.ItemPassed, "node2": pipeline.ItemWarned,
-	}, items10Statuses(out.state.Items("p/a")))
-
-	answered := 0
-
-	for _, e := range kinds(out.events, pipeline.EventTargets) {
-		if e.ItemStatus == pipeline.ItemAnswered {
-			answered++
-		}
-	}
-
-	assert.Equal(t, 1, answered)
-}
-
-// A target answered without being named is one the step is waiting on too.
-func TestItems_AnsweredWithoutBeingNamed(t *testing.T) {
-	t.Parallel()
-
-	out, errs := recordInStep(t, nil, func(s *pipeline.StepContext) error {
-		items := s.NewItems()
-		items.Answered("node1")
-
-		return items.Err()
-	})
-
-	require.ErrorIs(t, errs, pipeline.ErrNoResult)
-	require.EqualError(t, errs, "pipeline: no result for node1")
-	assert.Equal(t, pipeline.ItemAnswered, out.state.Items("p/a")["node1"].Status)
 }
 
 // The error for the targets with no result comes after the failures, and
@@ -178,7 +123,6 @@ func TestNewItems_KeepsAnErrorForAnIDItCannotRecord(t *testing.T) {
 
 	out, errs := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
 		items := s.NewItems("node1", "", "host-"+adminPassword)
-		items.Answered("other-" + adminPassword)
 		items.Add("node1", nil, "ok")
 
 		return items.Err()
@@ -187,8 +131,7 @@ func TestNewItems_KeepsAnErrorForAnIDItCannotRecord(t *testing.T) {
 	require.ErrorIs(t, errs, pipeline.ErrSecretRecorded)
 	require.NotErrorIs(t, errs, pipeline.ErrNoResult, "an id that wasn't named isn't waited on")
 	assert.Equal(t, "pipeline: item id is empty\n"+
-		`pipeline: refused to record a secret: item "host-[secret]" holds an input secret`+"\n"+
-		`pipeline: refused to record a secret: item "other-[secret]" holds an input secret`, errs.Error())
+		`pipeline: refused to record a secret: item "host-[secret]" holds an input secret`, errs.Error())
 	assert.Equal(t, []string{"node1"}, itemIDs(out.state.Items("p/a")))
 
 	for _, e := range out.events {
@@ -196,22 +139,46 @@ func TestNewItems_KeepsAnErrorForAnIDItCannotRecord(t *testing.T) {
 	}
 }
 
-// Pending and answered are not results: Item refuses them.
-func TestItem_RefusesPendingAndAnswered(t *testing.T) {
+// Pending is not a result, nor is what earlier versions marked a target that
+// had replied: Record refuses them.
+func TestItems_RecordRefusesWhatIsNotAResult(t *testing.T) {
 	t.Parallel()
 
-	for _, status := range []pipeline.ItemStatus{pipeline.ItemPending, pipeline.ItemAnswered} {
+	for status, want := range map[pipeline.ItemStatus]string{
+		pipeline.ItemPending: "is not a result", "answered": "unknown item status",
+	} {
 		out, err := recordInStep(t, nil, func(s *pipeline.StepContext) error {
-			return s.Item("node1", status, "")
+			return putItem(s, "node1", status, "", nil)
 		})
 
-		require.ErrorContains(t, err, "is not a result", status)
+		require.ErrorContains(t, err, want)
 		assert.Empty(t, out.state.Items("p/a"), status)
 	}
 }
 
-// Once the step has returned, naming and answering keep ErrStepReturned, as
-// a result does, and a zero Items records no reply.
+// A failure recorded with Record fails the step as one from Add does. With
+// no error to record, the item has only its message.
+func TestItems_RecordAFailure(t *testing.T) {
+	t.Parallel()
+
+	out, errs := recordInStep(t, nil, func(s *pipeline.StepContext) error {
+		items := s.NewItems("node1", "node2")
+		items.Record("node1", pipeline.ItemFailed, "3 states failed", map[string]int{"states": 14})
+		items.Record("node2", pipeline.ItemFailed, "", nil)
+
+		return items.Err()
+	})
+
+	require.EqualError(t, errs, "node1: 3 states failed\nnode2: failed")
+
+	node1 := out.state.Items("p/a")["node1"]
+	assert.Equal(t, "3 states failed", node1.Message)
+	assert.JSONEq(t, `{"states":14}`, string(node1.Data))
+	assert.Nil(t, node1.Error)
+}
+
+// Once the step has returned, naming targets keeps ErrStepReturned, as a
+// result does.
 func TestNewItems_AfterTheStepReturned(t *testing.T) {
 	t.Parallel()
 
@@ -224,55 +191,9 @@ func TestNewItems_AfterTheStepReturned(t *testing.T) {
 	})
 
 	items := late.NewItems("node1")
-	items.Answered("node2")
 	require.ErrorIs(t, items.Err(), pipeline.ErrStepReturned)
 	require.NotErrorIs(t, items.Err(), pipeline.ErrNoResult, "nothing was named")
 	assert.Empty(t, out.state.Items("p/a"))
-
-	var zero pipeline.Items
-
-	zero.Answered("node1")
-	require.ErrorIs(t, zero.Err(), pipeline.ErrStepReturned)
-}
-
-// Replies and results from many goroutines at once lose nothing, and a
-// reply never undoes a result, whichever comes first.
-func TestItems_ConcurrentRepliesAndResults(t *testing.T) {
-	t.Parallel()
-
-	const n = 64
-
-	ids := make([]string, n)
-	for k := range ids {
-		ids[k] = "node" + strconv.Itoa(k)
-	}
-
-	var errs error
-
-	out, _ := recordInStep(t, nil, func(s *pipeline.StepContext) error {
-		items := s.NewItems(ids...)
-
-		var wg sync.WaitGroup
-
-		for _, id := range ids {
-			wg.Go(func() { items.Answered(id) })
-			wg.Go(func() { items.Add(id, nil, "ok") })
-		}
-
-		wg.Wait()
-
-		errs = items.Err()
-
-		return nil
-	})
-
-	require.NoError(t, errs)
-
-	for id, it := range out.state.Items("p/a") {
-		assert.Equal(t, pipeline.ItemPassed, it.Status, id)
-	}
-
-	assert.Len(t, out.state.Items("p/a"), n)
 }
 
 // A target an attempt named and never gave a result stays pending: the next
@@ -283,7 +204,7 @@ func TestNewItems_ALaterAttempt(t *testing.T) {
 
 	j := pipeline.MemoryJournal()
 
-	// The first attempt answers node1 and fails node2; node3 never replies.
+	// The first attempt passes node1 and fails node2; node3 never replies.
 	err := items10Run(t, j, func(sc *pipeline.StepContext) error {
 		items := sc.NewItems("node1", "node2", "node3")
 		items.Add("node1", nil, "ok")
@@ -297,7 +218,7 @@ func TestNewItems_ALaterAttempt(t *testing.T) {
 	var previous map[string]pipeline.ItemState
 
 	err = items10Run(t, j, func(sc *pipeline.StepContext) error {
-		previous = sc.PreviousItems()
+		previous = sc.NewItems().Previous()
 
 		// Naming every target again, node1 included, makes each pending.
 		items := sc.NewItems("node1", "node2", "node3")
@@ -318,7 +239,7 @@ func TestNewItems_ALaterAttempt(t *testing.T) {
 
 	assert.Equal(t, map[string]pipeline.ItemStatus{
 		"node1": pipeline.ItemPassed, "node2": pipeline.ItemFailed, "node3": pipeline.ItemPending,
-	}, items10Statuses(previous), "PreviousItems has the target that got no result as pending")
+	}, items10Statuses(previous), "Previous has the target that got no result as pending")
 }
 
 // A warned target named again has no warning: it has no result.
@@ -371,19 +292,21 @@ func TestPlainObserver_KeepsAWarningOverATargetsStatusItDoesNotKnow(t *testing.T
 	assert.Contains(t, buf.String(), "! 1 warning\n  a: node1 — slow\n", "the warning stands, as it does in the state")
 }
 
-// A targets event with a status this release doesn't know changes nothing.
+// A targets event with a status this release doesn't know changes nothing. A
+// target that an earlier version marked answered still has no result.
 func TestState_PassesOverATargetsStatusItDoesNotKnow(t *testing.T) {
 	t.Parallel()
 
 	st, err := pipeline.Replay([]pipeline.Event{
 		{V: 1, Seq: 1, Kind: pipeline.EventItem, Run: "r1", Path: "p/a", Item: "node1", ItemStatus: pipeline.ItemPassed},
 		{V: 1, Seq: 2, Kind: pipeline.EventTargets, Run: "r1", Path: "p/a", ItemStatus: "queued", Targets: []string{"node1", "node2"}},
-		{V: 1, Seq: 3, Kind: pipeline.EventTargets, Run: "r1", Path: "p/a", ItemStatus: pipeline.ItemAnswered, Targets: []string{"node3"}},
+		// v0.11 and earlier could mark a target that had replied.
+		{V: 1, Seq: 3, Kind: pipeline.EventTargets, Run: "r1", Path: "p/a", ItemStatus: "answered", Targets: []string{"node3"}},
 	})
 	require.NoError(t, err)
 
 	assert.Equal(t, map[string]pipeline.ItemStatus{
-		"node1": pipeline.ItemPassed, "node3": pipeline.ItemAnswered,
+		"node1": pipeline.ItemPassed, "node3": pipeline.ItemPending,
 	}, items10Statuses(st.Items("p/a")))
 }
 
@@ -396,7 +319,6 @@ func TestNewItems_RaisesNoSchemaVersion(t *testing.T) {
 
 	require.NoError(t, items10Run(t, j, func(sc *pipeline.StepContext) error {
 		items := sc.NewItems("node1", "node2")
-		items.Answered("node1")
 		items.Add("node1", nil, "ok")
 
 		return nil
@@ -410,14 +332,12 @@ func TestNewItems_RaisesNoSchemaVersion(t *testing.T) {
 	}
 }
 
-// The slog observer logs the targets a step names in one record, at Info,
-// and each reply at Debug.
+// The slog observer logs the targets a step names in one record, at Info.
 func TestSlogObserver_LogsTargets(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "deploy", pipeline.Effect("apply", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 		items := sc.NewItems("node1", "node2")
-		items.Answered("node2")
 		items.Add("node2", nil, "ok")
 		items.Add("node1", nil, "ok")
 
@@ -435,21 +355,11 @@ func TestSlogObserver_LogsTargets(t *testing.T) {
 		}
 	}
 
-	require.Len(t, targets, 2)
+	require.Len(t, targets, 1)
 	assert.Equal(t, "INFO", targets[0].level())
 	assert.Equal(t, []string{"item_status", "path", "run", "targets"}, targets[0].keys())
 	assert.Equal(t, "pending", targets[0]["item_status"])
 	assert.Equal(t, []any{"node1", "node2"}, targets[0]["targets"])
-	assert.Equal(t, "DEBUG", targets[1].level())
-	assert.Equal(t, "answered", targets[1]["item_status"])
-	assert.Equal(t, []any{"node2"}, targets[1]["targets"])
-
-	var info bytes.Buffer
-
-	_, err = pipeline.Run(t.Context(), plan, pipeline.MemoryJournal(), pipeline.WithObservers(
-		pipeline.NewSlogObserver(slog.New(slog.NewTextHandler(&info, nil)), pipeline.SlogOptions{})))
-	require.NoError(t, err)
-	assert.Equal(t, 1, strings.Count(info.String(), "msg=targets"), "a reply is not logged at Info")
 }
 
 // DescribeState says how many of a step's targets have no result.
@@ -460,7 +370,6 @@ func TestDescribeState_SaysWhichTargetsHaveNoResult(t *testing.T) {
 
 	err := items10Run(t, j, func(sc *pipeline.StepContext) error {
 		items := sc.NewItems("node1", "node2", "node3")
-		items.Answered("node2")
 		items.Add("node3", nil, "ok")
 
 		return items.Err()
@@ -471,7 +380,7 @@ func TestDescribeState_SaysWhichTargetsHaveNoResult(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Contains(t, pipeline.DescribeState(st),
-		"failed       └── a  (pipeline: no result for 2 targets: node1, node2; 2 of 3 targets without a result, 1 answered)\n")
+		"failed       └── a  (pipeline: no result for 2 targets: node1, node2; 2 of 3 targets without a result)\n")
 }
 
 // A step that names its targets up front shows each one as pending before
@@ -488,7 +397,6 @@ func ExampleStepContext_NewItems() {
 		items := sc.NewItems(nodes...)
 
 		for _, r := range []reply{{node: "node2"}, {node: "node1", err: errors.New("2 states failed")}} {
-			items.Answered(r.node)
 			items.Add(r.node, r.err, "14 states")
 		}
 

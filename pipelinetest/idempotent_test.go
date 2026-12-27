@@ -39,7 +39,7 @@ func (s install) Run(_ context.Context, sc *pipeline.StepContext) error {
 
 	s.n.installed = true
 
-	if err := sc.Item("node1", pipeline.ItemPassed, "installed"); err != nil {
+	if err := passItem(sc, "node1", "installed"); err != nil {
 		return err
 	}
 

@@ -384,7 +384,7 @@ func TestResume_ReplaysASkippedStepsSignal(t *testing.T) {
 	assert.Zero(t, c.get("rest"), "the signal still ends the group, without running the step that gave it")
 }
 
-func TestResume_PriorAndPreviousItems(t *testing.T) {
+func TestResume_PriorAndPreviousResults(t *testing.T) {
 	t.Parallel()
 
 	type seen struct {
@@ -412,19 +412,19 @@ func TestResume_PriorAndPreviousItems(t *testing.T) {
 				func(_ context.Context, s *pipeline.StepContext) error { return putValue(s, "dir", "/backups/1") }))),
 			pipeline.Group("node2", pipeline.Effect("work", pipeline.StepFunc(
 				func(_ context.Context, s *pipeline.StepContext) error {
-					got[len(got)-1].items = s.PreviousItems()
+					got[len(got)-1].items = s.NewItems().Previous()
 
-					if err := s.Item("disk1", pipeline.ItemPassed, ""); err != nil {
+					if err := putItem(s, "disk1", pipeline.ItemPassed, "", nil); err != nil {
 						return err
 					}
 
 					if busy {
-						_ = s.Item("disk2", pipeline.ItemFailed, "busy")
+						_ = putItem(s, "disk2", pipeline.ItemFailed, "busy", nil)
 
 						return errors.New("disk2 busy")
 					}
 
-					return s.Item("disk2", pipeline.ItemPassed, "")
+					return putItem(s, "disk2", pipeline.ItemPassed, "", nil)
 				}))),
 		),
 	)
@@ -479,7 +479,7 @@ func TestResume_AfterAForcedAttemptThatFailed(t *testing.T) {
 			pipeline.Effect("work", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 				c.add("work")
 
-				return s.Item("disk1", pipeline.ItemPassed, "")
+				return putItem(s, "disk1", pipeline.ItemPassed, "", nil)
 			})),
 		),
 	)

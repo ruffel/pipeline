@@ -231,10 +231,10 @@ func TestItem_RefusesAnIDThatHoldsAnInputSecret(t *testing.T) {
 
 	for name, do := range map[string]func(*pipeline.StepContext, string) error{
 		"Item": func(s *pipeline.StepContext, id string) error {
-			return s.Item(id, pipeline.ItemPassed, "ok")
+			return putItem(s, id, pipeline.ItemPassed, "ok", nil)
 		},
-		"ItemWith": func(s *pipeline.StepContext, id string) error {
-			return s.ItemWith(id, pipeline.ItemPassed, "ok", map[string]string{"host": "db"})
+		"Record": func(s *pipeline.StepContext, id string) error {
+			return putItem(s, id, pipeline.ItemPassed, "ok", map[string]string{"host": "db"})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -255,11 +255,11 @@ func TestItem_RefusesAnIDThatHoldsAnInputSecret(t *testing.T) {
 
 // Item data is redacted, as a message is, so a secret in it is masked
 // rather than refused.
-func TestItemWith_StillRedactsASecretInItsData(t *testing.T) {
+func TestItemsRecord_StillRedactsASecretInItsData(t *testing.T) {
 	t.Parallel()
 
 	out, err := recordInStep(t, newSecretInputs(), func(s *pipeline.StepContext) error {
-		return s.ItemWith("db", pipeline.ItemFailed, "rejected "+adminPassword,
+		return putItem(s, "db", pipeline.ItemFailed, "rejected "+adminPassword,
 			map[string]string{"tried": adminPassword})
 	})
 
@@ -285,7 +285,7 @@ func TestRecord_AcceptsWhatOnlySharesAShortSecret(t *testing.T) {
 			return err
 		}
 
-		return s.Item("banana", pipeline.ItemPassed, "")
+		return putItem(s, "banana", pipeline.ItemPassed, "", nil)
 	})
 
 	require.NoError(t, err)

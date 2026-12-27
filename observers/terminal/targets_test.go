@@ -26,15 +26,14 @@ func targetsNodes(n int) []string {
 
 // A step that names its targets gets one line for them, which names them
 // when there are few and only counts them when there are many, and each
-// result's row says how many are back. A target that answered and never
-// got a result is counted on the step's line.
+// result's row says how many are back. A target that never got
+// a result is counted on the step's line.
 func TestObserver_TargetsNamedBeforeTheirResults(t *testing.T) {
 	t.Parallel()
 
 	plan, err := pipeline.NewPlan("upgrade",
 		pipeline.Effect("drain", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
 			items := sc.NewItems("web1", "web2")
-			items.Answered("web2")
 			items.Add("web2", nil, "drained")
 			items.Warn("web1", "slow to drain")
 
@@ -45,8 +44,6 @@ func TestObserver_TargetsNamedBeforeTheirResults(t *testing.T) {
 			nodes := targetsNodes(12)
 			items := sc.NewItems(nodes...)
 
-			items.Answered("node3")
-			items.Answered("node7")
 			items.Add("node3", nil, "2.4 installed")
 
 			for _, id := range nodes {
@@ -85,8 +82,7 @@ func TestObserver_TargetsNamedBeforeTheirResults(t *testing.T) {
 }
 
 // Targets mid-run: one line for 300 targets, and a row for each result so
-// far, which counts the targets that answered as back, with no step line
-// yet to sum them.
+// far, with no step line yet to sum them.
 func TestObserver_TargetsMidRun(t *testing.T) {
 	t.Parallel()
 
@@ -94,10 +90,9 @@ func TestObserver_TargetsMidRun(t *testing.T) {
 		pipeline.Event{Kind: pipeline.EventRunStarted, Path: "upgrade", Plan: upgrade()},
 		pipeline.Event{Kind: pipeline.EventStepStarted, Path: "upgrade/backup"},
 		pipeline.Event{Kind: pipeline.EventTargets, Path: "upgrade/backup", ItemStatus: pipeline.ItemPending, Targets: targetsNodes(300)},
-		pipeline.Event{Kind: pipeline.EventTargets, Path: "upgrade/backup", ItemStatus: pipeline.ItemAnswered, Targets: []string{"node12"}},
-		pipeline.Event{Kind: pipeline.EventTargets, Path: "upgrade/backup", ItemStatus: pipeline.ItemAnswered, Targets: []string{"node40"}},
+		// v0.11 and earlier could mark a target that had replied.
+		pipeline.Event{Kind: pipeline.EventTargets, Path: "upgrade/backup", ItemStatus: "answered", Targets: []string{"node12"}},
 		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/backup", Item: "node12", ItemStatus: pipeline.ItemPassed},
-		pipeline.Event{Kind: pipeline.EventTargets, Path: "upgrade/backup", ItemStatus: pipeline.ItemAnswered, Targets: []string{"node2"}},
 		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/backup", Item: "node40", ItemStatus: pipeline.ItemWarned, Message: "disk 91% full"},
 		// A result for a target the step never named has no count.
 		pipeline.Event{Kind: pipeline.EventItem, Path: "upgrade/backup", Item: "witness", ItemStatus: pipeline.ItemPassed},
@@ -105,8 +100,8 @@ func TestObserver_TargetsMidRun(t *testing.T) {
 
 	assert.Equal(t, `· backup
 │ ◌ 300 targets pending
-│ ✓ node12 · 2 of 300 back
-│ ! node40 · 3 of 300 back — disk 91% full
+│ ✓ node12 · 1 of 300 back
+│ ! node40 · 2 of 300 back — disk 91% full
 │ ✓ witness
 `, out[strings.LastIndex(out, "╯\n")+len("╯\n"):])
 }
@@ -130,7 +125,7 @@ func TestObserver_TargetsNamedAgain(t *testing.T) {
 		pipeline.Event{Kind: pipeline.EventStepRetry, Path: "upgrade/apply", Try: 1, Error: &pipeline.ErrorInfo{Message: "flaky"}},
 		pipeline.Event{Kind: pipeline.EventStepRunning, Path: "upgrade/apply", Try: 2},
 		targets(pipeline.ItemPending, "node1"),
-		targets(pipeline.ItemAnswered, "node2"),
+		targets(pipeline.ItemPending, "node2"),
 		// node3 keeps its result, and a status this release doesn't know
 		// changes nothing.
 		targets(pipeline.ItemStatus("lost"), "node3"),
@@ -142,8 +137,8 @@ func TestObserver_TargetsNamedAgain(t *testing.T) {
 
 	assert.Contains(t, out, "│ ◌ 1 target pending: node1\n")
 	assert.Contains(t, out, "│ ◌ 2 targets pending: node3, node4\n")
-	assert.Contains(t, out, "│ ! node3 · 2 of 4 back — reboot due\n")
-	assert.Contains(t, out, "✓ apply · 1 warned, 1 answered, 2 pending\n")
+	assert.Contains(t, out, "│ ! node3 · 1 of 4 back — reboot due\n")
+	assert.Contains(t, out, "✓ apply · 1 warned, 3 pending\n")
 
 	box := out[strings.LastIndex(out, "╭"):]
 	assert.Contains(t, box, "1 warning:")

@@ -852,8 +852,8 @@ func TestStepContext_ZeroValueIsInert(t *testing.T) {
 
 	_, err := getValue(&s, "p/a", "k", new(int))
 	require.ErrorIs(t, err, pipeline.ErrStepReturned)
-	require.ErrorIs(t, s.Item("n1", pipeline.ItemPassed, ""), pipeline.ErrStepReturned)
-	assert.Empty(t, s.PreviousItems())
+	require.ErrorIs(t, putItem(&s, "n1", pipeline.ItemPassed, "", nil), pipeline.ErrStepReturned)
+	assert.Empty(t, (&s).NewItems().Previous())
 }
 
 // -----------------------------------------------------------------------------
@@ -933,17 +933,17 @@ func TestRun_Items(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("stage", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
-			if len(s.PreviousItems()) != 0 {
+			if len(s.NewItems().Previous()) != 0 {
 				previous = errors.New("a first attempt has no previous items")
 			}
 
-			badStatus = s.Item("node9", "maybe", "")
+			badStatus = putItem(s, "node9", "maybe", "", nil)
 
-			if err := s.Item("node7", pipeline.ItemFailed, "timeout"); err != nil {
+			if err := putItem(s, "node7", pipeline.ItemFailed, "timeout", nil); err != nil {
 				return err
 			}
 
-			return s.Item("node8", pipeline.ItemPassed, "")
+			return putItem(s, "node8", pipeline.ItemPassed, "", nil)
 		}))))
 
 	require.NoError(t, out.err)

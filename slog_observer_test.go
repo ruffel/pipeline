@@ -130,7 +130,7 @@ func slogObsBusy(_ context.Context, sc *pipeline.StepContext) error {
 		return err
 	}
 
-	if err := sc.Item("node1", pipeline.ItemWarned, "held back"); err != nil {
+	if err := putItem(sc, "node1", pipeline.ItemWarned, "held back", nil); err != nil {
 		return err
 	}
 

@@ -67,7 +67,7 @@
 //     and tool that loads it.
 //   - The run's inputs: [InputsOf].
 //   - Per-target results: [StepContext.NewItems], for a step that fails at
-//     the end if any target did, or [StepContext.Item].
+//     the end if any target did.
 //   - Messages and progress: [StepContext.Info], [StepContext.Warn],
 //     [StepContext.RecordWarning], [StepContext.Progress], and
 //     [StepContext.Logger] for a step that logs through slog.

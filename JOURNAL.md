@@ -123,16 +123,16 @@ What each one means:
   with. The latest `item` for a target replaces the one before, `data`,
   `error` and all.
 - **`targets`** names targets of a step that have no result yet: `targets`
-  is their IDs, and `itemStatus` says what they are. `pending` is a step
-  naming the targets it is about to act on, with `NewItems`, all in one
-  event, so a viewer can draw every one before any result comes in.
-  `answered` is one of them replying, with `Items.Answered`, before its
-  result is recorded. Each target's next `item` replaces what this says of
+  is their IDs, and `itemStatus` is `pending`. A step names the targets it is
+  about to act on with `NewItems`, all in one event, so a viewer can draw
+  every one before any result comes in. Each target's next `item` replaces what this says of
   it, as the latest `item` replaces the one before, and a `targets` event
   replaces an earlier `item` for a target in turn: a target named again on a
   later attempt is pending again. A target that never gets an `item` stays
-  `pending` or `answered`, in an attempt that has ended too: no result was
-  recorded for it, and nothing says its work was done.
+  `pending`, in an attempt that has ended too: no result was recorded for it,
+  and nothing says its work was done. v0.11 and earlier could also mark a
+  target `answered`: it had replied, and its result was still to be recorded.
+  It reads as `pending`.
 - **`progress`** reports on the task its `key` names. `started` is when the
   step first reported on that task in this attempt, and every report of the
   task repeats it: a viewer that joins late shows how long the task has run
@@ -196,7 +196,7 @@ what it is, so it raises no `v`.
 | `reason`     | a skipped or recovered outcome | `done`, `earlier-attempt`, `recovered`, `settled`, `group-skipped`, `run-skipped`, `no-undo`, `condition` |
 | `skip`       | `step.finished`                | `skip-group`, `skip-run`: what the step's `Run` asked for                                                 |
 | `itemStatus` | `item`                         | `passed`, `failed`, `skipped`, `warned`                                                                   |
-| `itemStatus` | `targets`                      | `pending`, `answered`                                                                                     |
+| `itemStatus` | `targets`                      | `pending`, and `answered` from v0.11 and earlier                                                          |
 | `level`      | `message`                      | `info`, `warn`                                                                                            |
 | `stream`     | `output`                       | `stdout`, `stderr`                                                                                        |
 | `mode`       | `stop.requested`               | `graceful`, `cancel`                                                                                      |

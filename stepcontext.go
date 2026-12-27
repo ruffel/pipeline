@@ -41,16 +41,16 @@ const (
 	MaxStepOutput = 16 << 20
 )
 
-// ErrSecretRecorded is matched by the error [Record.Store],
-// [Record.StoreOnce], [StepContext.Item] and [StepContext.ItemWith]
-// return when what they would store holds a secret: the value of an input
-// [Secret], or a Secret itself. Nothing was recorded. The error names the
-// key or item, with the secret masked.
+// ErrSecretRecorded is matched by the error [Record.Store] and
+// [Record.StoreOnce] return, and [Items] keeps, when what they would store
+// holds a secret: the value of an input [Secret], or a Secret itself.
+// Nothing was recorded. The error names the key or item, with the secret
+// masked.
 //
-// [StepContext.Custom], [StepContext.ItemWith] and [Items.AddWith] return
-// one too, and send nothing, for data that holds the value of an input
-// Secret where redaction does not reach it: in an object's key or a number.
-// So does [Run], before it starts an attempt, for such data given with
+// It is matched too by the error for data that holds the value of an input
+// Secret where redaction does not reach it, in an object's key or a number:
+// from [StepContext.Custom] and [Items.Record], which record nothing, and
+// from [Run], before it starts an attempt, for data given with
 // [WithRunData].
 var ErrSecretRecorded = errors.New("pipeline: refused to record a secret")
 
@@ -283,64 +283,6 @@ func (s *StepContext) Progress(key, msg string, current, total int) {
 	})
 }
 
-// Item records the step's result for one target, such as one host of a call
-// that fans out over many. It is durable: a later attempt reads it back with
-// PreviousItems.
-//
-// It is a record, and nothing acts on it. The run does not know which
-// targets a step has, so one that is never reported is not missed, even one
-// the step named with [StepContext.NewItems]. A failed item does not fail
-// the step, which passes or fails by what its Run returns. And what a later
-// attempt does about each target is the step's to decide, from
-// PreviousItems. The latest result for a target replaces the one before.
-//
-// The status is a result: [ItemPassed], [ItemFailed], [ItemSkipped] or
-// [ItemWarned]. [ItemPending] and [ItemAnswered] are not, and Item refuses
-// them: NewItems names a step's targets, and [Items.Answered] marks one.
-//
-// A target that passed with something wrong is [ItemWarned], with the
-// message saying what. [State.Warnings] lists such items.
-//
-// The id is stored as it is, not redacted. Item returns an error matching
-// [ErrSecretRecorded], and records nothing, if the id holds the value of an
-// input [Secret]: one that the run would mask in a message.
-func (s *StepContext) Item(id string, status ItemStatus, msg string) error {
-	return s.ItemWith(id, status, msg, nil)
-}
-
-// ItemWith is Item, with data of the step's own about the result: small and
-// structured, for whatever reads the journal to show or act on, such as the
-// host a check ran against, or a fingerprint an operator is to verify. It
-// saves putting such things in the id or the message, to be parsed out
-// again.
-//
-// The data is encoded as JSON when ItemWith is called, and kept with the
-// item in [ItemState], until the target's next result replaces both. Nil is
-// no data. ItemWith returns an error, and records nothing, if the data
-// can't be encoded or is larger than [MaxItemDataBytes]. Strings in it are
-// redacted, as a message is. Like Item, it refuses an id that holds the
-// value of an input [Secret], and it refuses data that holds one where
-// redaction does not reach, in an object's key or a number, with an error
-// matching [ErrSecretRecorded].
-func (s *StepContext) ItemWith(id string, status ItemStatus, msg string, data any) error {
-	return s.item(id, status, msg, data, nil)
-}
-
-// PreviousItems returns the results this step recorded for each target in
-// earlier attempts, so a retry can skip the targets that already passed.
-//
-// A target an earlier attempt named with [StepContext.NewItems] and gave no
-// result is [ItemPending] or [ItemAnswered]: that attempt was interrupted,
-// or its step ended without the target's result. Neither says the target's
-// work was done, so treat it as a target to act on again.
-func (s *StepContext) PreviousItems() map[string]ItemState {
-	if s.r == nil {
-		return map[string]ItemState{}
-	}
-
-	return s.r.prior.Items(s.n.path)
-}
-
 // Prior returns where the group or step at path stood when this attempt
 // started: whether an earlier attempt reached it, finished it, or called its
 // Run. It does not change during the attempt. It is for steps that bring the
@@ -434,17 +376,17 @@ func (s *StepContext) clock() Clock {
 	return s.r.clock
 }
 
-// item is ItemWith, recording failed, if not nil, as the item's error.
-func (s *StepContext) item(id string, status ItemStatus, msg string, data any, failed *ErrorInfo) error {
+// item records a result for the target with this id. info is the error it
+// failed with, if there was one.
+func (s *StepContext) item(id string, status ItemStatus, msg string, data any, info *ErrorInfo) error {
 	if err := s.checkItemID(id); err != nil {
 		return err
 	}
 
 	switch status {
 	case ItemPassed, ItemFailed, ItemSkipped, ItemWarned:
-	case ItemPending, ItemAnswered:
-		return fmt.Errorf("pipeline: item %q: %s is not a result: name the targets with NewItems, "+
-			"and mark one with Items.Answered", id, status)
+	case ItemPending:
+		return fmt.Errorf("pipeline: item %q: %s is not a result: name the targets with NewItems", id, status)
 	default:
 		return fmt.Errorf("pipeline: unknown item status %q", status)
 	}
@@ -467,7 +409,7 @@ func (s *StepContext) item(id string, status ItemStatus, msg string, data any, f
 		}
 	}
 
-	return s.emit(Event{Kind: EventItem, Item: id, ItemStatus: status, Message: msg, Data: raw, Error: failed})
+	return s.emit(Event{Kind: EventItem, Item: id, ItemStatus: status, Message: msg, Data: raw, Error: info})
 }
 
 // checkItemID returns an error if id can't be recorded as an item's: it is
@@ -482,12 +424,6 @@ func (s *StepContext) checkItemID(id string) error {
 	}
 
 	return nil
-}
-
-// targets records that the targets with these ids, already checked, are
-// pending or answered.
-func (s *StepContext) targets(status ItemStatus, ids []string) error {
-	return s.emit(Event{Kind: EventTargets, ItemStatus: status, Targets: ids})
 }
 
 func (s *StepContext) storeRecord(owner, key string, value any, once bool) (bool, error) {

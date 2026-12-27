@@ -46,8 +46,8 @@ type SlogOptions struct {
 //     that failed, and a failed item.
 //   - Warn: a run, group or gate that was stopped, a retry, a warning, a
 //     warned item, a warn message and a change of plan.
-//   - Debug: step.running, custom events, targets that answered, and
-//     output and progress where [SlogOptions] turns them on.
+//   - Debug: step.running, custom events, and output and progress where
+//     [SlogOptions] turns them on.
 //   - Info: everything else.
 //
 // The handler's own level decides what is written: the observer asks it
@@ -162,10 +162,6 @@ func slogLevel(e Event) slog.Level {
 	case EventItem:
 		return slogItemLevel(e.ItemStatus)
 	case EventTargets:
-		if e.ItemStatus == ItemAnswered {
-			return slog.LevelDebug
-		}
-
 		return slog.LevelInfo
 	case EventMessage:
 		if e.Level == LevelWarn {
@@ -206,7 +202,7 @@ func slogItemLevel(s ItemStatus) slog.Level {
 		return slog.LevelError
 	case ItemWarned:
 		return slog.LevelWarn
-	case ItemPassed, ItemSkipped, ItemPending, ItemAnswered:
+	case ItemPassed, ItemSkipped, ItemPending:
 		return slog.LevelInfo
 	default:
 		return slog.LevelInfo

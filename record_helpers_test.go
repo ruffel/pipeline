@@ -1,6 +1,10 @@
 package pipeline_test
 
-import "github.com/ruffel/pipeline"
+import (
+	"errors"
+
+	"github.com/ruffel/pipeline"
+)
 
 // The tests record values under keys made up as they go, so they name each
 // where it is used, and not in a [pipeline.Record] of its own.
@@ -34,4 +38,23 @@ func liveInputs(from pipeline.InputsReader) any {
 	in, _ := pipeline.InputsOf[any](from)
 
 	return in
+}
+
+// putItem records one result for a target, and returns why it couldn't be
+// recorded, if it couldn't. A failed one is not returned.
+func putItem(sc *pipeline.StepContext, id string, status pipeline.ItemStatus, msg string, data any) error {
+	items := sc.NewItems()
+	items.Record(id, status, msg, data)
+
+	joined, ok := items.Err().(interface{ Unwrap() []error })
+	if !ok {
+		return nil
+	}
+
+	errs := joined.Unwrap()
+	if status == pipeline.ItemFailed {
+		errs = errs[1:]
+	}
+
+	return errors.Join(errs...)
 }

@@ -24,7 +24,7 @@ func recording(c *calls, name string, failing *bool) pipeline.Step {
 			return err
 		}
 
-		if err := sc.Item("node1", pipeline.ItemPassed, ""); err != nil {
+		if err := putItem(sc, "node1", pipeline.ItemPassed, "", nil); err != nil {
 			return err
 		}
 

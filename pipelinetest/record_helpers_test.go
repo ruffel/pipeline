@@ -19,3 +19,11 @@ func getValue[T any](from pipeline.RecordReader, path, key string, v *T) (bool, 
 
 	return found, err
 }
+
+// passItem records that the target with this id passed.
+func passItem(sc *pipeline.StepContext, id, msg string) error {
+	items := sc.NewItems()
+	items.Add(id, nil, msg)
+
+	return items.Err()
+}

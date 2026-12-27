@@ -405,10 +405,10 @@ func TestPlainObserver_ListsTheAttemptsWarnings(t *testing.T) {
 		})),
 		pipeline.Group("nodes", pipeline.Effect("packages", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
 			for _, err := range []error{
-				s.Item("node1", pipeline.ItemWarned, "slow mirror"),
-				s.Item("node1", pipeline.ItemPassed, ""),
-				s.Item("node2", pipeline.ItemPassed, ""),
-				s.Item("node3", pipeline.ItemWarned, "held back\nat 2.3"),
+				putItem(s, "node1", pipeline.ItemWarned, "slow mirror", nil),
+				putItem(s, "node1", pipeline.ItemPassed, "", nil),
+				putItem(s, "node2", pipeline.ItemPassed, "", nil),
+				putItem(s, "node3", pipeline.ItemWarned, "held back\nat 2.3", nil),
 			} {
 				if err != nil {
 					return err
@@ -464,7 +464,7 @@ func TestPlainObserver_ListsWarningsOfARunThatDoesNotPass(t *testing.T) {
 
 		out := runPlan(t, ctx, mustPlan(t, warn,
 			pipeline.Effect("b", pipeline.StepFunc(func(ctx context.Context, s *pipeline.StepContext) error {
-				if err := s.Item("n1", pipeline.ItemWarned, ""); err != nil {
+				if err := putItem(s, "n1", pipeline.ItemWarned, "", nil); err != nil {
 					return err
 				}
 

@@ -77,9 +77,8 @@ var (
 	ErrStepReturned = errors.New("pipeline: the step has returned")
 
 	// ErrNoResult is matched by the error [Items.Err] returns for the
-	// targets that were named with [StepContext.NewItems], or marked
-	// [Items.Answered], and have no result: they are still [ItemPending]
-	// or [ItemAnswered].
+	// targets that were named with [StepContext.NewItems] and have no
+	// result: they are still [ItemPending].
 	ErrNoResult = errors.New("pipeline: a target has no result")
 
 	// ErrUnknownPath is matched by the error [Record.Load] returns for a path

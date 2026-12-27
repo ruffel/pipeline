@@ -63,7 +63,7 @@ func (r *redactor) text(s string) string {
 // paths, labels, keys and recorded values are left alone: they are the
 // plan's and the step's own data, which must not be secret. Record and Item
 // refuse a value or ID that holds an input secret, rather than redact it,
-// and Custom, ItemWith and WithRunData refuse data that holds one where
+// and Custom, Items.Record and WithRunData refuse data that holds one where
 // this does not reach: see keepsJSON.
 func (r *redactor) event(e Event) Event {
 	if !r.active() {

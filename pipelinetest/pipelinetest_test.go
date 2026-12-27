@@ -27,7 +27,7 @@ func (w work) Run(_ context.Context, s *pipeline.StepContext) error {
 		return err
 	}
 
-	return s.Item("n", pipeline.ItemPassed, "")
+	return passItem(s, "n", "")
 }
 
 func tenSteps(t *testing.T, runs *int) *pipeline.Plan {
@@ -289,7 +289,7 @@ func (w realWork) Run(_ context.Context, s *pipeline.StepContext) error {
 		return err
 	}
 
-	return s.Item("n", pipeline.ItemPassed, "")
+	return passItem(s, "n", "")
 }
 
 // Whatever point a run crashes at, resuming it finishes the plan with every

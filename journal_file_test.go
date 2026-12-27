@@ -447,7 +447,7 @@ func TestInspect_FastReplayMatchesAFullDecode(t *testing.T) {
 					return err
 				}
 
-				if err := s.Item("node1", pipeline.ItemFailed, "busy"); err != nil {
+				if err := putItem(s, "node1", pipeline.ItemFailed, "busy", nil); err != nil {
 					return err
 				}
 

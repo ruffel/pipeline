@@ -47,7 +47,7 @@ func warn11Records(s *pipeline.StepContext, warning string, items ...string) err
 			status = pipeline.ItemWarned
 		}
 
-		errs = append(errs, s.Item(id, status, msg))
+		errs = append(errs, putItem(s, id, status, msg, nil))
 	}
 
 	return errors.Join(errs...)
@@ -68,7 +68,7 @@ func TestRecordWarning_AnUndoThatPassesKeepsWhatItRecorded(t *testing.T) {
 
 	plan := mustPlan(t, pipeline.Effect("a", warn11Step{
 		run: func(_ context.Context, s *pipeline.StepContext) error {
-			previous = s.PreviousItems()
+			previous = s.NewItems().Previous()
 
 			if undone {
 				return nil

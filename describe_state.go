@@ -252,30 +252,22 @@ func (v stateView) line(n NodeSpec, prefix, role string) {
 	v.b.WriteString(line + "\n")
 }
 
-// targetsNote says how many of a step's targets have no result, and how
-// many of those answered, if any targets have none.
+// targetsNote says how many of a step's targets have no result, if any have
+// none.
 func targetsNote(items map[string]ItemState) string {
-	var pending, answered int
+	pending := 0
 
 	for _, it := range items {
-		switch it.Status { //nolint:exhaustive // Every result counts the same.
-		case ItemPending:
+		if it.Status == ItemPending {
 			pending++
-		case ItemAnswered:
-			answered++
 		}
 	}
 
-	if pending+answered == 0 {
+	if pending == 0 {
 		return ""
 	}
 
-	note := fmt.Sprintf("%d of %s without a result", pending+answered, count(len(items), "target"))
-	if answered > 0 {
-		note += fmt.Sprintf(", %d answered", answered)
-	}
-
-	return note
+	return fmt.Sprintf("%d of %s without a result", pending, count(len(items), "target"))
 }
 
 // outcomeNote says why an element was skipped, and whether its work is

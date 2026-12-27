@@ -107,13 +107,12 @@ func (m markedStep) Run(ctx context.Context, sc *pipeline.StepContext) error {
 }
 
 func health(_ context.Context, sc *pipeline.StepContext) error {
+	items := sc.NewItems()
 	for _, n := range []string{"node1", "node2", "node3", "node4"} {
-		if err := sc.Item(n, pipeline.ItemPassed, "healthy"); err != nil {
-			return err
-		}
+		items.Add(n, nil, "healthy")
 	}
 
-	return nil
+	return items.Err()
 }
 
 func diskSpace(ctx context.Context, sc *pipeline.StepContext) error {

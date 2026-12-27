@@ -169,8 +169,8 @@ func TestDescribeState_Warnings(t *testing.T) {
 
 	items := func(_ context.Context, sc *pipeline.StepContext) error {
 		return errors.Join(
-			sc.Item("db1", pipeline.ItemPassed, ""),
-			sc.Item("db2", pipeline.ItemWarned, "replica lag 40s"),
+			putItem(sc, "db1", pipeline.ItemPassed, "", nil),
+			putItem(sc, "db2", pipeline.ItemWarned, "replica lag 40s", nil),
 		)
 	}
 

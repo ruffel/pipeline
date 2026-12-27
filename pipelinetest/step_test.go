@@ -27,7 +27,7 @@ func TestRunStep_ReturnsWhatTheStepRecorded(t *testing.T) {
 			_, _ = fmt.Fprintln(sc.Stdout(), long)
 			_, _ = fmt.Fprintln(sc.Stderr(), "E: oops")
 
-			if err := sc.Item("node1", pipeline.ItemPassed, "ok"); err != nil {
+			if err := passItem(sc, "node1", "ok"); err != nil {
 				return err
 			}
 

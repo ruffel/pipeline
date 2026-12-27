@@ -661,7 +661,10 @@ func TestObserver_ARealRun(t *testing.T) {
 	plan, err := pipeline.NewPlan("deploy",
 		pipeline.Group("hosts",
 			pipeline.Effect("web1", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
-				return sc.Item("disk0", pipeline.ItemPassed, "")
+				items := sc.NewItems()
+				items.Add("disk0", nil, "")
+
+				return items.Err()
 			})),
 			pipeline.Effect("web2", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 				return errors.New("unreachable")

@@ -397,44 +397,41 @@ The `StepContext` is the step's way into the run:
   not the result.
   A `Record[T]` declares a key, its owner and its type once; see
   [Recorded values and inputs](#recorded-values-and-inputs).
-- `Item` records a result for one target of a step that fans out, such as one
-  host, and `PreviousItems` reads them back on a later attempt. It is a record
-  and no more: the run doesn't know which targets a step has, a failed item
-  doesn't fail the step, and what to do about each target next time is the
-  step's to decide. `ItemWith` adds small data of the step's own to a result,
-  such as the host it is about, so that a viewer need not parse it out of the
-  ID or the message.
-- `NewItems` returns a new collector for a step that goes through all its
-  targets and fails at the end if any of them did, safe to share between
-  goroutines. Each call returns a new one that keeps no errors from any
-  other, so call it once and share it.
-  `Add(id, err, msg)` records the target as passed with `msg` if `err` is nil,
-  and otherwise as failed with the error's text, keeping the error prefixed
-  with the ID, so that `errors.Is` and `errors.As` still find it. `Warn` and
-  `Skip` record `ItemWarned` and `ItemSkipped`, and don't fail the step; each
-  has a `…With` form that adds data, as `ItemWith` does. `Err` joins, in the
-  order they were kept, the failures and any error recording a result
-  returned, such as one matching `ErrSecretRecorded` or a journal that can't
-  be written, for the step to return. The items are records like any other:
-  what fails the step is that it returns `Err`. A failed item keeps its
-  error, with its code and details, in `ItemState.Error`.
+- `NewItems` returns a collector for a step that fans out over targets, such
+  as hosts: it records a result for each, durably, and keeps the errors, so
+  that the step goes through all its targets and fails at the end if any of
+  them did. It is safe to share between goroutines. Each call returns a new
+  one that keeps no errors from any other, so call it once and share it.
+  - `Add(id, err, msg)` records the target as passed with `msg` if `err` is
+    nil, and otherwise as failed with the error's text. It keeps the error,
+    prefixed with the ID, so that `errors.Is` and `errors.As` still find it,
+    and records its code and details in `ItemState.Error`.
+  - `Warn` and `Skip` record `ItemWarned` and `ItemSkipped`, and don't fail
+    the step.
+  - `Record(id, status, msg, data)` records any of these with small data of
+    the step's own, such as the host a result is about, so that a viewer need
+    not parse it out of the ID or the message.
+  - `Err` joins, in the order they were kept, the failures and any error
+    recording a result returned, such as one matching `ErrSecretRecorded` or a
+    journal that can't be written, for the step to return.
+  - `Previous` returns the results of earlier attempts, for a retry that skips
+    the targets already done.
+
+  The items are records and no more: the run takes no notice of them. What
+  fails the step is that it returns `Err`, and what to do about each target
+  next time is the step's to decide.
 - `NewItems(ids...)` also names the targets the step is about to act on, for
   a step that has nothing to show until they reply, such as one call that
   runs on every node at once. They are recorded at once, in one event, as
   `ItemPending`, so `State.Items`, `Follow` and observers have every target
-  before any result: a view can draw "3 of 12 nodes back". `Answered(id)`
-  marks a target `ItemAnswered`: it has replied, and its result is still to
-  be recorded. It records nothing for a target that already has its result,
-  so a reply and its result may race. A result from `Add`, `Warn` or `Skip`
-  replaces either. A target that never gets one stays pending or answered in
-  the journal, and `Err` returns an error matching `ErrNoResult` that names
-  it, so a step that returns `Err` fails if a target never replied; one that
-  returns nil passes, as the run does not act on items. A target named again
+  before any result: a view can draw "3 of 12 nodes back". A target that never
+  gets a result stays pending in the journal, and `Err` returns an error
+  matching `ErrNoResult` that names it, so a step that returns `Err` fails if
+  a target never replied; one that returns nil passes. A target named again
   goes back to pending, whatever an earlier attempt recorded for it, so a
-  retry that reads `PreviousItems` names only the targets it acts on again.
-  There, a pending or answered target is one an earlier attempt gave no
-  result: it was interrupted, or its step ended without one. `Item` refuses
-  `ItemPending` and `ItemAnswered`, which are not results.
+  retry that reads `Previous` names only the targets it acts on again. There,
+  a pending target is one an earlier attempt gave no result: it was
+  interrupted, or its step ended without one.
 - `RecordWarning` records, durably, that something is wrong which does not
   fail the step, and an item can have the status `ItemWarned`. The run takes
   no notice of either. `State.Warnings()` lists those that stand, which is how
@@ -468,11 +465,11 @@ what it knows to be secret instead. `Store` and `StoreOnce` return an
 error matching `ErrSecretRecorded`, and record nothing, if the key or the
 value holds the value of an input `Secret` of four bytes or more, however
 JSON escapes it, or if the value holds a
-`Secret` itself, which encodes as `null` and would come back empty. `Item` and
-`ItemWith` refuse an ID that holds an input secret in the same way. The data
+`Secret` itself, which encodes as `null` and would come back empty. `Items`
+refuses an ID that holds an input secret in the same way. The data
 of a custom event, an item and `WithRunData` is masked, string by string,
 but an input secret in an object's key or in a number is not a string
-masking rewrites: `Custom`, `ItemWith` and `Items.AddWith` refuse such data
+masking rewrites: `Custom` and `Items.Record` refuse such data
 with `ErrSecretRecorded`, and `Run` refuses it before it starts the attempt.
 A shorter secret is neither masked nor refused. Record what names the secret,
 such as where it is kept, and not the secret.
@@ -1198,7 +1195,7 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
 - **The level** is Error for a run, group, step or undo that failed or was
   cancelled, and for a failed item; Warn for one that was stopped, a retry, a
   warning, a warned item, a warn message and a change of plan; Debug for
-  `step.running`, custom events, targets that answered, output and progress;
+  `step.running`, custom events, output and progress;
   Info for the rest, a step's targets named as pending among them. The
   handler's level decides what is written, and nothing is built for a record
   it leaves out.

@@ -84,8 +84,7 @@ func (o *JSONObserver) Err() error {
 // marked and named.
 //
 // The targets a step names with [StepContext.NewItems] are counted on one
-// line, and each has a line of its own once its result is recorded. That a
-// target answered, with [Items.Answered], is not shown:
+// line, and each has a line of its own once its result is recorded:
 //
 //	▶ upgrade
 //	    │ highstate: 3 targets pending
@@ -308,10 +307,9 @@ func (ws *warnings) note(e Event) {
 	case EventStepRunning:
 		ws.drop(func(w warning) bool { return w.path == e.Path && w.item == "" && w.try < e.Try })
 	case EventTargets:
-		// A target that is pending or answered again has no result, warned
-		// or not. A status this release doesn't know changes nothing, as
+		// A target that is pending again has no result, warned or not. A status this release doesn't know changes nothing, as
 		// in replay.
-		if e.ItemStatus != ItemPending && e.ItemStatus != ItemAnswered {
+		if e.ItemStatus != ItemPending && e.ItemStatus != itemAnswered {
 			return
 		}
 

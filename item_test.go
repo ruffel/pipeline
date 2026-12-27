@@ -22,9 +22,9 @@ type hostKey struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
-// ItemWith keeps data of the step's own with an item: in the event, in the
+// Record keeps data of the step's own with an item: in the event, in the
 // state, and for a later attempt of the step to read back.
-func TestItemWith_KeepsTheStepsDataWithTheItem(t *testing.T) {
+func TestItemsRecord_KeepsTheStepsDataWithTheItem(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -33,12 +33,12 @@ func TestItemWith_KeepsTheStepsDataWithTheItem(t *testing.T) {
 	)
 
 	plan := mustPlan(t, pipeline.Effect("keys", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
-		previous = s.PreviousItems()
+		previous = s.NewItems().Previous()
 
 		err := errors.Join(
-			s.ItemWith("ssh/node7", pipeline.ItemPassed, "recorded", hostKey{Node: "node7", Check: "ssh", Fingerprint: "SHA256:abc"}),
-			s.Item("ssh/node8", pipeline.ItemPassed, "known"),
-			s.ItemWith("ssh/node9", pipeline.ItemFailed, "", nil),
+			putItem(s, "ssh/node7", pipeline.ItemPassed, "recorded", hostKey{Node: "node7", Check: "ssh", Fingerprint: "SHA256:abc"}),
+			putItem(s, "ssh/node8", pipeline.ItemPassed, "known", nil),
+			putItem(s, "ssh/node9", pipeline.ItemFailed, "", nil),
 		)
 		if err != nil || !fails {
 			return err
@@ -74,16 +74,16 @@ func TestItemWith_KeepsTheStepsDataWithTheItem(t *testing.T) {
 }
 
 // The latest result for a target replaces the one before, data and all.
-func TestItemWith_TheNextResultReplacesTheData(t *testing.T) {
+func TestItemsRecord_TheNextResultReplacesTheData(t *testing.T) {
 	t.Parallel()
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
 			return errors.Join(
-				s.ItemWith("node7", pipeline.ItemFailed, "", hostKey{Node: "node7"}),
-				s.ItemWith("node8", pipeline.ItemFailed, "", hostKey{Node: "node8"}),
-				s.ItemWith("node7", pipeline.ItemPassed, "", hostKey{Node: "node7", Check: "again"}),
-				s.Item("node8", pipeline.ItemPassed, ""),
+				putItem(s, "node7", pipeline.ItemFailed, "", hostKey{Node: "node7"}),
+				putItem(s, "node8", pipeline.ItemFailed, "", hostKey{Node: "node8"}),
+				putItem(s, "node7", pipeline.ItemPassed, "", hostKey{Node: "node7", Check: "again"}),
+				putItem(s, "node8", pipeline.ItemPassed, "", nil),
 			)
 		}))))
 
@@ -96,16 +96,16 @@ func TestItemWith_TheNextResultReplacesTheData(t *testing.T) {
 
 // Data that can't be encoded, or is too large, is refused, and the item is
 // not recorded.
-func TestItemWith_RefusesDataItCannotKeep(t *testing.T) {
+func TestItemsRecord_RefusesDataItCannotKeep(t *testing.T) {
 	t.Parallel()
 
 	var unencodable, large, fits error
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
-			unencodable = s.ItemWith("fn", pipeline.ItemPassed, "", func() {})
-			large = s.ItemWith("large", pipeline.ItemPassed, "", strings.Repeat("x", pipeline.MaxItemDataBytes))
-			fits = s.ItemWith("fits", pipeline.ItemPassed, "", strings.Repeat("x", pipeline.MaxItemDataBytes-2))
+			unencodable = putItem(s, "fn", pipeline.ItemPassed, "", func() {})
+			large = putItem(s, "large", pipeline.ItemPassed, "", strings.Repeat("x", pipeline.MaxItemDataBytes))
+			fits = putItem(s, "fits", pipeline.ItemPassed, "", strings.Repeat("x", pipeline.MaxItemDataBytes-2))
 
 			return nil
 		}))))
@@ -128,14 +128,14 @@ func itemIDs(items map[string]pipeline.ItemState) []string {
 
 // The strings in an item's data are redacted, as its message is: keys,
 // numbers and shape are kept.
-func TestItemWith_ItsDataIsRedacted(t *testing.T) {
+func TestItemsRecord_ItsDataIsRedacted(t *testing.T) {
 	t.Parallel()
 
 	redact := pipeline.WithRedactor(func(s string) string { return strings.ReplaceAll(s, "hunter2", "***") })
 
 	out := runPlan(t, t.Context(), mustPlan(t, pipeline.Effect("a", pipeline.StepFunc(
 		func(_ context.Context, s *pipeline.StepContext) error {
-			return s.ItemWith("node7", pipeline.ItemPassed, "password hunter2", map[string]any{"password": "hunter2", "port": 22})
+			return putItem(s, "node7", pipeline.ItemPassed, "password hunter2", map[string]any{"password": "hunter2", "port": 22})
 		}))), redact)
 
 	require.NoError(t, out.err)

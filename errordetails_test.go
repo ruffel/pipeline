@@ -395,9 +395,9 @@ func TestErrorInfo_AFailedItemCarriesItsError(t *testing.T) {
 		func(_ context.Context, s *pipeline.StepContext) error {
 			items := s.NewItems()
 			items.Add("node1", nil, "upgraded")
-			items.AddWith("node2", fmt.Errorf("upgrade: %w", &sshAuthError{host: "node2"}), "", map[string]int{"port": 22})
+			items.Add("node2", fmt.Errorf("upgrade: %w", &sshAuthError{host: "node2"}), "")
 			items.Add("node3", context.DeadlineExceeded, "")
-			require.NoError(t, s.Item("node4", pipeline.ItemFailed, "by hand"))
+			require.NoError(t, putItem(s, "node4", pipeline.ItemFailed, "by hand", nil))
 
 			return items.Err()
 		}))))
@@ -410,7 +410,6 @@ func TestErrorInfo_AFailedItemCarriesItsError(t *testing.T) {
 	node2 := items["node2"]
 	assert.Equal(t, pipeline.ItemFailed, node2.Status)
 	assert.Equal(t, "upgrade: ssh: handshake failed with node2", node2.Message)
-	assert.JSONEq(t, `{"port":22}`, string(node2.Data), "the item's own data is kept apart")
 	require.NotNil(t, node2.Error)
 	assert.Equal(t, "upgrade: ssh: handshake failed with node2", node2.Error.Message)
 	assert.Equal(t, "SSH_AUTH_FAILED", node2.Error.Code)
