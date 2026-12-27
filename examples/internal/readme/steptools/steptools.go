@@ -6,6 +6,8 @@ package steptools
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"time"
 
 	"github.com/ruffel/pipeline"
@@ -52,7 +54,7 @@ func (r restartAll) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	items := sc.NewItems(r.nodes...)
 
 	// The call can be silent for minutes: report that it is still running.
-	err := sc.Heartbeat("restart", 30*time.Second, func() error {
+	err := heartbeat(ctx, sc, "restart", 30*time.Second, func() error {
 		return r.fleet.restart(ctx, r.nodes, func(node string, err error) {
 			items.Add(node, err, "restarted")
 		})
@@ -63,6 +65,29 @@ func (r restartAll) Run(ctx context.Context, sc *pipeline.StepContext) error {
 
 	// A node that failed, or never answered, fails the step.
 	return items.Err()
+}
+
+// heartbeat calls fn and, until it returns, reports every interval that it is
+// still running, so that a call which says nothing for minutes can be told
+// from one that has hung.
+func heartbeat(
+	ctx context.Context, sc *pipeline.StepContext, key string, interval time.Duration, fn func() error,
+) error {
+	ctx, stop := context.WithCancel(ctx)
+
+	var beating sync.WaitGroup
+	defer beating.Wait()
+	defer stop()
+
+	start := sc.Now()
+
+	beating.Go(func() {
+		for sc.Sleep(ctx, interval) == nil {
+			sc.Progress(key, fmt.Sprintf("still running (%s)", sc.Now().Sub(start).Round(time.Second)), 0, 0)
+		}
+	})
+
+	return fn()
 }
 
 // waitHealthy asks the app whether it is healthy every five seconds, until it

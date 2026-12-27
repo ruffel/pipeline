@@ -124,13 +124,8 @@ func (r Record[T]) Store(sc RecordWriter, v T) error {
 //
 // A value that is not recorded takes nothing from the step's allowance. One
 // that is recorded lasts as every recorded value does: through a forced
-// attempt, and until a rollback undoes the step or a recovery step resets
-// its group, after which StoreOnce records again.
-//
-// It goes by what the journal holds now. A reset forgets every value
-// beneath its group, the recovery step's own from an earlier attempt among
-// them, so a recovery step that runs again records again, though Load still
-// reads it what the attempt started with.
+// attempt, and until a rollback undoes the step, after which StoreOnce
+// records again.
 func (r Record[T]) StoreOnce(sc RecordWriter, v T) (bool, error) {
 	return sc.storeRecord(r.Step, r.Key, v, true)
 }

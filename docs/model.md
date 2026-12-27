@@ -89,8 +89,7 @@ The exceptions:
    `ErrSkipRun` again, and a settled group gives again an `ErrSkipRun` from
    inside it.
 3. **A group stops being settled** when something in it fails, a rollback
-   undoes something in it, a recovery handler resets a group around it, or
-   `WithPlanChange()` adds an element to it.
+   undoes something in it, or `WithPlanChange()` adds an element to it.
 4. **`Force`** decides everything as never started. Recorded values stay
    readable, and what ran stays for a rollback to undo.
 5. **An `OrderFrom` group** keeps the order it first started in, until it goes
@@ -119,7 +118,6 @@ was removed with its `Undo`, and with `ErrNothingToRollBack`.
 | `Run` never called (`Check` found it done) | Left alone                                         | As it was                                            |
 | `Observe`                             | Left alone                                              | As it was, or never started with its group           |
 | Gate                                  | Left alone                                              | Every gate waits again                               |
-| Was in a group that a recovery handler reset | Left alone: the handler is undone in its place; an irreversible one still refuses | Never started, as the reset left it |
 
 - **A step left done is skipped by the next `Run`** if it is an `Effect` with
   no `Check`. A step whose work another step's `Undo` takes back is marked
@@ -142,16 +140,12 @@ was removed with its `Undo`, and with `ErrNothingToRollBack`.
 | `Parallel(n).CancelOnError()` | Running children are cancelled too, and fail           | —                                                         | —                                   |
 | `ContinueOnError()`      | Every child still runs; the group fails at the end          | Starts no more children                                   | —                                   |
 | `OnFailure(step)`        | The step runs once the children have ended; the group still fails | The step does not run, even if a child failed      | Carries on from where it failed     |
-| `RecoverOnFailure(step)` | Everything in it is reset to never started, then the step runs | The same as `OnFailure`                                   | Runs from its first step            |
 | `DrainOnStop()`          | Fails at once                                               | Once started, runs to its end; then the stop takes effect | As any group                        |
 
 - **`CancelOnError` only changes a `Parallel` group**, so `NewPlan` refuses it
   on a sequential one, where nothing else is running when a child fails. The
   cancel is the group's failure, not the run's. `NewPlan` refuses it with
   `ContinueOnError` too: a group has one failure policy.
-- **A reset forgets** what the group's steps recorded and that they ran, so a
-  rollback leaves them to the handler. The reset is recorded as the handler
-  starts, whatever becomes of it.
 - **`DrainOnStop` is for work that a graceful stop must not leave half
   done**, such as one node of a rolling upgrade: take the node out of
   rotation, stop its services, upgrade it, start it, and put it back. A stop
@@ -216,20 +210,19 @@ gate fails when the last of them withdraws (`ErrGateUnreleasable`).
 `NewPlan` refuses ✗, needs ●, and ! works with the special case below. The
 rest combine freely.
 
-|                    | `OrderFrom` | `CancelOnError` | `ContinueOnError` | `OnFailure` | `RecoverOnFailure` | `DrainOnStop` | `SkipWhen` |
-| ------------------ | :---------: | :-------------: | :---------------: | :---------: | :----------------: | :-----------: | :--------: |
-| `Parallel`         | ✗           | ●               |                   |             |                    | ✗             |            |
-| `OrderFrom`        |             |                 |                   | !           | !                  |               |            |
-| `CancelOnError`    |             |                 | ✗                 |             |                    | ✗             |            |
-| `ContinueOnError`  |             |                 |                   |             |                    | ✗             |            |
-| `OnFailure`        |             |                 |                   |             | ✗                  | ✗ !           |            |
-| `RecoverOnFailure` |             |                 |                   |             |                    | ✗ !           |            |
-| `DrainOnStop`      |             |                 |                   |             |                    |               | ✗          |
+|                   | `OrderFrom` | `CancelOnError` | `ContinueOnError` | `OnFailure` | `DrainOnStop` | `SkipWhen` |
+| ----------------- | :---------: | :-------------: | :---------------: | :---------: | :-----------: | :--------: |
+| `Parallel`        | ✗           | ●               |                   |             | ✗             |            |
+| `OrderFrom`       |             |                 |                   | !           |               |            |
+| `CancelOnError`   |             |                 | ✗                 |             | ✗             |            |
+| `ContinueOnError` |             |                 |                   |             | ✗             |            |
+| `OnFailure`       |             |                 |                   |             | ✗ !           |            |
+| `DrainOnStop`     |             |                 |                   |             |               | ✗          |
 
 - **`CancelOnError` needs `Parallel`**, before or after it in the chain of
   calls, and excludes `ContinueOnError`: a group has one failure policy.
 - **`OrderFrom` with a handler:** a group with no usable order fails without
-  starting, and its own handler does not run. A reset forgets the order.
+  starting, and its own handler does not run.
 - **A handler and `DrainOnStop`:** refused on the group and inside it. On a
   group around it, the handler needs a `Timeout`, and runs under a stop.
 - **A `DrainOnStop` group, and every group in it,** is sequential and stops at

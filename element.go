@@ -76,9 +76,8 @@ type GroupNode struct {
 	// step decides it.
 	order *OrderSource
 
-	// The failure handler, if any: cleanup or recovery.
-	cleanup  *StepNode
-	recovery *StepNode
+	// The failure handler, if any.
+	cleanup *StepNode
 
 	// skipWhen is the group's SkipWhen condition, if it has one.
 	skipWhen *skipCondition
@@ -144,33 +143,9 @@ func (g GroupNode) ContinueOnError() GroupNode {
 // with no Check, a later attempt skips it: make it an Ensure step, or give it
 // a Check.
 //
-// A group has one failure handler: OnFailure or [GroupNode.RecoverOnFailure].
+// A group has one failure handler: a second call replaces the first.
 func (g GroupNode) OnFailure(step StepNode) GroupNode {
 	g.cleanup = &step
-
-	return g
-}
-
-// RecoverOnFailure names a recovery step: an Effect step run when the group
-// fails, to take the group back to where it started, such as putting a node
-// back on its old version. It runs as a [GroupNode.OnFailure] step does,
-// except that the group is reset first: everything in it goes back to never
-// started, its recorded values and items are forgotten, and a later attempt
-// runs the whole group again.
-//
-// The reset is recorded when the step starts, not when it passes: once
-// recovery has begun, what state the group is in is unknown, whatever
-// becomes of the step, so the only safe resume is from the group's first
-// step. The group's steps must tolerate what a failed recovery leaves.
-//
-// The reset is where the step starts: a stop requested after it, even by an
-// observer of the reset, lets the step finish, as it does any running step.
-//
-// Around a [GroupNode.DrainOnStop] group, a recovery step is what puts back
-// a unit that failed part-way. It runs even if a stop is pending, and a
-// later attempt starts the unit again from its first step.
-func (g GroupNode) RecoverOnFailure(step StepNode) GroupNode {
-	g.recovery = &step
 
 	return g
 }
@@ -201,10 +176,9 @@ func (g GroupNode) RecoverOnFailure(step StepNode) GroupNode {
 //
 // A group that fails is handled as it would be with no stop pending: the
 // failure handlers of the groups around it run, the nearest first. So a
-// [GroupNode.RecoverOnFailure] step around the group puts back a unit that
-// failed, where the stop would otherwise leave it as it fell, and a later
-// attempt starts it again from its first step. The stop waits for those
-// handlers as it waited for the group. Each of them needs a
+// [GroupNode.OnFailure] step around the group can make safe a unit that
+// failed, where the stop would otherwise leave it as it fell. The stop waits
+// for those handlers as it waited for the group. Each of them needs a
 // [StepNode.Timeout], which [NewPlan] checks, and under a stop is not tried
 // again, however many tries it has left. A cancel keeps them from starting,
 // as it does any step. Only this failure is handled under a stop: a step
@@ -268,9 +242,8 @@ type OrderSource struct {
 // The order is read when the group first starts, and recorded with the
 // group's start, so it is settled from then on: a later attempt resumes in
 // the same order, whatever the step has recorded since. It is forgotten only
-// when the group goes back to never started: when a recovery step resets it,
-// a forced attempt starts over, or a rollback undoes everything in it. The
-// group then reads the order again when it next starts. [State.Order] returns
+// when the group goes back to never started: when a forced attempt
+// starts over, or a rollback undoes everything in it. The group then reads the order again when it next starts. [State.Order] returns
 // the order a group has settled. A group with no children settles none.
 //
 // If the step has recorded no such value, or one that is not a list naming

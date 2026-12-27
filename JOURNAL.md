@@ -104,8 +104,10 @@ What each one means:
   order is the journal's: a start repeats it even if the attempt's `plan` no
   longer has `orderFrom` on the group. A start with no `order` runs the
   children as the plan lists them, as a group with no children always does.
-- **`group.reset`** is a recovery handler starting: everything in the group goes
-  back to never started.
+- **`group.reset`** puts everything in a group back to never started, as its
+  failure handler starts: written by releases before v0.12.0, for a group
+  built with `RecoverOnFailure`, whose node in the plan has `recovers`. A
+  reader still applies it.
 - **`step.running`** means `Check` found the work not done and `Run` is about to
   be called. A step with a `step.running` may have changed the system, which is
   what a rollback goes by. Each try that calls `Run` writes one, and `try` is

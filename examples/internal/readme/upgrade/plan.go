@@ -50,15 +50,15 @@ func nodes(name string, c *cluster, batch []string) pipeline.GroupNode {
 	return pipeline.Group(name, groups...).Parallel(2)
 }
 
-// node upgrades one node. If that fails, the node is put back on its old
-// version, and a later attempt upgrades it from the start.
+// node upgrades one node. If that fails, its logs are collected, and a later
+// attempt carries on from the step that failed.
 func node(c *cluster, name string) pipeline.GroupNode {
 	return pipeline.Group(name,
 		pipeline.Effect("drain", drain{c, name}),
 		pipeline.Effect("packages", packages{c, name}).Tries(3, 10*time.Second),
 		pipeline.Effect("restart", restart{c, name}).Timeout(2*time.Minute),
 	).
-		RecoverOnFailure(pipeline.Effect("restore", restore{c, name})).
+		OnFailure(pipeline.Effect("collect-logs", collectLogs{c, name})).
 		Labels(pipeline.Labels{"node": name})
 }
 

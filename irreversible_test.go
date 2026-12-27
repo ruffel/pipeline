@@ -137,47 +137,6 @@ func TestRollback_AnIrreversibleStepFoundDoneWasNotRun(t *testing.T) {
 	assert.Equal(t, 1, c.get("undo backup"))
 }
 
-// A recovery step resets its group, and the journal forgets what ran in it.
-// It can't take back what an irreversible step did, so that is remembered.
-func TestRollback_ARecoveryResetDoesNotForgetAnIrreversibleStep(t *testing.T) {
-	t.Parallel()
-
-	var c calls
-
-	fails := true
-	plan := mustPlan(t,
-		pipeline.Effect("backup", undoable{c: &c, name: "backup"}),
-		pipeline.Group("node",
-			pipeline.Effect("format", ok()).Irreversible(),
-			pipeline.Effect("apply", undoable{c: &c, name: "apply", runFails: &fails}),
-		).RecoverOnFailure(pipeline.Effect("recover", undoable{c: &c, name: "recover"})),
-	)
-	j := pipeline.MemoryJournal()
-
-	require.Error(t, resumeOn(t, j, plan).err)
-
-	state, err := j.State()
-	require.NoError(t, err)
-	assert.Equal(t, pipeline.StatusNotReached, state.Element("p/node/format").Status, "the group was reset")
-	assert.Equal(t, "p/node/format", state.Next().PointOfNoReturn)
-
-	back := resumeRollback(t, j, plan)
-	require.ErrorIs(t, back.err, pipeline.ErrIrreversible)
-	assert.Zero(t, c.get("undo backup"))
-	assert.Zero(t, c.get("undo recover"))
-
-	// A forced attempt starts over, and doesn't forget it either.
-	fails = false
-
-	require.NoError(t, resumeOn(t, j, plan).err)
-	require.NoError(t, resumeOn(t, j, plan, pipeline.Force()).err)
-
-	var refused *pipeline.IrreversibleError
-
-	require.ErrorAs(t, resumeRollback(t, j, plan).err, &refused)
-	assert.Equal(t, 1, refused.Attempt, "the first attempt that ran it")
-}
-
 // A crash at any point of the irreversible step leaves the journal saying
 // what it would have said without one: once step.running is written, Run may
 // have been called.
@@ -522,9 +481,9 @@ func TestRollback_NamesTheAttemptThatRanTheStepWhileItWasIrreversible(t *testing
 	}
 }
 
-// A recovery step's reset and a forced attempt each forget what ran. Neither
-// forgets an irreversible step, and a later plan can't make them.
-func TestRollback_AResetOrAForcedAttemptDoesNotForgetWithTheMarkerGone(t *testing.T) {
+// A forced attempt forgets what ran. It doesn't forget an irreversible step,
+// and a later plan can't make it.
+func TestRollback_AForcedAttemptDoesNotForgetWithTheMarkerGone(t *testing.T) {
 	t.Parallel()
 
 	var c calls
@@ -537,7 +496,7 @@ func TestRollback_AResetOrAForcedAttemptDoesNotForgetWithTheMarkerGone(t *testin
 			pipeline.Group("node",
 				format,
 				pipeline.Effect("apply", undoable{c: &c, name: "apply", runFails: &fails}),
-			).RecoverOnFailure(pipeline.Effect("recover", undoable{c: &c, name: "recover"})),
+			).OnFailure(pipeline.Effect("cleanup", undoable{c: &c, name: "cleanup"})),
 		)
 	}
 
@@ -556,7 +515,7 @@ func TestRollback_AResetOrAForcedAttemptDoesNotForgetWithTheMarkerGone(t *testin
 		assert.Equal(t, "p/node/format", refused.Path)
 		assert.Equal(t, 1, refused.Attempt)
 
-		for _, name := range []string{"backup", "format", "apply", "recover"} {
+		for _, name := range []string{"backup", "format", "apply", "cleanup"} {
 			assert.Zero(t, c.get("undo "+name), "nothing is undone")
 		}
 	}

@@ -65,8 +65,8 @@ type State struct {
 	// gates are the paths of the gates that have waited.
 	gates map[string]bool
 	// ran is the first attempt that called the Run of each step, by path.
-	// Unlike RunCalled, a group's reset does not forget it: a recovery step
-	// can't take back what an irreversible step did. Only an Undo that
+	// Unlike RunCalled, a group's reset does not forget it: putting a group
+	// back can't take back what an irreversible step did. Only an Undo that
 	// passes does.
 	ran map[string]int
 	// noReturn are the steps whose Run an attempt called while that attempt's
@@ -188,7 +188,7 @@ type ElementState struct {
 type stepWarning struct {
 	message, run, item string
 	// undo marks a warning that an Undo which passed recorded, which only a
-	// step's next Run, a recovery handler's reset or a forced attempt
+	// step's next Run, a group.reset or a forced attempt
 	// forgets.
 	undo bool
 	// try is the try that recorded it, or 0 if the journal does not say:
@@ -324,8 +324,8 @@ func (s *State) Values(path string) map[string]json.RawMessage {
 // and whose second passed, what the second said stands, and what the first
 // said does not. So a step that an earlier attempt finished with a warning
 // still has it after the attempts that skipped it as done. Both are
-// forgotten with the step's other records: when a rollback undoes it, a
-// recovery step resets its group, or a forced attempt starts over. What
+// forgotten with the step's other records: when a rollback undoes it, or a
+// forced attempt starts over. What
 // the Undo that undid it recorded is about the undoing, and stands: its own
 // warnings, and then its warned items, by target, as warnings of the step's
 // own, as the step has no items once undone. They stand until an attempt
@@ -463,8 +463,7 @@ func (s *State) waitingGates() []NodeSpec {
 // A step is one if an attempt called its Run while that attempt's plan
 // marked it [StepNode.Irreversible]. The journal remembers that whatever
 // comes after: a later plan that drops the marker, or the step, does not
-// move the point back, and neither does a group's reset by its recovery
-// step. What an irreversible step did is still done. A step that ran before
+// move the point back. What an irreversible step did is still done. A step that ran before
 // the latest plan marked it counts too.
 func (s *State) pointOfNoReturn(plan *NodeSpec) (string, noReturn, bool) {
 	var specs []NodeSpec
@@ -908,10 +907,10 @@ func (s *State) startOver() {
 	clear(s.orders)
 }
 
-// reset applies a group's reset: everything beneath it goes back to never
+// reset applies a group.reset: everything beneath it goes back to never
 // started, as if no attempt had touched it. Unlike a forced attempt, it also
 // forgets that Runs were called and the values they recorded, so a later
-// rollback leaves the group to its recovery handler. The group has nothing
+// rollback leaves the group to its failure handler. The group has nothing
 // left of what it did, so the order it settled goes too, with those of the
 // groups beneath it: each reads its order again when it next starts.
 //

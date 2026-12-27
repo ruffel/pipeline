@@ -48,8 +48,7 @@
 // A [Group] runs its children in order, or [GroupNode.Parallel] several at a
 // time. It decides what a failing child means ([GroupNode.ContinueOnError],
 // [GroupNode.CancelOnError]), what runs when one does
-// ([GroupNode.OnFailure], [GroupNode.RecoverOnFailure]), and whether a stop
-// waits for it to finish ([GroupNode.DrainOnStop]). A [Gate] waits for an
+// ([GroupNode.OnFailure]), and whether a stop waits for it to finish ([GroupNode.DrainOnStop]). A [Gate] waits for an
 // approval, from an [Approver] such as [StdinApprover] or from [Approve].
 //
 // # Writing steps
@@ -71,8 +70,8 @@
 //   - Messages and progress: [StepContext.Info], [StepContext.Warn],
 //     [StepContext.RecordWarning], [StepContext.Progress], and
 //     [StepContext.Logger] for a step that logs through slog.
-//   - Time: [StepContext.Heartbeat] for a long, silent call, and [StepContext.Sleep]
-//     and [StepContext.Now], which a test's clock controls.
+//   - Time: [StepContext.Sleep] and [StepContext.Now], which a test's clock
+//     controls.
 //
 // An error that is an [ErrorCoder] or an [ErrorDetailer] has its code or its
 // details recorded with the failure, for an operator or a tool to act on.

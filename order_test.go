@@ -317,7 +317,6 @@ func TestOrderFrom_AGroupBackAtNeverStartedReadsItsOrderAgain(t *testing.T) {
 	t.Parallel()
 
 	first, second := []string{"n3", "n1", "n2"}, []string{"n2", "n1", "n3"}
-	restore := pipeline.Effect("restore", ok())
 
 	for name, tc := range map[string]struct {
 		plan func(d *datacenter) []pipeline.Element
@@ -328,20 +327,6 @@ func TestOrderFrom_AGroupBackAtNeverStartedReadsItsOrderAgain(t *testing.T) {
 		between func(t *testing.T, d *datacenter, j *pipeline.Journal, plan *pipeline.Plan)
 		opts    []pipeline.Option
 	}{
-		"its own recovery step reset it": {
-			plan: func(d *datacenter) []pipeline.Element {
-				return []pipeline.Element{d.decide(), d.dc("p/decide", "n1", "n2", "n3").RecoverOnFailure(restore)}
-			},
-			fails: true, dc: "p/dc1",
-		},
-		"the recovery step of a group around it reset it": {
-			plan: func(d *datacenter) []pipeline.Element {
-				return []pipeline.Element{
-					pipeline.Group("region", d.decide(), d.dc("p/region/decide", "n1", "n2", "n3")).RecoverOnFailure(restore),
-				}
-			},
-			fails: true, dc: "p/region/dc1",
-		},
 		"a forced attempt starts over": {
 			plan: func(d *datacenter) []pipeline.Element {
 				return []pipeline.Element{d.decide(), d.dc("p/decide", "n1", "n2", "n3")}

@@ -86,8 +86,8 @@ type GateOptions struct {
 // Wait after that is left to return on its own, and the run goes on with a
 // warning that names it.
 //
-// [FileApprover] and [StdinApprover] are approvers for a flag file and a
-// terminal.
+// [StdinApprover] asks at a terminal, and [LineApprover] on any reader and
+// writer.
 type Approver interface {
 	// Name identifies the approver, such as "stdin". It is recorded as what
 	// released the gate. Don't use "control" or "timeout", which the journal

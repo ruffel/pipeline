@@ -33,7 +33,7 @@ func ExampleWithStopAfter() {
 	ctx := context.Background()
 	j := pipeline.MemoryJournal()
 
-	res, err := pipeline.Run(ctx, plan, j, append(shown(), pipeline.WithStopAfter("prechecks"))...)
+	res, _ := pipeline.Run(ctx, plan, j, append(shown(), pipeline.WithStopAfter("prechecks"))...)
 	fmt.Println("stopped cleanly:", res.StoppedCleanly())
 
 	_, err = pipeline.Run(ctx, plan, j, shown()...)

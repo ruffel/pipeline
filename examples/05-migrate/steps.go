@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ruffel/pipeline"
@@ -295,9 +296,32 @@ func (m migration) Undo(_ context.Context, sc *pipeline.StepContext) error {
 	})
 }
 
-// heartbeat is how often a long, silent step says it is still running. A
+// beat is how often a long, silent step says it is still running. A
 // real tool would say so every minute or so; the demo's steps take seconds.
-const heartbeat = time.Second
+const beat = time.Second
+
+// heartbeat calls fn and, until it returns, reports every interval that it is
+// still running, so that a call which says nothing for minutes can be told
+// from one that has hung.
+func heartbeat(
+	ctx context.Context, sc *pipeline.StepContext, key string, interval time.Duration, fn func() error,
+) error {
+	ctx, stop := context.WithCancel(ctx)
+
+	var beating sync.WaitGroup
+	defer beating.Wait()
+	defer stop()
+
+	start := sc.Now()
+
+	beating.Go(func() {
+		for sc.Sleep(ctx, interval) == nil {
+			sc.Progress(key, fmt.Sprintf("still running (%s)", sc.Now().Sub(start).Round(time.Second)), 0, 0)
+		}
+	})
+
+	return fn()
+}
 
 // analyze refreshes the query planner's statistics, as ANALYZE does. On a
 // real database it reads every row and says nothing until it has finished,
@@ -316,7 +340,7 @@ func (a analyze) Check(context.Context, *pipeline.StepContext) (bool, error) {
 }
 
 func (a analyze) Run(ctx context.Context, sc *pipeline.StepContext) error {
-	return sc.Heartbeat("analyze", heartbeat, func() error {
+	return heartbeat(ctx, sc, "analyze", beat, func() error {
 		if err := sleep(ctx, 6*a.pace); err != nil {
 			return err
 		}

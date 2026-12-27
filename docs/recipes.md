@@ -9,6 +9,7 @@ to suit.
 - [Running a command](#running-a-command)
 - [Wrapping Check and Undo too](#wrapping-check-and-undo-too)
 - [Running a command with invoke](#running-a-command-with-invoke)
+- [A long, silent call](#a-long-silent-call)
 - [Classifying errors](#classifying-errors)
 - [A step left standing](#a-step-left-standing)
 
@@ -295,6 +296,42 @@ func onHost(host string, env invoke.Environment, password pipeline.Secret) pipel
 The code is compiled and tested in
 [examples/internal/readme/invokerecipe](../examples/internal/readme/invokerecipe).
 
+## A long, silent call
+
+Applying a configuration, or a large schema change, can say nothing for
+minutes, and whoever is watching can't tell it from one that has hung. Report
+that it is still running:
+
+```go
+// heartbeat calls fn and, until it returns, reports every interval that it is
+// still running, so that a call which says nothing for minutes can be told
+// from one that has hung.
+func heartbeat(
+	ctx context.Context, sc *pipeline.StepContext, key string, interval time.Duration, fn func() error,
+) error {
+	ctx, stop := context.WithCancel(ctx)
+
+	var beating sync.WaitGroup
+	defer beating.Wait()
+	defer stop()
+
+	start := sc.Now()
+
+	beating.Go(func() {
+		for sc.Sleep(ctx, interval) == nil {
+			sc.Progress(key, fmt.Sprintf("still running (%s)", sc.Now().Sub(start).Round(time.Second)), 0, 0)
+		}
+	})
+
+	return fn()
+}
+```
+
+Each report is a `Progress` with no total, such as "still running (2m0s)". The
+wait is `sc.Sleep`, so it is timed on the run's clock, and a test's clock
+drives it. `heartbeat` returns what `fn` returns, once it has stopped
+reporting.
+
 ## Classifying errors
 
 A tool often knows what an error means better than the code that returned
@@ -475,7 +512,7 @@ func newPlan(f *fleet) (*pipeline.Plan, error) {
 - **Every step has to be built with the wrapper.** A plan's elements can't be
   changed once built, so wrap each step where it is made: with the wrapper's
   `Effect`, `Ensure` and `Observe`, or `Step` around a step given to
-  `OnFailure` or `RecoverOnFailure`. `WrapWith` adds no method a step hasn't
+  `OnFailure`. `WrapWith` adds no method a step hasn't
   got, so wrapping changes nothing `Describe`, the plan's fingerprint or a
   rollback sees. Gates are not steps, and are not classified.
 - **A failed item is classified by the step,** in its call to `Items.Add`:

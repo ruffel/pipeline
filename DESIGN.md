@@ -176,16 +176,16 @@ default avoids it.
 A parallel limit applies to a group's direct children: a child that is itself a
 group takes one slot.
 
-## Recovery Resets Its Group; Cleanup Never Does
+## A Failure Handler Leaves the Record Alone
 
-**Decision:** A `RecoverOnFailure` step resets its group when it starts. An
-`OnFailure` step leaves the group's record alone. A handler that fails is not
-run again on resume.
+**Decision:** An `OnFailure` step runs when its group fails, and the group's
+record stays as it is. A handler that fails is not run again on resume.
 
-The journal must not describe a state a recovery handler removed, and must not
-forget work a cleanup handler left in place. The reset is recorded when recovery
-starts, not when it passes: once recovery has begun, the group's state is
-unknown, so the only safe resume is from its first step.
+The journal must not forget work a handler left in place. Up to v0.11 there
+was a second kind of handler, `RecoverOnFailure`, which put a group back to
+never started as it began. No tool used it, and it was one more set of rules
+to learn, so v0.12 removed it. A journal that holds such a reset still
+replays.
 
 ## Rollback Is Derived From the Journal
 
@@ -215,9 +215,7 @@ A step marked `Irreversible` is a point of no return: once its `Run` has been
 called, `Rollback` refuses. A rollback that undid the steps around it and then
 passed would tell the operator the system was back where it started when it was
 not. The refusal is made before the attempt is recorded, so the journal never
-holds a rollback that could not finish, and `Run` still resumes it. A recovery
-handler's reset does not forget that the step ran, because the handler can't
-take back what the step did. The marker is a setting, not part of the plan's
+holds a rollback that could not finish, and `Run` still resumes it. The marker is a setting, not part of the plan's
 shape: marking a step in a later build does not change the fingerprint.
 
 So the latest plan can't be what says whether a step was irreversible: a later
@@ -317,7 +315,7 @@ A group that fails under a pending stop is still handled: the failure handlers
 of the groups around it run, as they would have with no stop. Everywhere else
 a stop keeps a handler from starting, and here that rule would undo the
 option's purpose. The stop was put off so that the unit would not be left half
-done, and a unit that failed and was then denied its recovery is left exactly
+done, and a unit that failed and was then denied its handler is left exactly
 that way, by the stop. So the handling of the failure is part of what the stop
 waits for. That is why those handlers need a timeout, and why one is tried
 once, like a step of the group. A failure outside the group has no such claim

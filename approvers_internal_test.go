@@ -4,137 +4,14 @@ import (
 	"context"
 	"io"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestFileApprover_WithdrawsIfItCannotTakeTheFile(t *testing.T) {
-	t.Parallel()
-
-	t.Run("unreadable", func(t *testing.T) {
-		t.Parallel()
-
-		// A directory opens, on some systems, but doesn't read.
-		_, err := FileApprover(t.TempDir(), time.Millisecond).Wait(t.Context(), GateInfo{})
-		require.Error(t, err)
-	})
-
-	t.Run("not openable", func(t *testing.T) {
-		t.Parallel()
-
-		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-			t.Skip("needs a file this user can't open")
-		}
-
-		dir := t.TempDir()
-		flag := filepath.Join(dir, "continue")
-		require.NoError(t, os.WriteFile(flag, []byte("alice"), 0o000))
-
-		_, err := FileApprover(flag, time.Millisecond).Wait(t.Context(), GateInfo{})
-		require.ErrorContains(t, err, "permission denied")
-		assert.FileExists(t, flag, "a file it can't read is put back")
-
-		entries, err := os.ReadDir(dir)
-		require.NoError(t, err)
-		assert.Len(t, entries, 1, "nothing else is left behind")
-	})
-
-	t.Run("not removable", func(t *testing.T) {
-		t.Parallel()
-
-		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-			t.Skip("needs a directory this user can't remove files from")
-		}
-
-		dir := t.TempDir()
-		flag := filepath.Join(dir, "continue")
-		require.NoError(t, os.WriteFile(flag, []byte("alice"), 0o600))
-		require.NoError(t, os.Chmod(dir, 0o500))       //nolint:gosec // Read-only on purpose.
-		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // So the test can clean up.
-
-		_, err := FileApprover(flag, time.Millisecond).Wait(t.Context(), GateInfo{})
-		require.ErrorContains(t, err, "permission denied")
-		assert.FileExists(t, flag, "a file it can't remove doesn't approve")
-	})
-}
-
-// A symlink at the path doesn't approve, even to a regular file: the file
-// it names is neither read nor recorded as who approved.
-func TestFileApprover_RefusesASymlink(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	target := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(target, []byte("secret\n"), 0o600))
-
-	flag := filepath.Join(dir, "continue")
-	symlink(t, target, flag)
-
-	who, err := FileApprover(flag, time.Millisecond).Wait(t.Context(), GateInfo{})
-	require.ErrorContains(t, err, flag+" is not a regular file")
-	assert.Empty(t, who)
-
-	info, err := os.Lstat(flag)
-	require.NoError(t, err, "the symlink is left where it was")
-	assert.Equal(t, os.ModeSymlink, info.Mode().Type())
-
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	assert.Len(t, entries, 2, "nothing else is left behind")
-}
-
-// A file replaced by a symlink after the approver checked it, and before
-// it was taken, is not read.
-func TestReadTaken_RefusesASymlink(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	target := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(target, []byte("secret\n"), 0o600))
-
-	taken := filepath.Join(dir, ".continue.taken-x")
-	symlink(t, target, taken)
-
-	data, err := readTaken(taken)
-	require.ErrorIs(t, err, errNotRegular)
-	assert.Empty(t, data)
-
-	if runtime.GOOS != "windows" {
-		_, err := openTaken(taken)
-		require.Error(t, err, "a symlink isn't opened")
-	}
-}
-
-func symlink(t *testing.T, target, link string) {
-	t.Helper()
-
-	if err := os.Symlink(target, link); err != nil {
-		t.Skipf("can't create a symlink here: %v", err)
-	}
-}
-
-// A gate released some other way leaves the file for the next gate.
-func TestFileApprover_LeavesTheFileOnceTheGateIsReleased(t *testing.T) {
-	t.Parallel()
-
-	flag := filepath.Join(t.TempDir(), "continue")
-	require.NoError(t, os.WriteFile(flag, nil, 0o600))
-
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	_, err := FileApprover(flag, time.Millisecond).Wait(ctx, GateInfo{})
-	require.ErrorIs(t, err, context.Canceled)
-	assert.FileExists(t, flag)
-}
 
 // writes is a Writer that hands each write to the test.
 type writes chan string
@@ -298,50 +175,6 @@ func TestYes(t *testing.T) {
 	for _, line := range []string{"", "no", "n", "yess", "ye s", "ok"} {
 		assert.False(t, yes(line), strings.TrimSpace(line))
 	}
-}
-
-// Approvers watching the same file race for it, and only the one that takes
-// it approves.
-func TestFileApprover_OneFileApprovesOnce(t *testing.T) {
-	t.Parallel()
-
-	flag := filepath.Join(t.TempDir(), "continue")
-
-	for range 200 {
-		require.NoError(t, os.WriteFile(flag, []byte("alice"), 0o600))
-
-		var (
-			wg       sync.WaitGroup
-			approved atomic.Int32
-		)
-
-		errs := make(chan error, 4)
-
-		for range 4 {
-			wg.Go(func() {
-				_, ok, err := (&fileApprover{path: flag}).take()
-				if ok {
-					approved.Add(1)
-				}
-
-				errs <- err
-			})
-		}
-
-		wg.Wait()
-		close(errs)
-
-		for err := range errs {
-			require.NoError(t, err)
-		}
-
-		require.Equal(t, int32(1), approved.Load())
-		require.NoFileExists(t, flag)
-	}
-
-	entries, err := os.ReadDir(filepath.Dir(flag))
-	require.NoError(t, err)
-	assert.Empty(t, entries, "nothing taken is left behind")
 }
 
 // An answer read just before the input ends still approves.

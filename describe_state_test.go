@@ -387,7 +387,7 @@ func TestDescribeSpec_AgreesWithDescribe(t *testing.T) {
 		).Parallel(0).CancelOnError().OnFailure(pipeline.Effect("cleanup", pipeline.StepFunc(nothing))),
 		pipeline.Group("swap",
 			pipeline.Effect("cutover", pipeline.StepFunc(nothing)).Irreversible(),
-		).RecoverOnFailure(pipeline.Effect("revert", pipeline.StepFunc(nothing))),
+		).OnFailure(pipeline.Effect("revert", pipeline.StepFunc(nothing))),
 		pipeline.Gate("approve", pipeline.GateOptions{
 			Prompt: "Go on?", Approvers: []pipeline.Approver{always("ops")},
 			Timeout: time.Hour, OnTimeout: pipeline.TimeoutStop,
@@ -493,7 +493,7 @@ func ExampleDescribeSpec() {
 		pipeline.Group("node1",
 			pipeline.Ensure("maintenance", pipeline.StepFunc(nothing)),
 			pipeline.Effect("packages", pipeline.StepFunc(nothing)),
-		).RecoverOnFailure(pipeline.Effect("restore", pipeline.StepFunc(nothing))),
+		).OnFailure(pipeline.Effect("restore", pipeline.StepFunc(nothing))),
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -519,7 +519,7 @@ func ExampleDescribeSpec() {
 	// └── node1
 	//     ├── maintenance (ensure, until node1 passes)
 	//     ├── packages (effect)
-	//     └── restore (effect, recovers the group on failure)
+	//     └── restore (effect, cleans up on failure)
 }
 
 // A step that a change of plan took out is listed after the plan, where it

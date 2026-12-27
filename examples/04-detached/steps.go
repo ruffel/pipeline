@@ -21,7 +21,7 @@ func newPlan(state, fail string) (*pipeline.Plan, error) {
 			Description("Snapshot the configuration"),
 		pipeline.Gate("approve", pipeline.GateOptions{
 			Prompt:    "Upgrade the nodes?",
-			Approvers: approvers(state),
+			Approvers: approvers(),
 		}),
 		nodes(state, fail),
 		pipeline.Effect("finalise", marked(state, "finalise", finalise)),
@@ -59,17 +59,14 @@ func node(state, name string, fail bool) pipeline.GroupNode {
 	)
 }
 
-// approvers releases the gate when a flag file appears in the state
-// directory, or when someone answers yes at the terminal, if there is one.
-// `detached approve` works too, from any terminal.
-func approvers(state string) []pipeline.Approver {
-	as := []pipeline.Approver{pipeline.FileApprover(filepath.Join(state, "approve"), time.Second)}
-
+// approvers releases the gate when someone answers yes at the terminal, if
+// there is one. `detached approve` releases it from any other.
+func approvers() []pipeline.Approver {
 	if interactive() {
-		as = append(as, pipeline.StdinApprover())
+		return []pipeline.Approver{pipeline.StdinApprover()}
 	}
 
-	return as
+	return nil
 }
 
 // interactive reports whether someone at a terminal can answer the gate.

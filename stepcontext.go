@@ -126,8 +126,7 @@ func (s *StepContext) Attempt() int {
 // Now returns the time on the run's [Clock]: the system clock's, unless the
 // run was given another with [WithClock]. A step that times something, such
 // as how long it has polled for, reads the time here, so that it agrees with
-// its [StepNode.Timeout] and its [StepContext.Heartbeat], and a test's clock
-// is the one it reads. It reads the run's clock after the step has returned
+// its [StepNode.Timeout], and a test's clock is the one it reads. It reads the run's clock after the step has returned
 // too. A zero StepContext reads the system clock.
 func (s *StepContext) Now() time.Time {
 	return s.clock().Now()
@@ -219,8 +218,7 @@ func (s *StepContext) Warn(msg string) {
 // that failed recorded no longer stands once the next try calls Run. What
 // that try's Check recorded before it stands with what its Run then
 // records. They are forgotten with the step's other records: when a
-// rollback undoes the step, a recovery step resets its group, or a forced
-// attempt starts over. What an Undo records is about the
+// rollback undoes the step, or a forced attempt starts over. What an Undo records is about the
 // undoing, and stands once it passes, its warned items too, until the step
 // runs again. A warning about one target of many is an item with status
 // [ItemWarned].
@@ -439,8 +437,10 @@ func (s *StepContext) storeRecord(owner, key string, value any, once bool) (bool
 		return false, ErrStepReturned
 	}
 
-	if once && s.r.recorded.holds(s.n.path, key) {
-		return false, nil
+	if once {
+		if _, found := s.r.recorded.recalled(s.n.path, key); found {
+			return false, nil
+		}
 	}
 
 	if s.recorded+len(raw) > MaxRecordBytes {

@@ -191,8 +191,7 @@ func TestRecordWarning_StandsUntilTheStepRunsAgain(t *testing.T) {
 }
 
 // A warning goes with the step's other records: when a rollback undoes the
-// step, a recovery step resets its group, or a forced attempt starts over,
-// even one that fails before it reaches the step.
+// step, or a forced attempt starts over, even one that fails before it reaches the step.
 func TestRecordWarning_IsForgottenWithTheStepsOtherRecords(t *testing.T) {
 	t.Parallel()
 
@@ -229,22 +228,6 @@ func TestRecordWarning_IsForgottenWithTheStepsOtherRecords(t *testing.T) {
 			assert.Empty(t, warned(stateOf(t, j)))
 		})
 	}
-
-	t.Run("a recovery step reset its group", func(t *testing.T) {
-		t.Parallel()
-
-		warnings, fails := []string{"the old packages could not be removed"}, true
-		plan := mustPlan(t, pipeline.Group("node",
-			pipeline.Effect("a", warns{warnings: &warnings, fails: &fails}),
-		).RecoverOnFailure(pipeline.Effect("restore", pipeline.StepFunc(func(_ context.Context, s *pipeline.StepContext) error {
-			return s.RecordWarning("the node was put back by hand")
-		}))))
-		j := pipeline.MemoryJournal()
-
-		require.ErrorContains(t, resumeOn(t, j, plan).err, "boom")
-		assert.Equal(t, []string{"p/node/restore: the node was put back by hand"}, warned(stateOf(t, j)),
-			"what the group's step said went with the reset, and what the recovery step then said stands")
-	})
 }
 
 // RecordWarning refuses an empty message, one past the step's allowance, and

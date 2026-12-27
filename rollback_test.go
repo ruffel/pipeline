@@ -416,28 +416,6 @@ func TestRollback_PlanAndEmptyJournal(t *testing.T) {
 	assert.Nil(t, res)
 }
 
-// A recovery handler's reset takes its group's steps out of what a rollback
-// undoes; the handler itself ran, so it is undone.
-func TestRollback_LeavesARecoveredGroupToItsHandler(t *testing.T) {
-	t.Parallel()
-
-	var c calls
-
-	fails := true
-	plan := mustPlan(t,
-		pipeline.Group("node",
-			pipeline.Effect("apply", undoable{c: &c, name: "apply", runFails: &fails}),
-		).RecoverOnFailure(pipeline.Effect("recover", undoable{c: &c, name: "recover"})),
-	)
-	j := pipeline.MemoryJournal()
-
-	require.Error(t, resumeOn(t, j, plan).err)
-	require.NoError(t, resumeRollback(t, j, plan).err)
-
-	assert.Zero(t, c.get("undo apply"))
-	assert.Equal(t, 1, c.get("undo recover"))
-}
-
 // A rollback is given the run's inputs, and Run is happy with them after.
 func TestRollback_KeepsTheInputs(t *testing.T) {
 	t.Parallel()

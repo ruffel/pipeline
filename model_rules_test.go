@@ -32,7 +32,7 @@ func TestModelRules_AGroupThatOnlyReadsMayBeSkippedThoughItHasAFailureHandler(t 
 			OnFailure(pipeline.Effect("page", ok())).SkipWhen(skipWhenNever),
 		pipeline.Group("prechecks",
 			pipeline.Group("ring", pipeline.Observe("health", ok())).
-				RecoverOnFailure(pipeline.Effect("restore", ok())),
+				OnFailure(pipeline.Effect("tidy", ok())),
 		).SkipWhen(skipWhenNever),
 	)
 	require.NoError(t, err)

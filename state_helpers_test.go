@@ -31,7 +31,7 @@ func TestNodeSpec_Element(t *testing.T) {
 			pipeline.Group("notify",
 				pipeline.Effect("email", ok()),
 			).OnFailure(pipeline.Effect("page", ok())),
-		).RecoverOnFailure(pipeline.Effect("restore", ok())),
+		).OnFailure(pipeline.Effect("restore", ok())),
 	).Spec()
 
 	for _, path := range []string{

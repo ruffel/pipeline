@@ -151,7 +151,7 @@ func TestObserver_CatchupStoppedAfter(t *testing.T) {
 
 	var buf bytes.Buffer
 
-	res, err := pipeline.Run(t.Context(), plan, pipeline.MemoryJournal(),
+	res, _ := pipeline.Run(t.Context(), plan, pipeline.MemoryJournal(),
 		catchupOpts(&buf, pipeline.WithStopAfter("prechecks"))...)
 	require.True(t, res.StoppedCleanly())
 

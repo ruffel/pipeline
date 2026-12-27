@@ -57,9 +57,11 @@ const (
 
 	EventGroupStarted  EventKind = "group.started"
 	EventGroupFinished EventKind = "group.finished"
-	// EventGroupReset records a group's recovery handler starting: everything
-	// in the group goes back to never started. See
-	// [GroupNode.RecoverOnFailure].
+	// EventGroupReset is a group going back to never started as its failure
+	// handler starts: everything beneath it is forgotten, as if no attempt
+	// had touched it. Nothing writes it now. The journals of v0.11 and
+	// earlier have it for a group built with RecoverOnFailure, which v0.12
+	// removed, and they still replay.
 	EventGroupReset EventKind = "group.reset"
 
 	EventStepStarted EventKind = "step.started"

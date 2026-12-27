@@ -508,7 +508,7 @@ func (o *Observer) track(e pipeline.Event) {
 // warned applies an event to the warnings: it keeps a warning a step
 // recorded, and an item's latest result, and drops those that no longer
 // stand: a step's own from the tries before the one that calls its Run
-// again, and those beneath a group its recovery handler resets. A run's
+// again, and those beneath a group that is reset. A run's
 // start, which starts them afresh, clears them in runStarted.
 //
 // A journal written by a core before v0.11.0 neither numbers a warning's

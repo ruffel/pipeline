@@ -173,7 +173,7 @@ func ExampleDescribe() {
 		return pipeline.Group(name,
 			pipeline.Effect("drain", pipeline.StepFunc(nothing)),
 			pipeline.Effect("packages", pipeline.StepFunc(nothing)).Tries(3, 10*time.Second),
-		).RecoverOnFailure(pipeline.Effect("restore", pipeline.StepFunc(nothing)))
+		).OnFailure(pipeline.Effect("collect-logs", pipeline.StepFunc(nothing)))
 	}
 
 	plan, err := pipeline.NewPlan("upgrade",
@@ -203,17 +203,17 @@ func ExampleDescribe() {
 	// ├── node1
 	// │   ├── drain (effect)
 	// │   ├── packages (effect, 3 tries, 10s apart)
-	// │   └── restore (effect, recovers the group on failure)
+	// │   └── collect-logs (effect, cleans up on failure)
 	// ├── continue (gate)
 	// └── rest (parallel, limit 2)
 	//     ├── node2
 	//     │   ├── drain (effect)
 	//     │   ├── packages (effect, 3 tries, 10s apart)
-	//     │   └── restore (effect, recovers the group on failure)
+	//     │   └── collect-logs (effect, cleans up on failure)
 	//     └── node3
 	//         ├── drain (effect)
 	//         ├── packages (effect, 3 tries, 10s apart)
-	//         └── restore (effect, recovers the group on failure)
+	//         └── collect-logs (effect, cleans up on failure)
 }
 
 // A gate waits for one of its approvers before the run goes on.
@@ -246,9 +246,9 @@ func ExampleGate() {
 	// error: <nil>
 }
 
-// A group's failure handler runs when the group fails. RecoverOnFailure
-// resets the group, so the next attempt runs it from the start.
-func ExampleGroupNode_RecoverOnFailure() {
+// A group's failure handler runs when the group fails. The next attempt
+// carries on from the step that failed.
+func ExampleGroupNode_OnFailure() {
 	packages := func(_ context.Context, sc *pipeline.StepContext) error {
 		if sc.Attempt() == 1 {
 			return errors.New("dpkg was interrupted")
@@ -261,7 +261,7 @@ func ExampleGroupNode_RecoverOnFailure() {
 		pipeline.Group("node1",
 			pipeline.Effect("drain", pipeline.StepFunc(nothing)),
 			pipeline.Effect("packages", pipeline.StepFunc(packages)),
-		).RecoverOnFailure(pipeline.Effect("restore", pipeline.StepFunc(nothing))),
+		).OnFailure(pipeline.Effect("collect-logs", pipeline.StepFunc(nothing))),
 	)
 	if err != nil {
 		fmt.Println(err)
@@ -280,14 +280,13 @@ func ExampleGroupNode_RecoverOnFailure() {
 	//   ▶ node1
 	//     ✓ drain
 	//     ✗ packages — dpkg was interrupted
-	//   ↺ node1 reset: a resume runs it again from the start
-	//     ✓ restore
+	//     ✓ collect-logs
 	//   ✗ node1 — upgrade/node1/packages: dpkg was interrupted
 	// ✗ upgrade failed — upgrade/node1/packages: dpkg was interrupted
 	// ▶ upgrade
 	//   ↻ resuming after attempt 1, which failed
 	//   ▶ node1
-	//     ✓ drain
+	//     ⊘ drain — earlier-attempt
 	//     ✓ packages
 	//   ✓ node1
 	// ✓ upgrade passed

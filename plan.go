@@ -36,9 +36,9 @@ type node struct {
 	limit    int
 	failure  FailurePolicy
 	children []*node
-	// handler is the group's failure handler, if any, and recovers whether
-	// it resets the group first. handles is the group that a failure handler
-	// is the handler of.
+	// handler is the group's failure handler, if any. handles is the group
+	// that a failure handler is the handler of. recovers is that a plan
+	// recorded before v0.12 had the handler reset the group first.
 	handler  *node
 	recovers bool
 	handles  *node
@@ -101,9 +101,8 @@ func NewPlan(name string, elems ...Element) (*Plan, error) {
 // NewPlanFromGroup validates root and returns it as a plan. The plan is the
 // group, with all its settings: its name is the plan's name, and its labels,
 // description, parallelism, failure policy and failure handler apply to the
-// whole run. A failure handler on the root runs when the run fails, and a
-// recovery handler there resets the whole run. It reports problems as
-// [NewPlan] does.
+// whole run. A failure handler on the root runs when the run fails. It
+// reports problems as [NewPlan] does.
 func NewPlanFromGroup(root GroupNode) (*Plan, error) {
 	b := &builder{}
 	n := b.group(nil, root)
@@ -136,9 +135,9 @@ func (p *Plan) Name() string {
 // in order. Descriptions, labels and settings such as limits and timeouts are
 // left out, so changing them does not change the fingerprint.
 //
-// A failure handler is listed after its group's children, marked with its
-// role, so moving a step between a group's children and its handler, or
-// changing a handler between cleanup and recovery, changes the fingerprint.
+// A failure handler is listed after its group's children, marked as one, so
+// moving a step between a group's children and its handler changes the
+// fingerprint.
 func (p *Plan) Fingerprint() string {
 	h := sha256.New()
 
@@ -151,10 +150,7 @@ func (p *Plan) Fingerprint() string {
 			write(c, "")
 		}
 
-		switch {
-		case n.handler != nil && n.recovers:
-			write(n.handler, " recovery")
-		case n.handler != nil:
+		if n.handler != nil {
 			write(n.handler, " cleanup")
 		}
 	}
@@ -210,8 +206,9 @@ type NodeSpec struct {
 	Limit    int           `json:"limit,omitempty"`
 	Failure  FailurePolicy `json:"failure,omitempty"`
 	Children []NodeSpec    `json:"children,omitempty"`
-	// OnFailure is the group's failure handler, if any, and Recovers whether
-	// it resets the group first.
+	// OnFailure is the group's failure handler, if any. Recovers is that the
+	// handler resets the group first, which only a plan that v0.11 or
+	// earlier recorded can say: see [EventGroupReset].
 	OnFailure *NodeSpec `json:"onFailure,omitempty"`
 	Recovers  bool      `json:"recovers,omitempty"`
 	// DrainOnStop marks a group that a graceful stop lets finish. See
@@ -304,7 +301,7 @@ func (n *node) spec() NodeSpec {
 
 		if n.handler != nil {
 			h := n.handler.spec()
-			s.OnFailure, s.Recovers = &h, n.recovers
+			s.OnFailure = &h
 		}
 	}
 
@@ -660,20 +657,12 @@ func (b *builder) drain(boundary, n *node, what string) {
 
 // handler builds a group's failure handler, if it has one.
 func (b *builder) handler(n *node, g GroupNode, names map[string]bool) {
-	h, recovers := g.cleanup, false
-
-	switch {
-	case g.cleanup != nil && g.recovery != nil:
-		b.failf(n.path, "a group has one failure handler, OnFailure or RecoverOnFailure")
-
-		return
-	case g.recovery != nil:
-		h, recovers = g.recovery, true
-	case h == nil:
+	h := g.cleanup
+	if h == nil {
 		return
 	}
 
-	n.handler, n.recovers = b.step(n, *h), recovers
+	n.handler = b.step(n, *h)
 	n.handler.handles = n
 
 	if h.kind != KindEffect {

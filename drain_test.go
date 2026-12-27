@@ -727,8 +727,8 @@ func TestNewPlan_DrainOnStop(t *testing.T) {
 			group: pipeline.Group("g", step("a")).OnFailure(step("cleanup")).DrainOnStop(),
 			want:  "p/g: a DrainOnStop group may not have a failure handler",
 		},
-		"a recovery handler inside": {
-			group: pipeline.Group("g", pipeline.Group("inner", step("a")).RecoverOnFailure(step("recover"))).DrainOnStop(),
+		"a cleanup handler inside": {
+			group: pipeline.Group("g", pipeline.Group("inner", step("a")).OnFailure(step("cleanup"))).DrainOnStop(),
 			want:  "p/g/inner: a group inside a DrainOnStop group may not have a failure handler",
 		},
 		"a gate": {

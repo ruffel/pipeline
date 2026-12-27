@@ -41,7 +41,7 @@ func TestPlan_ElementIsTheSpecsElement(t *testing.T) {
 				pipeline.Effect("n1", ok()),
 				pipeline.Effect("n2", ok()),
 			).Parallel(0).CancelOnError(),
-		).RecoverOnFailure(pipeline.Effect("restore", ok()).Timeout(time.Minute)),
+		).OnFailure(pipeline.Effect("restore", ok()).Timeout(time.Minute)),
 		pipeline.Gate("approve", pipeline.GateOptions{Approvers: []pipeline.Approver{approves("ok", "alice")}}),
 		pipeline.Effect("switch", ok()).Irreversible(),
 	).OnFailure(pipeline.Effect("tidy", ok())))

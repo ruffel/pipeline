@@ -255,12 +255,12 @@ func TestPermanent_InAFailureHandler(t *testing.T) {
 
 	out := runPlan(t, t.Context(), mustPlan(t,
 		pipeline.Group("g", pipeline.Effect("a", fail("down"))).
-			RecoverOnFailure(pipeline.Effect("recover", failsWith(&calls, func(int32) error {
-				return pipeline.Permanent(errors.New("cannot recover"))
+			OnFailure(pipeline.Effect("cleanup", failsWith(&calls, func(int32) error {
+				return pipeline.Permanent(errors.New("cannot clean up"))
 			})).Tries(3, 0)),
 	))
 
-	require.ErrorContains(t, out.err, "cannot recover")
+	require.ErrorContains(t, out.err, "cannot clean up")
 	assert.Equal(t, int32(1), calls.Load())
 }
 

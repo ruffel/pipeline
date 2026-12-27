@@ -220,10 +220,11 @@ func TestRecordWarning_AnUndosWarningsOutliveTheRollbacksResets(t *testing.T) {
 	}
 }
 
-// A recovery handler's reset of its group is the group starting over, and
-// takes what an Undo recorded beneath it with the rest, where the reset of a
-// group that a rollback leaves with nothing done beneath keeps it.
-func TestReplay_ARecoveryResetForgetsAnUndosWarnings(t *testing.T) {
+// A group.reset, which v0.11 and earlier wrote for a recovery handler, is the
+// group starting over, and takes what an Undo recorded beneath it with the
+// rest, where the reset of a group that a rollback leaves with nothing done
+// beneath keeps it.
+func TestReplay_AGroupResetForgetsAnUndosWarnings(t *testing.T) {
 	t.Parallel()
 
 	events := func(more ...pipeline.Event) []pipeline.Event {

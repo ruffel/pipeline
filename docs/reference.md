@@ -230,9 +230,7 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   marker off, gives the step an `Undo`, or takes the step out of the plan is
   refused all the same, and so is one that marks a step that had already run.
   Nothing clears a point of no return.
-- A group's failure handler is undone like any other step, if it ran. A
-  recovery handler's reset of its group doesn't take back an irreversible step
-  that ran in it.
+- A group's failure handler is undone like any other step, if it ran.
 - What an undone step recorded is forgotten.
 - `Rollback` needs the same plan and the same inputs as the run.
 - It is an attempt of its own. If an `Undo` fails, `Run` is refused with
@@ -342,13 +340,6 @@ The `StepContext` is the step's way into the run:
   step's allowance is dropped. Nothing a later attempt or an `Undo` needs
   goes here. Each `Progress` report says when its task was first reported, so
   a viewer that joins late can show how long it has run.
-- `Heartbeat(key, interval, fn)` calls `fn`, a call that may be silent for
-  minutes, such as applying a configuration or a large schema change, and
-  until it returns reports every interval that it is "still running (2m0s)",
-  as `Progress` on `key` with no total, so it can be told from a hung one. The
-  interval is timed on the run's clock, and zero or less is a minute. It
-  returns `fn`'s error unchanged, and reports nothing once it has returned. A
-  panic in `fn` goes on up to the step.
 - `Now` and `Sleep(ctx, d)` tell the time and wait on the run's clock, for a
   step that polls or waits between tries of its own. `Sleep` returns nil once
   `d` has passed, or the cause of `ctx`'s end if `ctx` ends first, such as
@@ -596,9 +587,8 @@ again. So store it straight after that part, before anything that would make
 doing the part again wrong. Here nothing has changed the files yet, so
 archiving them again is harmless. The step's `Undo` can load the mark too, to
 tell whether there is an archive to restore. A rollback that undoes the step
-forgets the mark with the step's other values, and so does a recovery step
-that resets a group around it, so the step's next `Run` starts over. A forced
-attempt keeps it, as it keeps every recorded value.
+forgets the mark with the step's other values, so the step's next `Run` starts
+over. A forced attempt keeps it, as it keeps every recorded value.
 
 The inputs are read by type as well:
 
@@ -637,8 +627,8 @@ return pipeline.NewPlan("upgrade",
 - **The order is settled when the group first starts,** and recorded with its
   start. A resume carries on in it, whatever the step has recorded since, and
   `State.Order` returns it.
-- **A group back at never started reads it again:** after a recovery step
-  resets it, a forced attempt, or a rollback that undoes everything in it.
+- **A group back at never started reads it again:** after a forced
+  attempt, or a rollback that undoes everything in it.
 - **With no order it can use, the group fails without starting.** None of its
   children runs, and its own failure handler has nothing to handle.
 - **A rollback goes back the way the group ran,** not the way the plan lists
@@ -676,11 +666,11 @@ pipeline.Group("node1", stop, install, start, verify).DrainOnStop()
   leave the group part-way: finishing is what a healthy group does, and no
   protection against the process dying.
 - **A group that fails is handled, stop or no stop.** The failure handlers of
-  the groups around it still run, so a `RecoverOnFailure` step on a group
-  around this one puts a failed node back instead of leaving it as it fell.
+  the groups around it still run, so an `OnFailure` step on a group around this
+  one can make a failed node safe instead of leaving it as it fell.
   The stop waits for them too: each needs a `Timeout`, and is not tried again
   under a stop. A cancel keeps them from starting. The run has failed, and a
-  later attempt starts the node again from its first step.
+  later attempt carries on from the step that failed.
 - **Nothing in the group may hold a stop for ever, or end the group early.**
   It is sequential and stops at its first failure, every step in it has a
   `Timeout`, and it has no gate, failure handler or `DrainOnStop` group inside

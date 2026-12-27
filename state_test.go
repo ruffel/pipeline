@@ -52,6 +52,48 @@ func runFinished(run string, o pipeline.Outcome) pipeline.Event {
 	return pipeline.Event{Kind: pipeline.EventRunFinished, Run: run, Outcome: o}
 }
 
+// Nothing writes group.reset now, but the journals of v0.11 and earlier have
+// it, for a group whose failure handler put it back: all that ran beneath the
+// group is forgotten, but for an irreversible step, which nothing takes back.
+func TestReplay_AGroupResetOfAnOlderJournal(t *testing.T) {
+	t.Parallel()
+
+	first := runStarted("r1", 1)
+	first.Plan = &pipeline.NodeSpec{Name: "p", Path: "p", Kind: pipeline.KindGroup, Children: []pipeline.NodeSpec{{
+		Name: "node", Path: "p/node", Kind: pipeline.KindGroup, Recovers: true,
+		Children: []pipeline.NodeSpec{
+			{Name: "format", Path: "p/node/format", Kind: pipeline.KindEffect, Irreversible: true},
+			{Name: "apply", Path: "p/node/apply", Kind: pipeline.KindEffect, Undo: true},
+		},
+		OnFailure: &pipeline.NodeSpec{Name: "restore", Path: "p/node/restore", Kind: pipeline.KindEffect},
+	}}}
+
+	s := replay(t, first,
+		pipeline.Event{Kind: pipeline.EventGroupStarted, Run: "r1", Path: "p/node", Order: []string{"apply", "format"}},
+		started("r1", "p/node/apply"),
+		running("p/node/apply"),
+		pipeline.Event{Kind: pipeline.EventValue, Run: "r1", Path: "p/node/apply", Key: "k", Value: json.RawMessage(`1`)},
+		pipeline.Event{Kind: pipeline.EventItem, Run: "r1", Path: "p/node/apply", Item: "h", ItemStatus: pipeline.ItemPassed},
+		pipeline.Event{Kind: pipeline.EventWarning, Run: "r1", Path: "p/node/apply", Message: "slow"},
+		finished("r1", "p/node/apply", pipeline.OutcomePassed, ""),
+		started("r1", "p/node/format"),
+		running("p/node/format"),
+		finished("r1", "p/node/format", pipeline.OutcomeFailed, ""),
+		pipeline.Event{Kind: pipeline.EventGroupReset, Run: "r1", Path: "p/node"},
+		started("r1", "p/node/restore"),
+		running("p/node/restore"),
+		finished("r1", "p/node/restore", pipeline.OutcomePassed, ""),
+	)
+
+	assert.Equal(t, pipeline.ElementState{Status: pipeline.StatusNotReached}, s.Element("p/node/apply"))
+	assert.Empty(t, s.Values("p/node/apply"))
+	assert.Empty(t, s.Items("p/node/apply"))
+	assert.Empty(t, s.Warnings())
+	assert.Nil(t, s.Order("p/node"))
+	assert.Equal(t, pipeline.StatusPassed, s.Element("p/node/restore").Status)
+	assert.Equal(t, "p/node/format", s.Next().PointOfNoReturn)
+}
+
 func TestSplitAttempts_GroupsEventsByRunInTheOrderRunsAppear(t *testing.T) {
 	t.Parallel()
 

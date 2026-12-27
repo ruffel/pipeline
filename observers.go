@@ -289,7 +289,7 @@ type itemKey struct{ path, item string }
 // note applies an event to the warnings: it keeps a warning a step
 // recorded, and an item's latest result, and drops those that no longer
 // stand: a step's own from the tries before the one that calls its Run
-// again, and those beneath a group its recovery handler resets.
+// again, and those beneath a group that is reset.
 //
 // A step that a rollback undoes keeps what its Undo recorded, as in
 // [State.Warnings]: the undoing is what they are about. The rollback is an

@@ -667,8 +667,6 @@ sooner or later:
   for each, and its `Err` fails the step at the end if any of them failed.
   The IDs name the targets up front, as pending, so a viewer can draw "2 of 3
   nodes back".
-- **`sc.Heartbeat(key, interval, fn)`** reports that a call which may be
-  silent for minutes is still running, so it can be told from a hung one.
 - **`sc.Sleep` and `sc.Now`** wait and tell the time on the run's clock, so a
   step's waits and its `Timeout` agree, and a test's fake clock drives both:
   [What a step can do](./docs/reference.md#what-a-step-can-do) has a step
@@ -689,7 +687,7 @@ func (r restartAll) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	items := sc.NewItems(r.nodes...)
 
 	// The call can be silent for minutes: report that it is still running.
-	err := sc.Heartbeat("restart", 30*time.Second, func() error {
+	err := heartbeat(ctx, sc, "restart", 30*time.Second, func() error {
 		return r.fleet.restart(ctx, r.nodes, func(node string, err error) {
 			items.Add(node, err, "restarted")
 		})
@@ -703,8 +701,9 @@ func (r restartAll) Run(ctx context.Context, sc *pipeline.StepContext) error {
 }
 ```
 
-[What a step can do](./docs/reference.md#what-a-step-can-do) lists all of
-the `StepContext`, with the rules of each.
+`heartbeat` is [a function of a few lines](./docs/recipes.md#a-long-silent-call)
+around `sc.Progress`. [What a step can do](./docs/reference.md#what-a-step-can-do)
+lists all of the `StepContext`, with the rules of each.
 
 ### Running a command
 
@@ -760,15 +759,15 @@ func nodes(name string, c *cluster, batch []string) pipeline.GroupNode {
 	return pipeline.Group(name, groups...).Parallel(2)
 }
 
-// node upgrades one node. If that fails, the node is put back on its old
-// version, and a later attempt upgrades it from the start.
+// node upgrades one node. If that fails, its logs are collected, and a later
+// attempt carries on from the step that failed.
 func node(c *cluster, name string) pipeline.GroupNode {
 	return pipeline.Group(name,
 		pipeline.Effect("drain", drain{c, name}),
 		pipeline.Effect("packages", packages{c, name}).Tries(3, 10*time.Second),
 		pipeline.Effect("restart", restart{c, name}).Timeout(2*time.Minute),
 	).
-		RecoverOnFailure(pipeline.Effect("restore", restore{c, name})).
+		OnFailure(pipeline.Effect("collect-logs", collectLogs{c, name})).
 		Labels(pipeline.Labels{"node": name})
 }
 ```
@@ -786,19 +785,19 @@ upgrade
 │       ├── drain (effect)
 │       ├── packages (effect, 3 tries, 10s apart)
 │       ├── restart (effect, timeout 2m0s)
-│       └── restore (effect, recovers the group on failure)
+│       └── collect-logs (effect, cleans up on failure)
 ├── continue (gate)
 ├── rest (parallel, limit 2)
 │   ├── node2
 │   │   ├── drain (effect)
 │   │   ├── packages (effect, 3 tries, 10s apart)
 │   │   ├── restart (effect, timeout 2m0s)
-│   │   └── restore (effect, recovers the group on failure)
+│   │   └── collect-logs (effect, cleans up on failure)
 │   └── node3
 │       ├── drain (effect)
 │       ├── packages (effect, 3 tries, 10s apart)
 │       ├── restart (effect, timeout 2m0s)
-│       └── restore (effect, recovers the group on failure)
+│       └── collect-logs (effect, cleans up on failure)
 └── verify (observe)
 ```
 
@@ -868,17 +867,11 @@ has the rules.
 
 ### When a group fails
 
-A group can name one step to run when it fails. Which one depends on what a
-resume should do:
+`OnFailure(step)` names one step to run when the group fails, to clean up
+around its work: turn monitoring back on, or collect logs. The work itself is
+left as it is, and a later attempt resumes the group from where it failed.
 
-- **`OnFailure(step)`** cleans up around the group's work, such as turning
-  monitoring back on. The work itself is left as it is, and a later attempt
-  resumes the group **from where it failed**.
-- **`RecoverOnFailure(step)`** takes the group back to where it started, such
-  as putting a node back on its old version. The group is reset, as if none of
-  it had run, and a later attempt runs the whole group **from the start**.
-
-The handler runs when the group fails, not when it is stopped, and the group
+The step runs when the group fails, not when it is stopped, and the group
 still fails afterwards.
 
 Take care when an `OnFailure` step reverses one of the group's own steps, such
@@ -916,7 +909,7 @@ func (b backup) Undo(_ context.Context, sc *pipeline.StepContext) error {
 	return os.RemoveAll(path)
 }
 
-func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
+func (v verify) Run(ctx context.Context, sc *pipeline.StepContext) error {
 	path, found, err := archive.Load(sc)
 	if err != nil {
 		return err
@@ -926,7 +919,7 @@ func (r restore) Run(ctx context.Context, sc *pipeline.StepContext) error {
 		return errors.New("no backup was recorded")
 	}
 
-	return r.c.restore(ctx, r.node, path)
+	return v.c.compare(ctx, path)
 }
 ```
 
@@ -962,8 +955,9 @@ pipeline.Gate("continue", pipeline.GateOptions{
 })
 ```
 
-`StdinApprover` asks on the terminal, `LineApprover` on any reader and writer,
-such as a socket, and `FileApprover` waits for a flag file.
+`StdinApprover` asks on the terminal, and `LineApprover` on any reader and
+writer, such as a socket. Anything else that can say yes, such as a chat bot,
+is an `Approver` of your own.
 `Approve` releases a gate from another process, by its path, so nothing has to
 wait on a terminal. `Timeout` is optional. When it passes, `TimeoutStop` stops
 the run, `TimeoutDecline` fails the gate, and `TimeoutContinue` releases it as
