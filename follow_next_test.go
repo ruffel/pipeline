@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ruffel/pipeline"
@@ -236,7 +237,8 @@ func TestFollow_NextWaitsForTheJournalToAppear(t *testing.T) {
 
 // Follow can't tell an attempt that is yet to start from one that never will.
 // It waits until its context is done, and delivers nothing of the other
-// attempts, though its state counts them.
+// attempts, though its state counts them. The clock is a fake one, which moves
+// only while Follow waits, so a slow read can't use up the time.
 func TestFollow_NextThatNeverStartsWaitsUntilTheContextIsDone(t *testing.T) {
 	t.Parallel()
 
@@ -245,25 +247,30 @@ func TestFollow_NextThatNeverStartsWaitsUntilTheContextIsDone(t *testing.T) {
 	path := journalPath(t)
 	runToFile(t, path, follownext10Plan(t, &broken))
 
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
+	missing := journalPath(t)
+	after := follownext10After(t, path)
 
-	rec := &recorder{}
-	st, err := pipeline.Follow(ctx, path,
-		fast(pipeline.FollowOptions{After: follownext10After(t, path), Next: true}), rec)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Empty(t, rec.all())
-	require.Len(t, st.Attempts, 1)
-	assert.Equal(t, pipeline.OutcomePassed, st.Attempts[0].Outcome)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
 
-	// Nor does a missing journal end the wait.
-	ctx, cancel = context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
+		rec := &recorder{}
+		st, err := pipeline.Follow(ctx, path,
+			fast(pipeline.FollowOptions{After: after, Next: true}), rec)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Empty(t, rec.all())
+		require.Len(t, st.Attempts, 1)
+		assert.Equal(t, pipeline.OutcomePassed, st.Attempts[0].Outcome)
 
-	st, err = pipeline.Follow(ctx, journalPath(t), fast(pipeline.FollowOptions{Next: true}))
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.NotErrorIs(t, err, pipeline.ErrNoJournal)
-	assert.Empty(t, st.Attempts)
+		// Nor does a missing journal end the wait.
+		ctx, cancel = context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+
+		st, err = pipeline.Follow(ctx, missing, fast(pipeline.FollowOptions{Next: true}))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NotErrorIs(t, err, pipeline.ErrNoJournal)
+		assert.Empty(t, st.Attempts)
+	})
 }
 
 // A viewer attaching late to an attempt that started after After and has
