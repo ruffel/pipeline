@@ -421,28 +421,37 @@ func TestASlowPageSeesAllOfEveryAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reach := func(want pipeline.Situation) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	// An attempt that has ended holds its journal for a moment after it has
+	// recorded that it did: it is live until it lets go.
+	reach := func(want pipeline.Situation, live bool) {
+		t.Helper()
+
 		for ; ; time.Sleep(time.Millisecond) {
-			if st, err := j.State(); err != nil || st.Next().Situation == want {
+			st, err := j.State()
+			if err != nil || ctx.Err() != nil {
+				t.Fatalf("the deploy never was %s: %v", want, errors.Join(err, ctx.Err()))
+			}
+
+			if st.Next().Situation == want && st.Live == live {
 				return
 			}
 		}
 	}
-	reach(pipeline.SituationWaiting)
+	ask := func(what string) {
+		t.Helper()
 
-	stop := func() {
-		s.post(t, "/deploys/shop@1.4.0/stop", nil)
-		reach(pipeline.SituationResume)
+		if code, body := s.post(t, "/deploys/shop@1.4.0/"+what, nil); code != http.StatusNoContent {
+			t.Fatalf("%s answered %d: %s", what, code, body)
+		}
 	}
-	resume := func() {
-		s.post(t, "/deploys/shop@1.4.0/resume", nil)
-		reach(pipeline.SituationWaiting)
-	}
+	stop := func() { ask("stop"); reach(pipeline.SituationResume, false) }
+	resume := func() { ask("resume"); reach(pipeline.SituationWaiting, true) }
 
+	reach(pipeline.SituationWaiting, true)
 	stop()
-
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
 
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 	req.SetPathValue("name", "shop@1.4.0")
