@@ -11,7 +11,7 @@ retract [v1.0.0, v1.0.1]
 require (
 	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/muesli/termenv v0.16.0
-	github.com/ruffel/pipeline v1.0.0
+	github.com/ruffel/pipeline v1.0.1
 	github.com/stretchr/testify v1.12.1
 )
 
