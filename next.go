@@ -2,7 +2,7 @@ package pipeline
 
 // Situation is where a journal's latest attempt leaves it, as [State.Next]
 // says: whether something is running, and if not, what an operator can do.
-// It is what the last line of [DescribeState] says, as a value a status
+// It is what the last line of cli.DescribeState says, as a value a status
 // command can switch on to say which of its own commands to run.
 //
 // More situations may be added in a minor release, to tell apart what one
@@ -115,7 +115,7 @@ type Next struct {
 
 // Next says what comes next for the journal: whether an attempt is running,
 // and if not, what an operator can do, and whether a [Rollback] would start.
-// It is what the last line of [DescribeState] says, which is written from
+// It is what the last line of cli.DescribeState says, which is written from
 // it, so the two cannot disagree. Like that line, it depends only on the
 // latest attempt.
 //

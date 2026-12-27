@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,7 +78,7 @@ func TestGolden_ARecordedRunReplaysAsItRan(t *testing.T) {
 		require.NoError(t, err)
 
 		_, _ = pipeline.Run(t.Context(), plan, j, pipeline.WithClock(clock),
-			pipeline.WithObservers(pipeline.NewPlainObserver(&live)))
+			pipeline.WithObservers(plain.New(&live)))
 		require.NoError(t, j.Close())
 	}
 
@@ -85,7 +87,7 @@ func TestGolden_ARecordedRunReplaysAsItRan(t *testing.T) {
 	var replayed bytes.Buffer
 
 	for _, attempt := range pipeline.SplitAttempts(events) {
-		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&replayed))
+		pipelinetest.Play(t, attempt, plain.New(&replayed))
 	}
 
 	assert.Equal(t, live.String(), replayed.String())
@@ -93,5 +95,5 @@ func TestGolden_ARecordedRunReplaysAsItRan(t *testing.T) {
 
 	st, err := pipeline.Replay(events)
 	require.NoError(t, err)
-	pipelinetest.Golden(t, "deploy-state", []byte(pipeline.DescribeState(st)))
+	pipelinetest.Golden(t, "deploy-state", []byte(cli.DescribeState(st)))
 }

@@ -115,6 +115,7 @@ import (
 	"os"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 )
 
 func main() {
@@ -128,7 +129,7 @@ func main() {
 	}
 
 	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(),
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)))
+		pipeline.WithObservers(plain.New(os.Stdout)))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -163,8 +164,8 @@ $ go run .
   other kinds](#three-kinds-of-step). `StepFunc` makes a step of a function.
 - **`Run`** runs the steps in order, stops at the first one that fails, and
   returns its error.
-- **The observer** shows the run. `NewPlainObserver` writes these lines, and
-  there is a [styled terminal view and a JSON one](#observers).
+- **The observer** shows the run. `plain.New` writes these lines, and there is
+  a [styled terminal view and a JSON one](#observers).
 - **`MemoryJournal`** keeps the record of the run in memory, so it is lost when
   the program ends. The next step changes that.
 
@@ -184,7 +185,7 @@ to `Run`, and the error check after it stays:
 	}
 
 	_, err = pipeline.Run(context.Background(), plan, j,
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)))
+		pipeline.WithObservers(plain.New(os.Stdout)))
 	j.Close()
 ```
 
@@ -357,7 +358,7 @@ argument can choose between them. This replaces the call to `Run` again:
 	}
 
 	_, err = do(context.Background(), plan, j,
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)))
+		pipeline.WithObservers(plain.New(os.Stdout)))
 ```
 
 Remove `site.jsonl` and the two files to start from nothing, run it, and then
@@ -417,7 +418,7 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error
 
 	// Ctrl-C stops the run once its running step finishes.
 	stopper := pipeline.NewStopper()
-	defer pipeline.HandleSignals(stopper, pipeline.SignalOptions{})()
+	defer cli.HandleSignals(stopper, cli.SignalOptions{})()
 
 	res, err := pipeline.Run(ctx, plan, j, pipeline.WithObservers(view), pipeline.WithStopper(stopper))
 
@@ -474,7 +475,7 @@ func rollback(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) 
 ```
 
 `status` needs no plan and no lock. `Inspect` reads the journal, even while a
-run is writing it, and `DescribeState` renders what it finds: every attempt,
+run is writing it, and `cli.DescribeState` renders what it finds: every attempt,
 the plan with where each group and step stands, the warnings, and what to do
 next:
 
@@ -489,7 +490,7 @@ func status() error {
 		return err
 	}
 
-	fmt.Print(pipeline.DescribeState(st)) // "nothing has run yet" for an empty journal
+	fmt.Print(cli.DescribeState(st)) // "nothing has run yet" for an empty journal
 
 	return nil
 }
@@ -541,8 +542,8 @@ Later sections add to the tool: an `approve` command for a
 That is the whole model. Its parts have names:
 
 - A **plan** is a tree of groups and steps, built once and validated by
-  `NewPlan`. It is data: `Describe` renders it before anything changes, and it
-  doesn't change during a run.
+  `NewPlan`. It is data: `cli.Describe` renders it before anything changes,
+  and it doesn't change during a run.
 - Every element has a **path**: the root's name, then each group's down to
   its own, so `NewPlan("upgrade", Effect("backup", …))` makes
   `upgrade/backup`. The path is its identity.
@@ -599,7 +600,7 @@ Every step keeps these, whatever it does:
   to the plan, so a step that wraps another, such as one that adds logging,
   loses them unless it has them too. `Wrap` and `WrapWith` build one that
   keeps them, as [Steps from functions](#steps-from-functions) shows.
-  `Describe` shows what each step has.
+  `cli.Describe` shows what each step has.
 
 ### Steps from functions
 
@@ -734,7 +735,7 @@ func newPlan(c *cluster) (*pipeline.Plan, error) {
 		nodes("canary", c, c.nodes[:1]),
 		pipeline.Gate("continue", pipeline.GateOptions{
 			Prompt:    "The canary is upgraded. Upgrade the rest?",
-			Approvers: []pipeline.Approver{pipeline.StdinApprover()},
+			Approvers: []pipeline.Approver{cli.StdinApprover()},
 		}),
 		nodes("rest", c, c.nodes[1:]),
 		pipeline.Observe("verify", verify{c}),
@@ -773,7 +774,7 @@ func node(c *cluster, name string) pipeline.GroupNode {
 }
 ```
 
-`Describe` prints what that builds, before anything runs:
+`cli.Describe` prints what that builds, before anything runs:
 
 ```text
 upgrade
@@ -950,14 +951,14 @@ between the two batches above. It can also give up waiting:
 ```go
 pipeline.Gate("continue", pipeline.GateOptions{
 	Prompt:    "The canary is upgraded. Upgrade the rest?",
-	Approvers: []pipeline.Approver{pipeline.StdinApprover()},
+	Approvers: []pipeline.Approver{cli.StdinApprover()},
 	Timeout:   30 * time.Minute,
 	OnTimeout: pipeline.TimeoutStop,
 })
 ```
 
-`StdinApprover` asks on the terminal, and `LineApprover` on any reader and
-writer, such as a socket. Anything else that can say yes, such as a chat bot,
+The `cli` package's `StdinApprover` asks on the terminal, and its
+`LineApprover` on any reader and writer, such as a socket. Anything else that can say yes, such as a chat bot,
 is an `Approver` of your own.
 `Approve` releases a gate from another process, by its path, so nothing has to
 wait on a terminal. `Timeout` is optional. When it passes, `TimeoutStop` stops
@@ -1213,8 +1214,9 @@ journal, whether a step has already used the old one:
 ### Stopping
 
 - **`Stopper`** stops a run gracefully: running steps finish and nothing new
-  starts. `HandleSignals` wires it to Ctrl-C: the first stops, the second
-  cancels the running steps. `Stopper.Cancel` cancels from code, and unlike
+  starts. `cli.HandleSignals` wires it to Ctrl-C: the first stops, the second
+  cancels the running steps. Its `IgnorePipe` option lets a run outlive the
+  terminal or pipe it writes to. `Stopper.Cancel` cancels from code, and unlike
   cancelling the context, records who asked.
 - **`RequestStop`** does either from another process.
 - **`WithStopAfter`** stops the run once the step or group it names has
@@ -1335,7 +1337,7 @@ differently for a run that passed with warnings. `ReadEvents(path)` returns
 the events with the state, for a report that shows messages and output.
 [A status command](./docs/reference.md#a-status-command) has both.
 
-`DescribeState(st)` puts all of this into text for a status command: the
+`cli.DescribeState(st)` puts all of this into text for a status command: the
 attempts, every element's status with its reason or error, the warnings, the
 point of no return, and the next step from the table below.
 
@@ -1374,9 +1376,9 @@ step's `Check` and `Undo`, classifying errors, and leaving a step standing.
 | Observer | Package                 | Output                                |
 | -------- | ----------------------- | ------------------------------------- |
 | Terminal | `observers/terminal`    | Styled boxes, colors, aligned columns |
-| Plain    | `pipeline`              | Simple text lines                     |
+| Plain    | `observers/plain`       | Simple text lines                     |
 | JSON     | `pipeline`              | JSON Lines, in the journal's format   |
-| slog     | `pipeline`              | Records to a `*slog.Logger`           |
+| slog     | `observers/slogobs`     | Records to a `*slog.Logger`           |
 | Custom   | `pipeline.ObserverFunc` | Any function                          |
 
 Observers are called in journal order, after each event is stored, on the
@@ -1389,7 +1391,7 @@ During a run, a panic in an observer is recovered and that observer is dropped.
 `Run`, `Rollback` and `Follow` wait a while for an `AsyncObserver` to catch up
 before they return: see
 [Observers that deliver later](./docs/reference.md#observers-that-deliver-later).
-`NewSlogObserver(logger, SlogOptions{})` writes each event to a program's own
+`slogobs.New(logger, slogobs.Options{})` writes each event to a program's own
 logger: see
 [Logging a run through slog](./docs/reference.md#logging-a-run-through-slog).
 
@@ -1487,8 +1489,8 @@ changed before v1.0.0, when a minor release could change the API.
 
 ### The API
 
-Code written for a v1 release of `pipeline`, `pipelinetest` or
-`observers/terminal` builds and means the same with every later v1 release.
+Code written for a v1 release of `pipeline`, `pipelinetest`, `cli` or an
+`observers/…` package builds and means the same with every later v1 release.
 A minor release can still:
 
 - **add values to an enumeration**, such as `EventKind`, `Outcome`, `Reason`,
@@ -1498,8 +1500,8 @@ A minor release can still:
   with `==`, or using them as map keys, is covered only where a type's
   documentation says so: a new field can be a slice;
 - **raise a limit**, a `Max…` constant. A limit is never lowered;
-- **change text meant for people**: error messages, `Describe`,
-  `DescribeSpec`, `DescribeState`, and what the plain, slog and terminal
+- **change text meant for people**: error messages, `cli.Describe`,
+  `cli.DescribeState`, and what the plain, slog and terminal
   observers write. Match errors with `errors.Is` and `errors.As`, read
   `State` and `State.Next` rather than parsing that text, and treat golden
   files of it as yours to update. `pipelinetest.Trace` is the exception: its

@@ -1,4 +1,4 @@
-package pipeline
+package cli
 
 import (
 	"bytes"
@@ -12,13 +12,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ruffel/pipeline"
 )
 
 // stdin is the reader every [StdinApprover] shares: approvers reading one
 // input on their own would split its lines between them.
 var stdin = newLineReader(os.Stdin) //nolint:gochecknoglobals // There is one standard input per process.
 
-// StdinApprover returns an [Approver] that asks on standard error, and
+// StdinApprover returns an [pipeline.Approver] that asks on standard error, and
 // approves when a line read from standard input is "yes" or "y", in any
 // case. Who approved is recorded as the user the process runs as. Any other
 // line asks again: to say no, stop the run, as [HandleSignals] lets Ctrl-C
@@ -26,25 +28,25 @@ var stdin = newLineReader(os.Stdin) //nolint:gochecknoglobals // There is one st
 //
 // It is a [LineApprover] on standard input, named "stdin", and reads it as
 // that does: only while a gate asks, and none of it past the answer's line,
-// so the program can read standard input itself once [Run] returns.
+// so the program can read standard input itself once [pipeline.Run] returns.
 //
 // Its question names the gate's path, not its prompt: the prompt is on the
 // gate.waiting event, for the run's observers to show, so a terminal doesn't
-// show it twice and a viewer using [Follow] sees it too. Give the run an
+// show it twice and a viewer using [pipeline.Follow] sees it too. Give the run an
 // observer that writes to the terminal as it is called, not through an
-// [AsyncObserver], so the gate's line is written before the question.
+// [pipeline.AsyncObserver], so the gate's line is written before the question.
 //
 // It withdraws when standard input ends or fails to read, which is what a
 // lost terminal produces, and when it can't write its question. Run
-// detached, with no terminal, use [Approve] instead.
+// detached, with no terminal, use [pipeline.Approve] instead.
 //
 // Every StdinApprover reads the same standard input: if several gates are
 // asking at once, each line goes to the one that has waited longest.
-func StdinApprover() Approver {
+func StdinApprover() pipeline.Approver {
 	return &lineApprover{name: "stdin", in: stdin, out: os.Stderr, who: currentUser}
 }
 
-// LineApprover returns an [Approver] that asks on w, and approves when a
+// LineApprover returns an [pipeline.Approver] that asks on w, and approves when a
 // line read from r is "yes" or "y", in any case. It is for a terminal other
 // than the process's own, such as a pseudo-terminal or a socket a tool
 // serves: [StdinApprover] is one on standard input. Who approved is not
@@ -64,7 +66,7 @@ func StdinApprover() Approver {
 // r is read only while a gate asks, a byte at a time, so nothing past the
 // answer's line is taken from it: what follows is left for whoever reads r
 // next. A read can't be called back once it has started, though, so when a
-// gate is released some other way, as by its timeout or [Approve], a read
+// gate is released some other way, as by its timeout or [pipeline.Approve], a read
 // in progress is ended like this, before the approver's Wait returns:
 //
 //   - If r has a SetReadDeadline method, as a net.Conn and a pipe opened as
@@ -79,13 +81,13 @@ func StdinApprover() Approver {
 //
 // The run waits for the approver's Wait to return before it goes on, so in
 // the first two cases nothing is reading r once the run goes on past the
-// gate, or [Run] returns.
+// gate, or [pipeline.Run] returns.
 //
 // A line read once no gate is asking for it is dropped, and the rest of a
 // line begun for a gate that has gone asks again, so an answer typed for
 // one gate never approves another. A line longer than 4 KiB can't be an
 // answer: it is read to its end without being kept, and asks again.
-func LineApprover(r io.Reader, w io.Writer) Approver {
+func LineApprover(r io.Reader, w io.Writer) pipeline.Approver {
 	return &lineApprover{name: "line", in: newLineReader(r), out: w, who: func() string { return "" }}
 }
 
@@ -99,7 +101,7 @@ type lineApprover struct {
 
 func (a *lineApprover) Name() string { return a.name }
 
-func (a *lineApprover) Wait(ctx context.Context, gate GateInfo) (string, error) {
+func (a *lineApprover) Wait(ctx context.Context, gate pipeline.GateInfo) (string, error) {
 	w := a.in.join()
 	defer a.in.leave(w)
 

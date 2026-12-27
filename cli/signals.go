@@ -1,4 +1,4 @@
-package pipeline
+package cli
 
 import (
 	"os"
@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync"
 	"syscall"
+
+	"github.com/ruffel/pipeline"
 )
 
 // SignalOptions configures [HandleSignals].
@@ -23,14 +25,19 @@ type SignalOptions struct {
 	// the next signal waits: it should not block, as a write to a full pipe
 	// or a stopped terminal can.
 	OnSignal func(os.Signal)
+	// IgnorePipe keeps the program going when what reads its standard output
+	// or error has gone, as when a terminal closes or "| head" has had
+	// enough: a write to it fails with EPIPE, where SIGPIPE would end the
+	// process. Set it for a run that should outlive its viewer.
+	IgnorePipe bool
 }
 
 // HandleSignals lets signals stop a run through s, until the function it
-// returns, release, is called. It is never installed by [Run]; a program
+// returns, release, is called. It is never installed by [pipeline.Run]; a program
 // calls it when it wants this.
 //
-// The first stop signal stops the run gracefully, with [Stopper.Stop], and
-// the second cancels it, with [Stopper.Cancel]; the signal's name, such as
+// The first stop signal stops the run gracefully, with [pipeline.Stopper.Stop], and
+// the second cancels it, with [pipeline.Stopper.Cancel]; the signal's name, such as
 // "SIGINT", is recorded as who asked. After the second, stop signals are no
 // longer handled, so a third has its default effect, which for SIGINT and
 // SIGTERM ends the process. The journal then shows the running steps as
@@ -40,13 +47,10 @@ type SignalOptions struct {
 // terminal is gone, so writes to it fail and reads of it end, as a
 // [StdinApprover] sees.
 //
-// SIGPIPE is handled too, so a write to a standard output or error whose
-// reader has gone fails with EPIPE instead of ending the process.
-//
 // release stops handling all of these, and restores their default effect
 // unless something else in the program handles them. It waits for a call to
 // OnSignal in progress, and is safe to call more than once.
-func HandleSignals(s *Stopper, opts SignalOptions) func() {
+func HandleSignals(s *pipeline.Stopper, opts SignalOptions) func() {
 	stopSigs, detachSigs, pipeSigs := signalSets(opts)
 	stops, detaches, pipes := notify(stopSigs), notify(detachSigs), notify(pipeSigs)
 	quit := make(chan struct{})
@@ -70,8 +74,8 @@ func HandleSignals(s *Stopper, opts SignalOptions) func() {
 // signalSets returns the signals to handle as stop signals, as detach
 // signals, and only to ignore. Each signal is in one set: a stop signal
 // listed to detach too is a stop signal only, so that once stop signals are
-// let go, a third has its default effect. SIGPIPE is ignored unless it is
-// listed already.
+// let go, a third has its default effect. SIGPIPE is ignored if the options
+// ask for that, unless it is listed already.
 func signalSets(opts SignalOptions) ([]os.Signal, []os.Signal, []os.Signal) {
 	stopSigs, detachSigs := opts.Stop, opts.Detach
 
@@ -88,7 +92,7 @@ func signalSets(opts SignalOptions) ([]os.Signal, []os.Signal, []os.Signal) {
 	})
 
 	var pipeSigs []os.Signal
-	if !slices.Contains(stopSigs, os.Signal(syscall.SIGPIPE)) && !slices.Contains(detachSigs, os.Signal(syscall.SIGPIPE)) {
+	if opts.IgnorePipe && !slices.Contains(stopSigs, os.Signal(syscall.SIGPIPE)) && !slices.Contains(detachSigs, os.Signal(syscall.SIGPIPE)) {
 		pipeSigs = []os.Signal{syscall.SIGPIPE}
 	}
 
@@ -108,7 +112,7 @@ func notify(sigs []os.Signal) chan os.Signal {
 	return ch
 }
 
-func handleSignals(s *Stopper, onSignal func(os.Signal), stops, detaches, pipes chan os.Signal, quit <-chan struct{}) {
+func handleSignals(s *pipeline.Stopper, onSignal func(os.Signal), stops, detaches, pipes chan os.Signal, quit <-chan struct{}) {
 	report := func(sig os.Signal) {
 		if onSignal != nil {
 			onSignal(sig)

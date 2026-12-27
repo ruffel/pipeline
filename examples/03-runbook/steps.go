@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 )
 
 // newPlan is the runbook: checks, a gate, the failover, more checks, and a
@@ -90,7 +91,7 @@ func approvers(yes bool) []pipeline.Approver {
 		return []pipeline.Approver{autoApprove{}}
 	}
 
-	return []pipeline.Approver{pipeline.StdinApprover()}
+	return []pipeline.Approver{cli.StdinApprover()}
 }
 
 // autoApprove is an Approver that approves every gate as soon as it waits.

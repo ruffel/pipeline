@@ -37,11 +37,9 @@ type node struct {
 	failure  FailurePolicy
 	children []*node
 	// handler is the group's failure handler, if any. handles is the group
-	// that a failure handler is the handler of. recovers is that a plan
-	// recorded before v0.12 had the handler reset the group first.
-	handler  *node
-	recovers bool
-	handles  *node
+	// that a failure handler is the handler of.
+	handler *node
+	handles *node
 	// drain marks a DrainOnStop group. boundary is the DrainOnStop group
 	// that an element is, or is inside, if any, and aroundDrain whether a
 	// group has one beneath it.
@@ -160,8 +158,14 @@ func (p *Plan) Fingerprint() string {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil))
 }
 
-// Spec returns the plan without its step functions, ready to serialise.
+// Spec returns the plan without its step functions, ready to serialise. The
+// spec of a nil plan, or of one not made by [NewPlan] or [NewPlanFromGroup],
+// is the zero NodeSpec.
 func (p *Plan) Spec() NodeSpec {
+	if p.usable() != nil {
+		return NodeSpec{}
+	}
+
 	return p.root.spec()
 }
 
@@ -193,7 +197,7 @@ func (p *Plan) usable() error {
 
 // NodeSpec describes one element of a plan without its step function: its
 // identity, labels, description, and group or step settings. It is what the
-// journal stores, [Describe] prints, and viewers render.
+// journal stores, cli.Describe prints, and viewers render.
 type NodeSpec struct {
 	Name        string `json:"name"`
 	Path        string `json:"path"`

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/pipelinetest"
 )
 
@@ -62,7 +64,7 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 	// What the plain view showed of each attempt: a run, then a rollback.
 	var view bytes.Buffer
 	for _, attempt := range pipeline.SplitAttempts(events) {
-		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&view))
+		pipelinetest.Play(t, attempt, plain.New(&view))
 	}
 
 	pipelinetest.Golden(t, "view", view.Bytes())
@@ -73,5 +75,5 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pipelinetest.Golden(t, "status", []byte(pipeline.DescribeState(st)))
+	pipelinetest.Golden(t, "status", []byte(cli.DescribeState(st)))
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -716,7 +718,7 @@ func TestNewPlan_DrainOnStop(t *testing.T) {
     │       └── verify (effect, timeout 1m0s)
     └── node2 (finishes before a stop)
         └── stop (effect, timeout 1m0s)
-`, pipeline.Describe(plan))
+`, cli.Describe(plan.Spec()))
 }
 
 // A group inside a DrainOnStop group finishes with it.
@@ -740,7 +742,7 @@ func TestDrain_AGroupInsideFinishesToo(t *testing.T) {
 	var b strings.Builder
 
 	out := resumeOn(t, pipeline.MemoryJournal(), plan,
-		pipeline.WithStopper(stopper), pipeline.WithObservers(pipeline.NewPlainObserver(&b)))
+		pipeline.WithStopper(stopper), pipeline.WithObservers(plain.New(&b)))
 
 	require.Equal(t, pipeline.ErrStopped, out.err)
 	assert.Equal(t, 1, c.get("start"))

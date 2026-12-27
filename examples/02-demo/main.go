@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/observers/terminal"
 )
 
@@ -65,7 +66,7 @@ func observer(format string, w io.Writer) (pipeline.Observer, error) {
 	case "terminal":
 		return terminal.New(w), nil
 	case "plain":
-		return pipeline.NewPlainObserver(w), nil
+		return plain.New(w), nil
 	case "json":
 		return pipeline.NewJSONObserver(w), nil
 	default:

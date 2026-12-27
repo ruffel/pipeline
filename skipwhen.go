@@ -38,7 +38,7 @@ type skipCondition struct {
 // started.
 //
 // The condition is code, and no part of the plan's shape: adding or removing
-// it does not change [Plan.Fingerprint]. [Describe] marks the step
+// it does not change [Plan.Fingerprint]. cli.Describe marks the step
 // "conditional", and the journal's plan marks it with [NodeSpec.SkipWhen].
 func (s StepNode) SkipWhen(fn func(c *SkipContext) (why string, skip bool)) StepNode {
 	s.skipWhen = &skipCondition{fn: fn}

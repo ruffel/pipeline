@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -900,5 +901,5 @@ func TestNewPlan_OrderFrom(t *testing.T) {
     └── racks (in the order p/prepare/decide records as "racks")
         ├── r1 (effect, timeout 1m0s)
         └── r2 (effect, timeout 1m0s)
-`, pipeline.Describe(build(true)))
+`, cli.Describe(build(true).Spec()))
 }

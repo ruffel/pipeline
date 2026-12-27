@@ -312,7 +312,7 @@ func Effect(name string, step Step) StepNode {
 // attempts. It is applied again on every attempt that enters its group. A
 // group that has passed is not entered again, so an Ensure step inside one
 // holds only until that group passes: put a setting that must hold for the
-// whole run at the root of the plan. [Describe] marks the difference.
+// whole run at the root of the plan. cli.Describe marks the difference.
 func Ensure(name string, step Step) StepNode {
 	return newStepNode(name, KindEnsure, step)
 }
@@ -392,7 +392,7 @@ func (s StepNode) Irreversible() StepNode {
 // when a later attempt resumes.
 //
 // [Rollback] refuses to reach a step that has no Undo and is not marked. The
-// reason is shown by [Describe], and in a message when a rollback reaches the
+// reason is shown by cli.Describe, and in a message when a rollback reaches the
 // step.
 //
 // Mark the step instead of giving it an Undo that does nothing: such an Undo

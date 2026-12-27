@@ -21,7 +21,7 @@ type Result struct {
 	Outcome Outcome
 	// Stop is the stop or cancel the attempt was asked for, as the journal
 	// records it and [AttemptState].Stop says: its By says how it was asked
-	// for, "stopper" for a [Stopper] (and so for [HandleSignals]), "control"
+	// for, "stopper" for a [Stopper] (and so for cli.HandleSignals), "control"
 	// for [RequestStop] from another process, "timeout" for a gate's
 	// [TimeoutStop], or "stop-after" for [WithStopAfter]. Only the first
 	// graceful stop counts, and a cancel outranks it, whichever came first.

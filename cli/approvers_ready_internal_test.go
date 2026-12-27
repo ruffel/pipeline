@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package pipeline
+package cli
 
 import (
 	"io"
@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ruffel/pipeline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -41,7 +42,7 @@ func TestLineApprover_LetsGoOfAFileWithNoDeadlines(t *testing.T) {
 	require.True(t, ok)
 
 	// It approves as any other.
-	done := waitIn(t.Context(), a, GateInfo{Path: "p/go"})
+	done := waitIn(t.Context(), a, pipeline.GateInfo{Path: "p/go"})
 	writeLine(t, w, "yes")
 	require.NoError(t, (<-done).err)
 	assert.IsType(t, readyInput{}, a.in.in)

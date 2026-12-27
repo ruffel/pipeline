@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/pipelinetest"
 )
 
@@ -53,7 +54,7 @@ func ExampleStepContext_Sleep() {
 	}
 
 	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(),
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)), pipeline.WithClock(clock))
+		pipeline.WithObservers(plain.New(os.Stdout)), pipeline.WithClock(clock))
 	fmt.Println("error:", err)
 
 	// Output:

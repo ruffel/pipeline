@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,7 +21,7 @@ func next10Check(t *testing.T, st *pipeline.State, want pipeline.Next, line stri
 
 	assert.Equal(t, want, st.Next())
 
-	text := pipeline.DescribeState(st)
+	text := cli.DescribeState(st)
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	assert.Equal(t, line, lines[len(lines)-1], text)
 }

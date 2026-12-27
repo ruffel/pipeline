@@ -137,8 +137,8 @@ in `Event.Resumes`: that attempt's number and run, how it ended, and, if it
 was interrupted, what it was in the middle of, as `AttemptState.InFlight`
 lists it. An observer sees only the attempt it watches, and this is how it
 can tell that the attempt carries on from a crash during `upgrade/apply`,
-before any step finishes `recovered`. `PlainObserver` writes it under the
-run's first line, and `NewSlogObserver` adds it to the `run.started` record:
+before any step finishes `recovered`. The plain observer writes it under
+the run's first line, and the slog one adds it to the `run.started` record:
 
 ```text
 ▶ upgrade
@@ -225,7 +225,8 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   the steps around it would not put the system back where it started. Until
   then a rollback goes ahead as usual. `State.Next()` has the
   step's path as its `PointOfNoReturn`, even while the attempt is live, so a
-  status command can say that rolling back is no longer possible, as `DescribeState` does. `Run` still resumes the journal.
+  status command can say that rolling back is no longer possible, as
+  `cli.DescribeState` does. `Run` still resumes the journal.
 - The journal keeps what a step was when it ran. A later build that takes the
   marker off, gives the step an `Undo`, or takes the step out of the plan is
   refused all the same, and so is one that marks a step that had already run.
@@ -833,7 +834,8 @@ the group had finished.
 
 ## A status command
 
-`DescribeState(st)` renders a `State` as text for a status command:
+The `cli` package's `DescribeState(st)` renders a `State` as text for a status
+command:
 
 ```text
 attempt 1  run       failed
@@ -941,9 +943,9 @@ A status or approve command that wants more than the text reads the same
   method returned, in the plan the journal keeps. `p.Spec().Element(path)`
   does the same for a `Plan`.
 
-`DescribeSpec(*st.Plan)` draws the plan alone, from the spec the journal
-keeps, for a tool that has the journal but not the steps.
-`DescribeSpec(p.Spec())` is `Describe(p)`.
+`cli.Describe(*st.Plan)` draws the plan alone, from the spec the journal
+keeps, for a tool that has the journal but not the steps. It is the tree that
+`cli.Describe(plan.Spec())` draws for a program that builds the plan.
 
 A run that passed may still have something to say. `State.Warnings()` lists
 what its steps recorded as wrong without failing, with `RecordWarning` or as
@@ -1155,14 +1157,14 @@ delivered it when the attempt ends. Such an observer is a `Flusher`: its
 
 ## Logging a run through slog
 
-`NewSlogObserver` writes each event as a record to a `*slog.Logger`, for a
-program that already ships its logs somewhere:
+The `observers/slogobs` package writes each event as a record to a
+`*slog.Logger`, for a program that already ships its logs somewhere:
 
 ```go
 logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 _, err := pipeline.Run(ctx, plan, journal,
-	pipeline.WithObservers(pipeline.NewSlogObserver(logger, pipeline.SlogOptions{})))
+	pipeline.WithObservers(slogobs.New(logger, slogobs.Options{})))
 ```
 
 ```text
@@ -1204,7 +1206,7 @@ time=2026-12-17T10:00:01.317Z level=ERROR msg=step.finished run=3f9c1e0a5b7d2e48
   `error_details`, an `ErrorDetailer`'s details as JSON, cut to `ValueLimit`
   bytes. Details are logged by default: they are recorded redacted, and the
   limit keeps a record small.
-- **`SlogOptions`** turns on `Output` and `Progress`, logged at Debug, and
+- **`slogobs.Options`** turns on `Output` and `Progress`, logged at Debug, and
   `Values`, which adds a recorded value as JSON, cut to `ValueLimit` bytes:
   300 unless it says otherwise, and no limit if it is negative. The same
   limit cuts a custom event's data and an error's details.
@@ -1346,7 +1348,7 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 	// What the plain view showed of each attempt: a run, then a rollback.
 	var view bytes.Buffer
 	for _, attempt := range pipeline.SplitAttempts(events) {
-		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&view))
+		pipelinetest.Play(t, attempt, plain.New(&view))
 	}
 
 	pipelinetest.Golden(t, "view", view.Bytes())
@@ -1357,7 +1359,7 @@ func TestPublish_ShowsARecordedJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pipelinetest.Golden(t, "status", []byte(pipeline.DescribeState(st)))
+	pipelinetest.Golden(t, "status", []byte(cli.DescribeState(st)))
 }
 ```
 
@@ -1388,15 +1390,15 @@ Windows from changing their line ends with a `.gitattributes` beside them:
 *.jsonl -text
 ```
 
-`DescribeState(Replay(events))` gives the same text for the same journal, and
+`cli.DescribeState` of `Replay(events)` gives the same text for the same journal, and
 the plain observer's text has only the durations the journal recorded, so
 both make stable goldens. A view that shows the time now, or the time since
 an event, needs that time given to it.
 
 ## Answering a gate from a terminal
 
-`StdinApprover` asks on standard error and reads standard input.
-`LineApprover(r, w)` does the same with any reader and writer, such as a
+`cli.StdinApprover` asks on standard error and reads standard input.
+`cli.LineApprover(r, w)` does the same with any reader and writer, such as a
 pseudo-terminal or a socket. A line of `yes` or `y`, in any case, approves.
 Any other line asks again.
 

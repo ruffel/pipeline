@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -98,17 +100,17 @@ func TestGolden_ARecordedJournalReplays(t *testing.T) {
 
 	events := pipelinetest.ReadJournal(t, filepath.Join("testdata", "deploy.jsonl"))
 
-	var plain bytes.Buffer
+	var shown bytes.Buffer
 
 	for _, attempt := range pipeline.SplitAttempts(events) {
-		pipelinetest.Play(t, attempt, pipeline.NewPlainObserver(&plain))
+		pipelinetest.Play(t, attempt, plain.New(&shown))
 	}
 
-	pipelinetest.Golden(t, "deploy-plain", plain.Bytes())
+	pipelinetest.Golden(t, "deploy-plain", shown.Bytes())
 
 	st, err := pipeline.Replay(events)
 	require.NoError(t, err)
-	pipelinetest.Golden(t, "deploy-state", []byte(pipeline.DescribeState(st)))
+	pipelinetest.Golden(t, "deploy-state", []byte(cli.DescribeState(st)))
 }
 
 func TestReadJournal_ReadsEveryEvent(t *testing.T) {

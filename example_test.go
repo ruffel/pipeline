@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/pipelinetest"
 )
 
@@ -15,7 +17,7 @@ import (
 // any time and the output has no durations in it.
 func shown() []pipeline.Option {
 	return []pipeline.Option{
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)),
+		pipeline.WithObservers(plain.New(os.Stdout)),
 		pipeline.WithClock(pipelinetest.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))),
 	}
 }
@@ -166,56 +168,6 @@ func ExampleRollback() {
 	// files left: 1
 }
 
-// Describe prints a plan before anything runs: its groups, each step's kind,
-// and what each step can check and undo.
-func ExampleDescribe() {
-	node := func(name string) pipeline.GroupNode {
-		return pipeline.Group(name,
-			pipeline.Effect("drain", pipeline.StepFunc(nothing)),
-			pipeline.Effect("packages", pipeline.StepFunc(nothing)).Tries(3, 10*time.Second),
-		).OnFailure(pipeline.Effect("collect-logs", pipeline.StepFunc(nothing)))
-	}
-
-	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.Group("prechecks",
-			pipeline.Observe("disk-space", pipeline.StepFunc(nothing)),
-			pipeline.Observe("ring-healthy", pipeline.StepFunc(nothing)),
-		).Parallel(2),
-		pipeline.Effect("backup", file{nil, "backup.tar", ""}),
-		node("node1"),
-		pipeline.Gate("continue", pipeline.GateOptions{Prompt: "Upgrade the rest?"}),
-		pipeline.Group("rest", node("node2"), node("node3")).Parallel(2),
-	)
-	if err != nil {
-		fmt.Println(err)
-
-		return
-	}
-
-	fmt.Print(pipeline.Describe(plan))
-
-	// Output:
-	// upgrade
-	// ├── prechecks (parallel, limit 2)
-	// │   ├── disk-space (observe)
-	// │   └── ring-healthy (observe)
-	// ├── backup (effect, check, undo)
-	// ├── node1
-	// │   ├── drain (effect)
-	// │   ├── packages (effect, 3 tries, 10s apart)
-	// │   └── collect-logs (effect, cleans up on failure)
-	// ├── continue (gate)
-	// └── rest (parallel, limit 2)
-	//     ├── node2
-	//     │   ├── drain (effect)
-	//     │   ├── packages (effect, 3 tries, 10s apart)
-	//     │   └── collect-logs (effect, cleans up on failure)
-	//     └── node3
-	//         ├── drain (effect)
-	//         ├── packages (effect, 3 tries, 10s apart)
-	//         └── collect-logs (effect, cleans up on failure)
-}
-
 // A gate waits for one of its approvers before the run goes on.
 func ExampleGate() {
 	plan, err := pipeline.NewPlan("upgrade",
@@ -356,12 +308,12 @@ func ExampleStepNode_Tries() {
 		return
 	}
 
-	fmt.Print(pipeline.Describe(plan))
+	fmt.Print(cli.Describe(plan.Spec()))
 
 	// The backoff is timed on the run's clock, and this one's waits end at
 	// once.
 	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(),
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)), pipeline.WithClock(readyNow{}))
+		pipeline.WithObservers(plain.New(os.Stdout)), pipeline.WithClock(readyNow{}))
 	fmt.Println("tries:", tries, "error:", err)
 
 	// Output:

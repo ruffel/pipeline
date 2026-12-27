@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -98,7 +99,7 @@ func TestRecordWarning_IsKeptAndListedInPlanOrder(t *testing.T) {
 	)
 	j := pipeline.MemoryJournal()
 
-	out := resumeOn(t, j, plan, pipeline.WithObservers(pipeline.NewPlainObserver(&b)))
+	out := resumeOn(t, j, plan, pipeline.WithObservers(plain.New(&b)))
 
 	require.NoError(t, out.err, "a warning fails nothing")
 	assert.Equal(t, pipeline.OutcomePassed, out.res.Outcome)

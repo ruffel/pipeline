@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 )
 
 func newPlan() (*pipeline.Plan, error) {
@@ -40,7 +42,7 @@ func main() {
 	_ = flags.Parse(os.Args[2:])
 
 	ctx := context.Background()
-	view := pipeline.NewPlainObserver(os.Stdout)
+	view := plain.New(os.Stdout)
 
 	switch os.Args[1] {
 	case "rollback":
@@ -102,7 +104,7 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer, stopA
 
 	// Ctrl-C stops the run once its running step finishes.
 	stopper := pipeline.NewStopper()
-	defer pipeline.HandleSignals(stopper, pipeline.SignalOptions{})()
+	defer cli.HandleSignals(stopper, cli.SignalOptions{})()
 
 	opts := []pipeline.Option{pipeline.WithObservers(view), pipeline.WithStopper(stopper)}
 	if stopAfter != "" {
@@ -163,7 +165,7 @@ func status() error {
 		return err
 	}
 
-	fmt.Print(pipeline.DescribeState(st)) // "nothing has run yet" for an empty journal
+	fmt.Print(cli.DescribeState(st)) // "nothing has run yet" for an empty journal
 
 	return nil
 }

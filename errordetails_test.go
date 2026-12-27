@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -385,7 +387,7 @@ func TestErrorInfo_AnUndosFailureCarriesItsCode(t *testing.T) {
 	st, err := j.State()
 	require.NoError(t, err)
 	assert.Equal(t, info, st.Element("p/a").UndoError)
-	assert.Contains(t, pipeline.DescribeState(st), "undo failed: undo: ssh: handshake failed with h [SSH_AUTH_FAILED]")
+	assert.Contains(t, cli.DescribeState(st), "undo failed: undo: ssh: handshake failed with h [SSH_AUTH_FAILED]")
 }
 
 func TestErrorInfo_AFailedItemCarriesItsError(t *testing.T) {
@@ -469,11 +471,11 @@ func TestErrorInfo_ShownWithTheMessage(t *testing.T) {
 
 	_, out := errDetailRun(t, fmt.Errorf("connect: %w", &sshAuthError{host: "node7"}))
 
-	assert.Contains(t, pipeline.DescribeState(out.state), "connect: ssh: handshake failed with node7 [SSH_AUTH_FAILED]")
+	assert.Contains(t, cli.DescribeState(out.state), "connect: ssh: handshake failed with node7 [SSH_AUTH_FAILED]")
 
 	var b strings.Builder
 
-	plain := pipeline.NewPlainObserver(&b)
+	plain := plain.New(&b)
 	for _, e := range out.events {
 		plain.OnEvent(t.Context(), e)
 	}

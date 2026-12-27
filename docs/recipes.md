@@ -497,7 +497,7 @@ func newPlan(f *fleet) (*pipeline.Plan, error) {
   details in `ErrorInfo.Code` and `ErrorInfo.Details`, with the limits,
   redaction and dropped-code warnings of any `ErrorCoder` and
   `ErrorDetailer`: see [What a step can do](./reference.md#what-a-step-can-do).
-  `DescribeState` shows the code, and `NewSlogObserver` logs it as
+  `DescribeState` shows the code, and the slog observer logs it as
   `error_code`. Nothing on a resume or in a viewer needs to know the
   classifiers.
 - **An error with a code of its own keeps it.** The step knew more than a

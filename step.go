@@ -72,7 +72,7 @@ type StepFuncs struct {
 }
 
 // Step returns the step that f describes. It implements [Checker] only if
-// f.Check is set, and [Undoer] only if f.Undo is set, so [Describe], a run
+// f.Check is set, and [Undoer] only if f.Undo is set, so cli.Describe, a run
 // and a rollback see exactly the functions given.
 //
 // A step whose Run is nil is refused by [NewPlan], with the element's path,
@@ -114,10 +114,10 @@ type StepHooks struct {
 //
 // The step has a Check if and only if inner has one, and an Undo if and only
 // if inner has one: WrapWith never adds a method or takes one away, so the
-// plan, [Describe] and a rollback find on it what they would find on inner.
+// plan, cli.Describe and a rollback find on it what they would find on inner.
 // A wrapper type of your own does that only if it forwards both methods. A
 // hook for a method inner hasn't got is never called. One StepHooks can so
-// wrap every step of a plan, whatever each has; [Describe] shows what that
+// wrap every step of a plan, whatever each has; cli.Describe shows what that
 // is.
 //
 // A nil inner is refused by [NewPlan], and so is a wrapper around a step that

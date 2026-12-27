@@ -1,4 +1,4 @@
-package pipeline_test
+package slogobs_test
 
 import (
 	"bytes"
@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/slogobs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -66,10 +67,10 @@ func slogObsParse(t *testing.T, buf *bytes.Buffer) []slogObsRecord {
 	return records
 }
 
-// slogObsRun runs plan, writing its events through a SlogObserver with opts
+// slogObsRun runs plan, writing its events through a Observer with opts
 // to a JSON handler that writes every level, and returns the records and
 // the run's error.
-func slogObsRun(t *testing.T, plan *pipeline.Plan, opts pipeline.SlogOptions) ([]slogObsRecord, error) {
+func slogObsRun(t *testing.T, plan *pipeline.Plan, opts slogobs.Options) ([]slogObsRecord, error) {
 	t.Helper()
 
 	var buf bytes.Buffer
@@ -77,7 +78,7 @@ func slogObsRun(t *testing.T, plan *pipeline.Plan, opts pipeline.SlogOptions) ([
 	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	_, err := pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(),
-		pipeline.WithObservers(pipeline.NewSlogObserver(logger, opts)), pipeline.WithClock(readyNow{}))
+		pipeline.WithObservers(slogobs.New(logger, opts)), pipeline.WithClock(readyNow{}))
 
 	return slogObsParse(t, &buf), err
 }
@@ -130,9 +131,7 @@ func slogObsBusy(_ context.Context, sc *pipeline.StepContext) error {
 		return err
 	}
 
-	if err := putItem(sc, "node1", pipeline.ItemWarned, "held back", nil); err != nil {
-		return err
-	}
+	sc.NewItems().Warn("node1", "held back")
 
 	if err := sc.RecordWarning("the snapshot is large"); err != nil {
 		return err
@@ -141,12 +140,12 @@ func slogObsBusy(_ context.Context, sc *pipeline.StepContext) error {
 	return sc.Custom("backup.done", map[string]int{"files": 2})
 }
 
-func TestSlogObserver_LogsAPassingRun(t *testing.T) {
+func TestObserver_LogsAPassingRun(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "upgrade", pipeline.Group("prepare", pipeline.Effect("backup", pipeline.StepFunc(slogObsBusy))))
 
-	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
+	records, err := slogObsRun(t, plan, slogobs.Options{})
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{
@@ -225,14 +224,14 @@ func TestSlogObserver_LogsAPassingRun(t *testing.T) {
 	}
 }
 
-func TestSlogObserver_LogsAFailureAtError(t *testing.T) {
+func TestObserver_LogsAFailureAtError(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "deploy", pipeline.Effect("apply", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 		return errors.New("exit status 1")
 	})))
 
-	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
+	records, err := slogObsRun(t, plan, slogobs.Options{})
 	require.Error(t, err)
 
 	apply := slogObsFind(t, records, "step.finished", "deploy/apply")
@@ -257,7 +256,7 @@ func (e *slogRejectedError) Error() string     { return "release rejected by " +
 func (e *slogRejectedError) ErrorCode() string { return "RELEASE_REJECTED" }
 func (e *slogRejectedError) ErrorDetails() any { return map[string]string{"host": e.host} }
 
-func TestSlogObserver_LogsAnErrorsCodeAndDetails(t *testing.T) {
+func TestObserver_LogsAnErrorsCodeAndDetails(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "deploy", pipeline.Effect("apply", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
@@ -267,7 +266,7 @@ func TestSlogObserver_LogsAnErrorsCodeAndDetails(t *testing.T) {
 		return pipeline.Permanent(&slogRejectedError{host: "registry"})
 	})))
 
-	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
+	records, err := slogObsRun(t, plan, slogobs.Options{})
 	require.Error(t, err)
 
 	apply := slogObsFind(t, records, "step.finished", "deploy/apply")
@@ -294,7 +293,7 @@ func TestSlogObserver_LogsAnErrorsCodeAndDetails(t *testing.T) {
 	assert.NotContains(t, run, "error_permanent")
 }
 
-func TestSlogObserver_CutsAnErrorsDetails(t *testing.T) {
+func TestObserver_CutsAnErrorsDetails(t *testing.T) {
 	t.Parallel()
 
 	long := strings.Repeat("é", 400) // 800 bytes, two to a character.
@@ -304,23 +303,23 @@ func TestSlogObserver_CutsAnErrorsDetails(t *testing.T) {
 
 	tests := []struct {
 		name string
-		opts pipeline.SlogOptions
+		opts slogobs.Options
 		want func(t *testing.T, v string)
 	}{
 		{
 			name: "cut to the default limit",
-			opts: pipeline.SlogOptions{},
+			opts: slogobs.Options{},
 			want: func(t *testing.T, v string) {
 				t.Helper()
 
 				assert.True(t, utf8.ValidString(v), "a character is never split")
 				assert.True(t, strings.HasSuffix(v, "…"), v)
-				assert.LessOrEqual(t, len(strings.TrimSuffix(v, "…")), pipeline.DefaultSlogValueLimit)
+				assert.LessOrEqual(t, len(strings.TrimSuffix(v, "…")), slogobs.DefaultValueLimit)
 			},
 		},
 		{
 			name: "cut to a limit given",
-			opts: pipeline.SlogOptions{ValueLimit: 12},
+			opts: slogobs.Options{ValueLimit: 12},
 			want: func(t *testing.T, v string) {
 				t.Helper()
 				assert.Equal(t, "é…", strings.TrimPrefix(v, `{"host":"`), v)
@@ -328,7 +327,7 @@ func TestSlogObserver_CutsAnErrorsDetails(t *testing.T) {
 		},
 		{
 			name: "uncut",
-			opts: pipeline.SlogOptions{ValueLimit: -1},
+			opts: slogobs.Options{ValueLimit: -1},
 			want: func(t *testing.T, v string) { t.Helper(); assert.JSONEq(t, `{"host":"`+long+`"}`, v) },
 		},
 	}
@@ -347,14 +346,14 @@ func TestSlogObserver_CutsAnErrorsDetails(t *testing.T) {
 	}
 }
 
-func TestSlogObserver_LogsAPanicsStack(t *testing.T) {
+func TestObserver_LogsAPanicsStack(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "deploy", pipeline.Effect("apply", pipeline.StepFunc(func(context.Context, *pipeline.StepContext) error {
 		panic("boom")
 	})))
 
-	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
+	records, err := slogObsRun(t, plan, slogobs.Options{})
 	require.Error(t, err)
 
 	apply := slogObsFind(t, records, "step.finished", "deploy/apply")
@@ -363,7 +362,7 @@ func TestSlogObserver_LogsAPanicsStack(t *testing.T) {
 	assert.Contains(t, apply["error_stack"], "goroutine")
 }
 
-func TestSlogObserver_LogsARetryAtWarn(t *testing.T) {
+func TestObserver_LogsARetryAtWarn(t *testing.T) {
 	t.Parallel()
 
 	tries := 0
@@ -377,7 +376,7 @@ func TestSlogObserver_LogsARetryAtWarn(t *testing.T) {
 	})).
 		Tries(3, time.Second))
 
-	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
+	records, err := slogObsRun(t, plan, slogobs.Options{})
 	require.NoError(t, err)
 
 	retry := slogObsFind(t, records, "step.retry", "fetch/download")
@@ -389,7 +388,7 @@ func TestSlogObserver_LogsARetryAtWarn(t *testing.T) {
 	assert.Equal(t, "INFO", slogObsFind(t, records, "step.finished", "fetch/download").level())
 }
 
-func TestSlogObserver_LogsAGate(t *testing.T) {
+func TestObserver_LogsAGate(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "upgrade",
@@ -399,7 +398,7 @@ func TestSlogObserver_LogsAGate(t *testing.T) {
 		}),
 	)
 
-	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
+	records, err := slogObsRun(t, plan, slogobs.Options{})
 	require.NoError(t, err)
 
 	waiting := slogObsFind(t, records, "gate.waiting", "upgrade/continue")
@@ -414,7 +413,7 @@ func TestSlogObserver_LogsAGate(t *testing.T) {
 	assert.NotContains(t, released, "policy")
 }
 
-func TestSlogObserver_LogsAGatesDeadline(t *testing.T) {
+func TestObserver_LogsAGatesDeadline(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "upgrade",
@@ -425,7 +424,7 @@ func TestSlogObserver_LogsAGatesDeadline(t *testing.T) {
 		}),
 	)
 
-	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
+	records, err := slogObsRun(t, plan, slogobs.Options{})
 	require.NoError(t, err)
 
 	waiting := slogObsFind(t, records, "gate.waiting", "upgrade/continue")
@@ -437,7 +436,7 @@ func TestSlogObserver_LogsAGatesDeadline(t *testing.T) {
 	assert.Equal(t, "continue", released["policy"])
 }
 
-func TestSlogObserver_LogsARollback(t *testing.T) {
+func TestObserver_LogsARollback(t *testing.T) {
 	t.Parallel()
 
 	undo := func(_ context.Context, sc *pipeline.StepContext) error {
@@ -461,7 +460,7 @@ func TestSlogObserver_LogsARollback(t *testing.T) {
 
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
 	_, err = pipeline.Rollback(context.Background(), plan, journal,
-		pipeline.WithObservers(pipeline.NewSlogObserver(logger, pipeline.SlogOptions{})), pipeline.WithClock(readyNow{}))
+		pipeline.WithObservers(slogobs.New(logger, slogobs.Options{})), pipeline.WithClock(readyNow{}))
 	require.Error(t, err)
 
 	records := slogObsParse(t, &buf)
@@ -482,7 +481,7 @@ func TestSlogObserver_LogsARollback(t *testing.T) {
 
 // A step marked NoUndo has its reason on its undo.finished, as the journal
 // has it, and the undo.finished of a step that has an Undo has none.
-func TestSlogObserver_LogsWhyAStepHasNoUndo(t *testing.T) {
+func TestObserver_LogsWhyAStepHasNoUndo(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "release",
@@ -498,7 +497,7 @@ func TestSlogObserver_LogsWhyAStepHasNoUndo(t *testing.T) {
 
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
 	_, err = pipeline.Rollback(context.Background(), plan, journal,
-		pipeline.WithObservers(pipeline.NewSlogObserver(logger, pipeline.SlogOptions{})), pipeline.WithClock(readyNow{}))
+		pipeline.WithObservers(slogobs.New(logger, slogobs.Options{})), pipeline.WithClock(readyNow{}))
 	require.NoError(t, err)
 
 	records := slogObsParse(t, &buf)
@@ -514,13 +513,13 @@ func TestSlogObserver_LogsWhyAStepHasNoUndo(t *testing.T) {
 	assert.Equal(t, []string{"ms", "outcome", "path", "run"}, archive.keys())
 }
 
-func TestSlogObserver_LogsAStopAndAPlanChange(t *testing.T) {
+func TestObserver_LogsAStopAndAPlanChange(t *testing.T) {
 	t.Parallel()
 
 	var buf bytes.Buffer
 
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-	o := pipeline.NewSlogObserver(logger, pipeline.SlogOptions{})
+	o := slogobs.New(logger, slogobs.Options{})
 	uid := 501
 
 	o.OnEvent(context.Background(), pipeline.Event{
@@ -551,12 +550,12 @@ func TestSlogObserver_LogsAStopAndAPlanChange(t *testing.T) {
 	assert.Equal(t, []any{"upgrade/a"}, changed["removed"])
 }
 
-func TestSlogObserver_LogsOutputAndProgressWhenAsked(t *testing.T) {
+func TestObserver_LogsOutputAndProgressWhenAsked(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "backup", pipeline.Effect("copy", pipeline.StepFunc(slogObsBusy)))
 
-	records, err := slogObsRun(t, plan, pipeline.SlogOptions{Output: true, Progress: true})
+	records, err := slogObsRun(t, plan, slogobs.Options{Output: true, Progress: true})
 	require.NoError(t, err)
 
 	output := slogObsFind(t, records, "copied a", "")
@@ -573,7 +572,7 @@ func TestSlogObserver_LogsOutputAndProgressWhenAsked(t *testing.T) {
 	assert.InDelta(t, 2, progress["total"], 0)
 }
 
-func TestSlogObserver_LogsValuesOnlyWhenAsked(t *testing.T) {
+func TestObserver_LogsValuesOnlyWhenAsked(t *testing.T) {
 	t.Parallel()
 
 	long := strings.Repeat("é", 400) // 800 bytes, two to a character.
@@ -588,18 +587,18 @@ func TestSlogObserver_LogsValuesOnlyWhenAsked(t *testing.T) {
 
 	tests := []struct {
 		name  string
-		opts  pipeline.SlogOptions
+		opts  slogobs.Options
 		short any
 		long  func(t *testing.T, v any)
 	}{
 		{
 			name: "off by default",
-			opts: pipeline.SlogOptions{ValueLimit: -1},
+			opts: slogobs.Options{ValueLimit: -1},
 			long: func(t *testing.T, v any) { t.Helper(); assert.Nil(t, v) },
 		},
 		{
 			name:  "cut to the default limit",
-			opts:  pipeline.SlogOptions{Values: true},
+			opts:  slogobs.Options{Values: true},
 			short: `"plain-value"`,
 			long: func(t *testing.T, v any) {
 				t.Helper()
@@ -607,19 +606,19 @@ func TestSlogObserver_LogsValuesOnlyWhenAsked(t *testing.T) {
 				s := fmt.Sprint(v)
 				assert.True(t, utf8.ValidString(s), "a character is never split")
 				assert.True(t, strings.HasSuffix(s, "…"), s)
-				assert.LessOrEqual(t, len(strings.TrimSuffix(s, "…")), pipeline.DefaultSlogValueLimit)
-				assert.Greater(t, len(strings.TrimSuffix(s, "…")), pipeline.DefaultSlogValueLimit-2)
+				assert.LessOrEqual(t, len(strings.TrimSuffix(s, "…")), slogobs.DefaultValueLimit)
+				assert.Greater(t, len(strings.TrimSuffix(s, "…")), slogobs.DefaultValueLimit-2)
 			},
 		},
 		{
 			name:  "cut to a limit given",
-			opts:  pipeline.SlogOptions{Values: true, ValueLimit: 6},
+			opts:  slogobs.Options{Values: true, ValueLimit: 6},
 			short: `"plain…`,
 			long:  func(t *testing.T, v any) { t.Helper(); assert.Equal(t, `"éé…`, v) },
 		},
 		{
 			name:  "uncut",
-			opts:  pipeline.SlogOptions{Values: true, ValueLimit: -1},
+			opts:  slogobs.Options{Values: true, ValueLimit: -1},
 			short: `"plain-value"`,
 			long:  func(t *testing.T, v any) { t.Helper(); assert.Equal(t, `"`+long+`"`, v) },
 		},
@@ -648,7 +647,7 @@ func TestSlogObserver_LogsValuesOnlyWhenAsked(t *testing.T) {
 	}
 }
 
-func TestSlogObserver_LogsNothingRedactionPassesOver(t *testing.T) {
+func TestObserver_LogsNothingRedactionPassesOver(t *testing.T) {
 	t.Parallel()
 
 	type inputs struct {
@@ -657,7 +656,8 @@ func TestSlogObserver_LogsNothingRedactionPassesOver(t *testing.T) {
 	}
 
 	step := func(_ context.Context, sc *pipeline.StepContext) error {
-		sc.Info("logging in with " + liveInputs(sc).(inputs).Password.Reveal())
+		in, _ := pipeline.InputsOf[inputs](sc)
+		sc.Info("logging in with " + in.Password.Reveal())
 		sc.Info("token tok-123 issued")
 
 		return putValue(sc, "note", "recorded-but-private")
@@ -668,7 +668,7 @@ func TestSlogObserver_LogsNothingRedactionPassesOver(t *testing.T) {
 
 	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	_, err := pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(),
-		pipeline.WithObservers(pipeline.NewSlogObserver(logger, pipeline.SlogOptions{Output: true, Progress: true})),
+		pipeline.WithObservers(slogobs.New(logger, slogobs.Options{Output: true, Progress: true})),
 		pipeline.WithInputs(inputs{Password: pipeline.NewSecret("hunter2"), Region: "input-private"}),
 		pipeline.WithRunData(map[string]string{"ticket": "data-private"}),
 		pipeline.WithRedactor(func(s string) string { return strings.ReplaceAll(s, "tok-123", "[token]") }),
@@ -709,7 +709,7 @@ func (h *slogObsCounter) Handle(_ context.Context, r slog.Record) error {
 func (h *slogObsCounter) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h *slogObsCounter) WithGroup(string) slog.Handler      { return h }
 
-func TestSlogObserver_AsksTheHandlerFirst(t *testing.T) {
+func TestObserver_AsksTheHandlerFirst(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "backup", pipeline.Effect("copy", pipeline.StepFunc(slogObsBusy)))
@@ -717,7 +717,7 @@ func TestSlogObserver_AsksTheHandlerFirst(t *testing.T) {
 	h := &slogObsCounter{min: slog.LevelError + 1}
 
 	_, err := pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(),
-		pipeline.WithObservers(pipeline.NewSlogObserver(slog.New(h), pipeline.SlogOptions{Output: true, Progress: true, Values: true})))
+		pipeline.WithObservers(slogobs.New(slog.New(h), slogobs.Options{Output: true, Progress: true, Values: true})))
 	require.NoError(t, err)
 
 	assert.Positive(t, h.enabled.Load())
@@ -726,13 +726,13 @@ func TestSlogObserver_AsksTheHandlerFirst(t *testing.T) {
 	h = &slogObsCounter{min: slog.LevelWarn}
 
 	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(),
-		pipeline.WithObservers(pipeline.NewSlogObserver(slog.New(h), pipeline.SlogOptions{})))
+		pipeline.WithObservers(slogobs.New(slog.New(h), slogobs.Options{})))
 	require.NoError(t, err)
 
 	assert.Equal(t, int64(3), h.handle.Load(), "the warn message, the warned item, the warning, and nothing else")
 }
 
-func TestSlogObserver_KeepsTheLoggersAttributes(t *testing.T) {
+func TestObserver_KeepsTheLoggersAttributes(t *testing.T) {
 	t.Parallel()
 
 	var buf bytes.Buffer
@@ -741,7 +741,7 @@ func TestSlogObserver_KeepsTheLoggersAttributes(t *testing.T) {
 	plan := slogObsPlan(t, "upgrade", pipeline.Effect("apply", pipeline.StepFunc(nothing)))
 
 	_, err := pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(),
-		pipeline.WithObservers(pipeline.NewSlogObserver(logger, pipeline.SlogOptions{})))
+		pipeline.WithObservers(slogobs.New(logger, slogobs.Options{})))
 	require.NoError(t, err)
 
 	for _, r := range slogObsParse(t, &buf) {
@@ -751,7 +751,7 @@ func TestSlogObserver_KeepsTheLoggersAttributes(t *testing.T) {
 
 // The attributes of each kind are part of the API: a log query depends on
 // them.
-func TestSlogObserver_AttributesAreStable(t *testing.T) {
+func TestObserver_AttributesAreStable(t *testing.T) {
 	t.Parallel()
 
 	plan := slogObsPlan(t, "upgrade",
@@ -759,7 +759,7 @@ func TestSlogObserver_AttributesAreStable(t *testing.T) {
 		pipeline.Gate("continue", pipeline.GateOptions{Prompt: "Go on?", Approvers: []pipeline.Approver{always("ada")}}),
 	)
 
-	records, err := slogObsRun(t, plan, pipeline.SlogOptions{Output: true, Progress: true, Values: true})
+	records, err := slogObsRun(t, plan, slogobs.Options{Output: true, Progress: true, Values: true})
 	require.NoError(t, err)
 
 	got := map[string][]string{}
@@ -790,13 +790,13 @@ func TestSlogObserver_AttributesAreStable(t *testing.T) {
 
 // One observer can watch several runs at once, from their own goroutines,
 // and steps of a parallel group within each.
-func TestSlogObserver_ServesRunsAtOnce(t *testing.T) {
+func TestObserver_ServesRunsAtOnce(t *testing.T) {
 	t.Parallel()
 
 	var buf slogObsSyncBuffer
 
-	o := pipeline.NewSlogObserver(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		pipeline.SlogOptions{Output: true, Progress: true, Values: true})
+	o := slogobs.New(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		slogobs.Options{Output: true, Progress: true, Values: true})
 
 	steps := make([]pipeline.Element, 0, 8)
 	for i := range 8 {
@@ -855,10 +855,10 @@ func (b *slogObsSyncBuffer) String() string {
 	return b.buf.String()
 }
 
-// NewSlogObserver writes a run to a structured logger. Here the records'
+// NewObserver writes a run to a structured logger. Here the records'
 // time, attempt ID, process and host are left out, so the output stays the
 // same from one run to the next.
-func ExampleNewSlogObserver() {
+func ExampleNew() {
 	migrate := func(_ context.Context, sc *pipeline.StepContext) error {
 		sc.Info("applying 3 migrations")
 
@@ -889,7 +889,7 @@ func ExampleNewSlogObserver() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{ReplaceAttr: drop}))
 
 	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(),
-		pipeline.WithObservers(pipeline.NewSlogObserver(logger, pipeline.SlogOptions{})),
+		pipeline.WithObservers(slogobs.New(logger, slogobs.Options{})),
 		pipeline.WithClock(readyNow{}))
 	fmt.Println("error:", err)
 
@@ -909,7 +909,7 @@ func ExampleNewSlogObserver() {
 	// error: deploy/release: registry unreachable
 }
 
-func TestSlogObserver_LogsWhyAStepWasSkipped(t *testing.T) {
+func TestObserver_LogsWhyAStepWasSkipped(t *testing.T) {
 	t.Parallel()
 
 	done := pipeline.StepFuncs{
@@ -918,7 +918,7 @@ func TestSlogObserver_LogsWhyAStepWasSkipped(t *testing.T) {
 	}
 	plan := slogObsPlan(t, "deploy", pipeline.Effect("apply", done.Step()))
 
-	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
+	records, err := slogObsRun(t, plan, slogobs.Options{})
 	require.NoError(t, err)
 
 	apply := slogObsFind(t, records, "step.finished", "deploy/apply")
@@ -927,7 +927,7 @@ func TestSlogObserver_LogsWhyAStepWasSkipped(t *testing.T) {
 	assert.Equal(t, "done", apply["reason"])
 }
 
-func TestSlogObserver_ChoosesTheLevel(t *testing.T) {
+func TestObserver_ChoosesTheLevel(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -955,11 +955,84 @@ func TestSlogObserver_ChoosesTheLevel(t *testing.T) {
 	for _, tt := range tests {
 		var buf bytes.Buffer
 
-		o := pipeline.NewSlogObserver(slog.New(slog.NewJSONHandler(&buf, nil)), pipeline.SlogOptions{})
+		o := slogobs.New(slog.New(slog.NewJSONHandler(&buf, nil)), slogobs.Options{})
 		o.OnEvent(context.Background(), tt.event)
 
 		records := slogObsParse(t, &buf)
 		require.Len(t, records, 1, "%+v", tt.event)
 		assert.Equal(t, tt.want, records[0].level(), "%+v", tt.event)
 	}
+}
+
+// The slog observer logs the targets a step names in one record, at Info.
+func TestObserver_LogsTargets(t *testing.T) {
+	t.Parallel()
+
+	plan := slogObsPlan(t, "deploy", pipeline.Effect("apply", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
+		items := sc.NewItems("node1", "node2")
+		items.Add("node2", nil, "ok")
+		items.Add("node1", nil, "ok")
+
+		return items.Err()
+	})))
+
+	records, err := slogObsRun(t, plan, slogobs.Options{})
+	require.NoError(t, err)
+
+	var targets []slogObsRecord
+
+	for _, r := range records {
+		if r.msg() == "targets" {
+			targets = append(targets, r)
+		}
+	}
+
+	require.Len(t, targets, 1)
+	assert.Equal(t, "INFO", targets[0].level())
+	assert.Equal(t, []string{"item_status", "path", "run", "targets"}, targets[0].keys())
+	assert.Equal(t, "pending", targets[0]["item_status"])
+	assert.Equal(t, []any{"node1", "node2"}, targets[0]["targets"])
+}
+
+func TestObserver_LogsWhatItResumes(t *testing.T) {
+	t.Parallel()
+
+	logged := func(e pipeline.Event) slogObsRecord {
+		var buf bytes.Buffer
+
+		logger := slog.New(slog.NewJSONHandler(&buf, nil))
+		slogobs.New(logger, slogobs.Options{}).OnEvent(context.Background(), e)
+
+		records := slogObsParse(t, &buf)
+		require.Len(t, records, 1)
+
+		return records[0]
+	}
+
+	r := logged(pipeline.Event{
+		Kind: pipeline.EventRunStarted, Run: "r2", Path: "upgrade", Attempt: 2, PID: 7,
+		Resumes: &pipeline.ResumeInfo{Run: "r1", Attempt: 1, Interrupted: true, InFlight: []string{"upgrade/apply"}},
+	})
+	assert.Equal(t, "run.started", r.msg())
+	assert.Equal(t, []string{
+		"attempt", "path", "pid", "resumes_attempt", "resumes_in_flight", "resumes_interrupted", "resumes_run", "run",
+	}, r.keys())
+	assert.Equal(t, "r1", r["resumes_run"])
+	assert.InDelta(t, 1, r["resumes_attempt"], 0)
+	assert.Equal(t, true, r["resumes_interrupted"])
+	assert.Equal(t, []any{"upgrade/apply"}, r["resumes_in_flight"])
+
+	r = logged(pipeline.Event{
+		Kind: pipeline.EventRunStarted, Run: "r3", Path: "upgrade", Attempt: 3, Rollback: true,
+		Resumes: &pipeline.ResumeInfo{Run: "r2", Attempt: 2, Rollback: true, Outcome: pipeline.OutcomeFailed},
+	})
+	assert.Equal(t, []string{
+		"attempt", "path", "pid", "resumes_attempt", "resumes_outcome", "resumes_rollback", "resumes_run", "rollback", "run",
+	}, r.keys())
+	assert.Equal(t, "failed", r["resumes_outcome"])
+	assert.Equal(t, true, r["resumes_rollback"])
+
+	// A first attempt has none of them.
+	r = logged(pipeline.Event{Kind: pipeline.EventRunStarted, Run: "r1", Path: "upgrade", Attempt: 1})
+	assert.Equal(t, []string{"attempt", "path", "pid", "run"}, r.keys())
 }

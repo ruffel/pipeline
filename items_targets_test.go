@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -258,7 +260,7 @@ func TestNewItems_NamingAWarnedTargetAgainTakesItsWarning(t *testing.T) {
 		_ = sc.NewItems("node1")
 
 		return nil
-	}, pipeline.WithObservers(pipeline.NewPlainObserver(&buf)))
+	}, pipeline.WithObservers(plain.New(&buf)))
 	require.NoError(t, err)
 
 	st, err := j.State()
@@ -267,29 +269,6 @@ func TestNewItems_NamingAWarnedTargetAgainTakesItsWarning(t *testing.T) {
 	require.Len(t, st.Warnings(), 1)
 	assert.Equal(t, "node2", st.Warnings()[0].Item)
 	assert.Contains(t, buf.String(), "! 1 warning\n  a: node2 — slow\n", "the plain observer agrees")
-}
-
-// The plain observer keeps a warned target's warning when a targets event
-// with a status this release doesn't know names it, as replay keeps its
-// result.
-func TestPlainObserver_KeepsAWarningOverATargetsStatusItDoesNotKnow(t *testing.T) {
-	t.Parallel()
-
-	var buf bytes.Buffer
-
-	o := pipeline.NewPlainObserver(&buf)
-	for _, e := range []pipeline.Event{
-		{Kind: pipeline.EventRunStarted, Run: "r1", Path: "p"},
-		{Kind: pipeline.EventStepStarted, Run: "r1", Path: "p/a"},
-		{Kind: pipeline.EventItem, Run: "r1", Path: "p/a", Item: "node1", ItemStatus: pipeline.ItemWarned, Message: "slow"},
-		{Kind: pipeline.EventTargets, Run: "r1", Path: "p/a", ItemStatus: "queued", Targets: []string{"node1"}},
-		{Kind: pipeline.EventStepFinished, Run: "r1", Path: "p/a", Outcome: pipeline.OutcomePassed},
-		{Kind: pipeline.EventRunFinished, Run: "r1", Path: "p", Outcome: pipeline.OutcomePassed},
-	} {
-		o.OnEvent(t.Context(), e)
-	}
-
-	assert.Contains(t, buf.String(), "! 1 warning\n  a: node1 — slow\n", "the warning stands, as it does in the state")
 }
 
 // A targets event with a status this release doesn't know changes nothing. A
@@ -310,36 +289,6 @@ func TestState_PassesOverATargetsStatusItDoesNotKnow(t *testing.T) {
 	}, items10Statuses(st.Items("p/a")))
 }
 
-// The slog observer logs the targets a step names in one record, at Info.
-func TestSlogObserver_LogsTargets(t *testing.T) {
-	t.Parallel()
-
-	plan := slogObsPlan(t, "deploy", pipeline.Effect("apply", pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
-		items := sc.NewItems("node1", "node2")
-		items.Add("node2", nil, "ok")
-		items.Add("node1", nil, "ok")
-
-		return items.Err()
-	})))
-
-	records, err := slogObsRun(t, plan, pipeline.SlogOptions{})
-	require.NoError(t, err)
-
-	var targets []slogObsRecord
-
-	for _, r := range records {
-		if r.msg() == "targets" {
-			targets = append(targets, r)
-		}
-	}
-
-	require.Len(t, targets, 1)
-	assert.Equal(t, "INFO", targets[0].level())
-	assert.Equal(t, []string{"item_status", "path", "run", "targets"}, targets[0].keys())
-	assert.Equal(t, "pending", targets[0]["item_status"])
-	assert.Equal(t, []any{"node1", "node2"}, targets[0]["targets"])
-}
-
 // DescribeState says how many of a step's targets have no result.
 func TestDescribeState_SaysWhichTargetsHaveNoResult(t *testing.T) {
 	t.Parallel()
@@ -357,7 +306,7 @@ func TestDescribeState_SaysWhichTargetsHaveNoResult(t *testing.T) {
 	st, err := j.State()
 	require.NoError(t, err)
 
-	assert.Contains(t, pipeline.DescribeState(st),
+	assert.Contains(t, cli.DescribeState(st),
 		"failed       └── a  (pipeline: no result for 2 targets: node1, node2; 2 of 3 targets without a result)\n")
 }
 

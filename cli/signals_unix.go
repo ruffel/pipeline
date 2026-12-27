@@ -1,6 +1,6 @@
 //go:build unix
 
-package pipeline
+package cli
 
 import (
 	"os"

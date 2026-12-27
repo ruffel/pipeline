@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -98,7 +99,7 @@ func TestStopAfter_AStepStopsTheRunAndAResumeCarriesOn(t *testing.T) {
 			assert.Equal(t, &pipeline.StopRequest{Mode: pipeline.StopGraceful, By: "stop-after", Who: "p/g/a"}, st.Attempts[0].Stop)
 			assert.Equal(t, pipeline.SituationResume, st.Next().Situation)
 			assert.Equal(t, pipeline.StatusNotReached, st.Element("p/g/b").Status)
-			assert.Contains(t, pipeline.DescribeState(st), "asked to stop after p/g/a")
+			assert.Contains(t, cli.DescribeState(st), "asked to stop after p/g/a")
 
 			// A resume without the option does the rest.
 			second := resumeOn(t, j, plan)

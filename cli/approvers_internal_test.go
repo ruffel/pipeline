@@ -1,4 +1,4 @@
-package pipeline
+package cli
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ruffel/pipeline"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -41,7 +42,7 @@ type waited struct {
 	err error
 }
 
-func waitIn(ctx context.Context, a *lineApprover, gate GateInfo) <-chan waited {
+func waitIn(ctx context.Context, a *lineApprover, gate pipeline.GateInfo) <-chan waited {
 	ch := make(chan waited, 1)
 
 	go func() {
@@ -65,7 +66,7 @@ func TestStdinApprover_AsksUntilYes(t *testing.T) {
 	t.Parallel()
 
 	a, in, out := newLineTest(t)
-	done := waitIn(t.Context(), a, GateInfo{Path: "p/go", Prompt: "Upgrade DC2?"})
+	done := waitIn(t.Context(), a, pipeline.GateInfo{Path: "p/go", Prompt: "Upgrade DC2?"})
 
 	assert.Equal(t, "Type yes to approve p/go: ", <-out)
 
@@ -86,7 +87,7 @@ func TestStdinApprover_WithdrawsAtTheEndOfInput(t *testing.T) {
 	t.Parallel()
 
 	a, in, out := newLineTest(t)
-	done := waitIn(t.Context(), a, GateInfo{Path: "p/go"})
+	done := waitIn(t.Context(), a, pipeline.GateInfo{Path: "p/go"})
 
 	<-out
 	require.NoError(t, in.Close())
@@ -94,7 +95,7 @@ func TestStdinApprover_WithdrawsAtTheEndOfInput(t *testing.T) {
 	got := <-done
 	require.ErrorIs(t, got.err, io.EOF)
 
-	_, err := a.Wait(t.Context(), GateInfo{Path: "p/later"})
+	_, err := a.Wait(t.Context(), pipeline.GateInfo{Path: "p/later"})
 	require.ErrorIs(t, err, io.EOF)
 }
 
@@ -104,7 +105,7 @@ func TestStdinApprover_GivesUpWhenTheGateIsReleased(t *testing.T) {
 
 	a, _, out := newLineTest(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	done := waitIn(ctx, a, GateInfo{Path: "p/go"})
+	done := waitIn(ctx, a, pipeline.GateInfo{Path: "p/go"})
 
 	<-out
 	cancel()
@@ -123,7 +124,7 @@ func TestStdinApprover_WithdrawsIfItCannotAsk(t *testing.T) {
 
 	a := &lineApprover{name: "stdin", in: newLineReader(r), out: failingWriter{}, who: func() string { return "" }}
 
-	_, err := a.Wait(t.Context(), GateInfo{Path: "p/go"})
+	_, err := a.Wait(t.Context(), pipeline.GateInfo{Path: "p/go"})
 	require.ErrorIs(t, err, io.ErrClosedPipe)
 }
 
@@ -187,7 +188,7 @@ func TestStdinApprover_AnAnswerBeforeTheEndApproves(t *testing.T) {
 			who: func() string { return "alice" },
 		}
 
-		who, err := a.Wait(t.Context(), GateInfo{Path: "p/go"})
+		who, err := a.Wait(t.Context(), pipeline.GateInfo{Path: "p/go"})
 		require.NoError(t, err)
 		require.Equal(t, "alice", who)
 	}
@@ -204,7 +205,7 @@ func TestStdinApprover_TheFirstGateGetsInputAlreadyThere(t *testing.T) {
 			who: func() string { return "alice" },
 		}
 
-		who, err := a.Wait(t.Context(), GateInfo{Path: "p/go"})
+		who, err := a.Wait(t.Context(), pipeline.GateInfo{Path: "p/go"})
 		require.NoError(t, err)
 		require.Equal(t, "alice", who)
 	}
@@ -216,7 +217,7 @@ func TestStdinApprover_ALongLineAsksAgain(t *testing.T) {
 
 	for _, size := range []int64{maxLine, 70 << 10} {
 		a, in, out := newLineTest(t)
-		done := waitIn(t.Context(), a, GateInfo{Path: "p/go"})
+		done := waitIn(t.Context(), a, pipeline.GateInfo{Path: "p/go"})
 
 		assert.Equal(t, "Type yes to approve p/go: ", <-out, size)
 
@@ -258,7 +259,7 @@ func TestStdinApprover_ALongLineIsNotYes(t *testing.T) {
 	)
 	a := &lineApprover{name: "stdin", in: newLineReader(input), out: make(writes, 16), who: func() string { return "alice" }}
 
-	_, err := a.Wait(t.Context(), GateInfo{Path: "p/go"})
+	_, err := a.Wait(t.Context(), pipeline.GateInfo{Path: "p/go"})
 	require.ErrorIs(t, err, io.EOF)
 }
 
@@ -346,7 +347,7 @@ func waitReleased(t *testing.T, a *lineApprover) {
 	t.Helper()
 
 	ctx, cancel := context.WithCancel(t.Context())
-	done := waitIn(ctx, a, GateInfo{Path: "p/go"})
+	done := waitIn(ctx, a, pipeline.GateInfo{Path: "p/go"})
 
 	require.Eventually(t, func() bool { return reading(a.in) }, 5*time.Second, time.Millisecond)
 
@@ -437,7 +438,7 @@ func TestLineApprover_GatesShareTheWriter(t *testing.T) {
 
 	for range 8 {
 		wg.Go(func() {
-			_, err := a.Wait(ctx, GateInfo{Path: "p/go"})
+			_, err := a.Wait(ctx, pipeline.GateInfo{Path: "p/go"})
 			assert.ErrorIs(t, err, context.Canceled)
 		})
 	}
@@ -475,7 +476,7 @@ func testRestOfALine(t *testing.T, r io.Reader, w io.Writer) {
 	a := &lineApprover{name: "line", in: newLineReader(r), out: out, who: func() string { return "alice" }}
 
 	ctx, cancel := context.WithCancel(t.Context())
-	first := waitIn(ctx, a, GateInfo{Path: "p/first"})
+	first := waitIn(ctx, a, pipeline.GateInfo{Path: "p/first"})
 
 	assert.Equal(t, "Type yes to approve p/first: ", <-out)
 
@@ -492,7 +493,7 @@ func testRestOfALine(t *testing.T, r io.Reader, w io.Writer) {
 	require.ErrorIs(t, (<-first).err, context.Canceled)
 	assert.Equal(t, "\n", <-out)
 
-	second := waitIn(t.Context(), a, GateInfo{Path: "p/second"})
+	second := waitIn(t.Context(), a, pipeline.GateInfo{Path: "p/second"})
 
 	assert.Equal(t, "Type yes to approve p/second: ", <-out)
 	writeLine(t, w, "yes")
@@ -526,7 +527,7 @@ func TestLineApprover_ClearsTheDeadlineBeforeWaitReturns(t *testing.T) {
 
 	for range 200 {
 		ctx, cancel := context.WithCancel(t.Context())
-		done := waitIn(ctx, a, GateInfo{Path: "p/go"})
+		done := waitIn(ctx, a, pipeline.GateInfo{Path: "p/go"})
 
 		require.Eventually(t, func() bool { return reading(a.in) }, 5*time.Second, 10*time.Microsecond)
 		cancel()

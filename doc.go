@@ -11,8 +11,8 @@
 // # Building a plan
 //
 // A plan is data. It is built once, validated by [NewPlan] (or
-// [NewPlanFromGroup]), and does not change during a run. [Describe] renders
-// it before anything happens:
+// [NewPlanFromGroup]), and does not change during a run.
+// [github.com/ruffel/pipeline/cli.Describe] renders it before anything happens:
 //
 //	plan, err := pipeline.NewPlan("upgrade",
 //	    pipeline.Group("prechecks",
@@ -21,7 +21,7 @@
 //	    ).Parallel(8).ContinueOnError(),
 //	    pipeline.Effect("backup", backup{}),
 //	    pipeline.Gate("approve", pipeline.GateOptions{
-//	        Approvers: []pipeline.Approver{pipeline.StdinApprover()},
+//	        Approvers: []pipeline.Approver{cli.StdinApprover()},
 //	    }),
 //	    pipeline.Group("node1",
 //	        pipeline.Effect("stop", stop{node}),
@@ -48,8 +48,9 @@
 // A [Group] runs its children in order, or [GroupNode.Parallel] several at a
 // time. It decides what a failing child means ([GroupNode.ContinueOnError],
 // [GroupNode.CancelOnError]), what runs when one does
-// ([GroupNode.OnFailure]), and whether a stop waits for it to finish ([GroupNode.DrainOnStop]). A [Gate] waits for an
-// approval, from an [Approver] such as [StdinApprover] or from [Approve].
+// ([GroupNode.OnFailure]), and whether a stop waits for it to finish
+// ([GroupNode.DrainOnStop]). A [Gate] waits for an approval, from an
+// [Approver] such as [github.com/ruffel/pipeline/cli.StdinApprover] or from [Approve].
 //
 // # Writing steps
 //
@@ -99,18 +100,22 @@
 // asked it to stop. Its StoppedCleanly and StoppedAfter methods tell a stop
 // that went as asked from a failure.
 //
-// A [Stopper] stops a run gracefully, and [HandleSignals] wires one to
-// Ctrl-C. From another process, [RequestStop] stops a run and [Approve]
+// A [Stopper] stops a run gracefully, and
+// [github.com/ruffel/pipeline/cli.HandleSignals] wires one to Ctrl-C. From another process, [RequestStop] stops a run and [Approve]
 // releases a gate, through a directory beside the journal file.
 //
 // # Watching and status
 //
 // An [Observer] is told each event after the journal has stored it.
-// [NewPlainObserver], [NewJSONObserver] and [NewSlogObserver] are built in,
-// and [ObserverFunc] adapts a function. [NewAsyncObserver] keeps a slow
-// observer from stalling the run, and Run, Rollback and Follow wait for a
-// [Flusher] such as it to catch up before they return. The observers/terminal module has a styled
-// view.
+// [NewJSONObserver] writes them as JSON, and [ObserverFunc] adapts a
+// function. [NewAsyncObserver] keeps a slow observer from stalling the run,
+// and Run, Rollback and Follow wait for a [Flusher] such as it to catch up
+// before they return.
+//
+// The ones that make text are in packages of their own:
+// [github.com/ruffel/pipeline/observers/plain] writes indented lines,
+// [github.com/ruffel/pipeline/observers/slogobs] logs to a
+// [log/slog.Logger], and the observers/terminal module has a styled view.
 //
 // [Follow] delivers a journal's events to observers in another process.
 // [FollowOptions] chooses how much history to replay. With its Next field
@@ -120,7 +125,8 @@
 //
 // [Inspect] replays a journal file into a [State]: where every element
 // stands. [State.Next] says what comes next for the journal, such as whether
-// a rollback would start, and what a run is waiting for. [DescribeState] renders a State for a status command.
+// a rollback would start, and what a run is waiting for.
+// [github.com/ruffel/pipeline/cli.DescribeState] renders a State for a status command.
 // [ReadEvents] reads the events themselves, [Replay] turns events into a
 // State, and [SplitAttempts] splits them by attempt.
 //

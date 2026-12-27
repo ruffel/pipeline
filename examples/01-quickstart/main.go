@@ -29,6 +29,7 @@ import (
 	"os"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/observers/terminal"
 )
 
@@ -66,7 +67,7 @@ func main() {
 
 	switch os.Args[1] {
 	case "plan":
-		fmt.Print(pipeline.Describe(plan))
+		fmt.Print(cli.Describe(plan.Spec()))
 	case "run":
 		err = run(ctx, plan, view)
 	case "rollback":
@@ -181,7 +182,7 @@ func run(ctx context.Context, plan *pipeline.Plan, view pipeline.Observer) error
 
 	// Ctrl-C stops the run once its running step finishes.
 	stopper := pipeline.NewStopper()
-	defer pipeline.HandleSignals(stopper, pipeline.SignalOptions{})()
+	defer cli.HandleSignals(stopper, cli.SignalOptions{})()
 
 	res, err := pipeline.Run(ctx, plan, j,
 		pipeline.WithObservers(view), pipeline.WithStopper(stopper))
@@ -239,7 +240,7 @@ func status() error {
 		return err
 	}
 
-	fmt.Print(pipeline.DescribeState(st))
+	fmt.Print(cli.DescribeState(st))
 
 	return nil
 }

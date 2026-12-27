@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -529,8 +530,8 @@ func TestSkipWhen_DescribeMarksItAndTheFingerprintIgnoresIt(t *testing.T) {
 │   └── disk (observe)
 └── work (effect)
 `
-	assert.Equal(t, want, pipeline.Describe(plan))
-	assert.Equal(t, want, pipeline.DescribeSpec(plan.Spec()))
+	assert.Equal(t, want, cli.Describe(plan.Spec()))
+	assert.Equal(t, want, cli.Describe(plan.Spec()))
 
 	spec := plan.Spec()
 	assert.True(t, spec.Children[0].SkipWhen)
@@ -551,5 +552,5 @@ func TestSkipWhen_DescribeStateShowsTheReason(t *testing.T) {
 		)
 	}, runIt())
 
-	assert.Contains(t, pipeline.DescribeState(st), "skipped      ├── checks  (condition)\n")
+	assert.Contains(t, cli.DescribeState(st), "skipped      ├── checks  (condition)\n")
 }

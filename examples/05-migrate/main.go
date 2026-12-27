@@ -39,6 +39,8 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 )
 
 const usage = `usage: migrate <command> [flags]
@@ -103,7 +105,7 @@ func plan(args []string) error {
 		return err
 	}
 
-	fmt.Print(pipeline.Describe(p))
+	fmt.Print(cli.Describe(p.Spec()))
 
 	return nil
 }
@@ -197,13 +199,13 @@ func attempt(
 	// Ctrl-C cancels the running step.
 	stopper := pipeline.NewStopper()
 
-	release := pipeline.HandleSignals(stopper, pipeline.SignalOptions{})
+	release := cli.HandleSignals(stopper, cli.SignalOptions{})
 	defer release()
 
 	return do(context.Background(), p, j,
 		pipeline.WithInputs(in),
 		pipeline.WithStopper(stopper),
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)))
+		pipeline.WithObservers(plain.New(os.Stdout)))
 }
 
 // build works out the inputs and builds the plan from them.
@@ -268,7 +270,7 @@ func status(args []string) error {
 	case err != nil:
 		return err
 	default:
-		fmt.Print(pipeline.DescribeState(st))
+		fmt.Print(cli.DescribeState(st))
 	}
 
 	db := database{file: filepath.Join(o.state, "database.json")}

@@ -503,8 +503,7 @@ func (s *State) pointOfNoReturn(plan *NodeSpec) (string, noReturn) {
 // latest attempt: [ElementState.Waiting] says so, and the latest attempt is
 // the one that last started it. Waiting alone stays true from an earlier
 // attempt that was waiting at the gate when its runner died, until an
-// attempt reaches the gate again. [Next.Gates] and [DescribeState]
-// both go by this, so they agree.
+// attempt reaches the gate again.
 func (s *State) waitingNow(path string) bool {
 	n := len(s.Attempts)
 	if n == 0 {

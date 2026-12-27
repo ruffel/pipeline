@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/examples/internal/readme/upgrade"
 )
 
@@ -23,7 +23,7 @@ func TestPlan_DescribesAsTheReadmeSays(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := pipeline.Describe(plan); got != string(want) {
+	if got := cli.Describe(plan.Spec()); got != string(want) {
 		t.Errorf("Describe printed:\n%s\ntestdata/describe.txt has:\n%s", got, want)
 	}
 }

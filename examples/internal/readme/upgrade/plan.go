@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 )
 
 // Plan is the plan the README describes, for a cluster of three nodes.
@@ -24,7 +25,7 @@ func newPlan(c *cluster) (*pipeline.Plan, error) {
 		nodes("canary", c, c.nodes[:1]),
 		pipeline.Gate("continue", pipeline.GateOptions{
 			Prompt:    "The canary is upgraded. Upgrade the rest?",
-			Approvers: []pipeline.Approver{pipeline.StdinApprover()},
+			Approvers: []pipeline.Approver{cli.StdinApprover()},
 		}),
 		nodes("rest", c, c.nodes[1:]),
 		pipeline.Observe("verify", verify{c}),
@@ -66,7 +67,7 @@ func node(c *cluster, name string) pipeline.GroupNode {
 func Continue() pipeline.GateNode {
 	return pipeline.Gate("continue", pipeline.GateOptions{
 		Prompt:    "The canary is upgraded. Upgrade the rest?",
-		Approvers: []pipeline.Approver{pipeline.StdinApprover()},
+		Approvers: []pipeline.Approver{cli.StdinApprover()},
 		Timeout:   30 * time.Minute,
 		OnTimeout: pipeline.TimeoutStop,
 	})

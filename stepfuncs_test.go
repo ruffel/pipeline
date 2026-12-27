@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,7 +61,7 @@ func once(set bool) int32 {
 func note(t *testing.T, plan *pipeline.Plan) string {
 	t.Helper()
 
-	lines := strings.Split(strings.TrimSpace(pipeline.Describe(plan)), "\n")
+	lines := strings.Split(strings.TrimSpace(cli.Describe(plan.Spec())), "\n")
 	require.Len(t, lines, 2)
 
 	return lines[1]
@@ -339,7 +340,7 @@ func ExampleStepFuncs() {
 		return
 	}
 
-	fmt.Print(pipeline.Describe(plan))
+	fmt.Print(cli.Describe(plan.Spec()))
 
 	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(), shown()...)
 	fmt.Println("error:", err)
@@ -379,7 +380,7 @@ func ExampleWrapWith_run() {
 		return
 	}
 
-	fmt.Print(pipeline.Describe(plan))
+	fmt.Print(cli.Describe(plan.Spec()))
 
 	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal(), shown()...)
 	fmt.Println("error:", err)

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -88,7 +90,7 @@ func TestRecordWarning_AnUndoThatPassesKeepsWhatItRecorded(t *testing.T) {
 
 	var b strings.Builder
 
-	back := resumeRollback(t, j, plan, pipeline.WithObservers(pipeline.NewPlainObserver(&b)))
+	back := resumeRollback(t, j, plan, pipeline.WithObservers(plain.New(&b)))
 	require.NoError(t, back.err)
 
 	state := stateOf(t, j)
@@ -105,7 +107,7 @@ func TestRecordWarning_AnUndoThatPassesKeepsWhatItRecorded(t *testing.T) {
 	assert.Equal(t, pipeline.StatusNotReached, state.Element("p/a").Status)
 	assert.Empty(t, state.Items("p/a"), "a step undone has no items")
 
-	described := pipeline.DescribeState(state)
+	described := cli.DescribeState(state)
 	assert.Contains(t, described, "p/a: restored the config; could not remove a temp archive\n")
 	assert.Contains(t, described, "p/a [node8]: left a lock file\n")
 
@@ -199,7 +201,7 @@ func TestRecordWarning_AnUndosWarningsOutliveTheRollbacksResets(t *testing.T) {
 
 			var b strings.Builder
 
-			require.NoError(t, resumeRollback(t, j, plan, pipeline.WithObservers(pipeline.NewPlainObserver(&b))).err)
+			require.NoError(t, resumeRollback(t, j, plan, pipeline.WithObservers(plain.New(&b))).err)
 
 			want := []string{
 				"p/node/a: a left a temp archive",
@@ -210,7 +212,7 @@ func TestRecordWarning_AnUndosWarningsOutliveTheRollbacksResets(t *testing.T) {
 			assert.Equal(t, want, warned(state))
 			assert.Equal(t, pipeline.StatusNotReached, state.Element("p/node").Status, "the group went back to never started")
 
-			described := pipeline.DescribeState(state)
+			described := cli.DescribeState(state)
 			for _, w := range want {
 				assert.Contains(t, described, w)
 			}

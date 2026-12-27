@@ -97,7 +97,7 @@
 //
 // The observer writes as it is called. Wrap it in [pipeline.AsyncObserver] so
 // a slow or lost terminal cannot hold up a run, unless gates are answered at
-// the same terminal with [pipeline.StdinApprover]: called directly, the
+// the same terminal with a StdinApprover of the cli package: called directly, the
 // observer shows a gate's prompt before the approver asks.
 package terminal
 

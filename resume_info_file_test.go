@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -87,6 +88,6 @@ func TestResumes_AFileJournalReadsTheSameWithOrWithoutIt(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, inspected.Attempts, before.Attempts)
-	assert.Equal(t, pipeline.DescribeState(inspected), pipeline.DescribeState(before))
+	assert.Equal(t, cli.DescribeState(inspected), cli.DescribeState(before))
 	assert.Equal(t, pipeline.SituationFinished, before.Next().Situation)
 }

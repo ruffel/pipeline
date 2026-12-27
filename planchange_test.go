@@ -7,6 +7,7 @@ import (
 
 	"github.com/ruffel/pipeline"
 	"github.com/ruffel/pipeline/internal/journalhook"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -377,6 +378,6 @@ func TestPlanChange_InspectAndFollow(t *testing.T) {
 	assert.Equal(t, pipeline.StatusPassed, state.Element("p/new").Status)
 	assert.Len(t, state.Plan.Children, 3)
 
-	require.NoError(t, followErr(pipeline.Follow(t.Context(), path, pipeline.FollowOptions{}, pipeline.NewPlainObserver(&b))))
+	require.NoError(t, followErr(pipeline.Follow(t.Context(), path, pipeline.FollowOptions{}, plain.New(&b))))
 	assert.Contains(t, b.String(), "± the plan has changed; added p/new; removed p/old\n")
 }

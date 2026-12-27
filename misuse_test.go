@@ -186,10 +186,3 @@ func TestStopper_ZeroValueCancels(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, pipeline.OutcomeCancelled, res.Outcome)
 }
-
-func TestDescribe_NilPlanIsEmpty(t *testing.T) {
-	t.Parallel()
-
-	assert.Empty(t, pipeline.Describe(nil))
-	assert.Empty(t, pipeline.Describe(&pipeline.Plan{}))
-}

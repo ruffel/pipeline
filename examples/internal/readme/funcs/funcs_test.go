@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 )
 
 // The wrapped step keeps its Check: a second run finds the file written and
@@ -22,8 +23,8 @@ func TestFuncs_TheWrappedStepKeepsItsCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !strings.Contains(pipeline.Describe(plan), "config (effect, check)") {
-		t.Fatalf("Describe doesn't show the Check:\n%s", pipeline.Describe(plan))
+	if !strings.Contains(cli.Describe(plan.Spec()), "config (effect, check)") {
+		t.Fatalf("Describe doesn't show the Check:\n%s", cli.Describe(plan.Spec()))
 	}
 
 	want := []pipeline.Status{pipeline.StatusPassed, pipeline.StatusSkipped}
@@ -68,8 +69,8 @@ func TestFuncs_TheWrapperExplainsAFailedCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if strings.Contains(pipeline.Describe(plan), "undo") {
-		t.Fatalf("Describe shows an Undo:\n%s", pipeline.Describe(plan))
+	if strings.Contains(cli.Describe(plan.Spec()), "undo") {
+		t.Fatalf("Describe shows an Undo:\n%s", cli.Describe(plan.Spec()))
 	}
 
 	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal())

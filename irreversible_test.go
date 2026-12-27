@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -264,7 +265,7 @@ func TestNewPlan_IrreversibleSteps(t *testing.T) {
 		pipeline.Effect("alter-table", ok()).Irreversible(),
 		pipeline.Ensure("setting", ok()).Irreversible(),
 	)
-	assert.Equal(t, "p\n├── alter-table (effect, irreversible)\n└── setting (ensure, irreversible)\n", pipeline.Describe(plan))
+	assert.Equal(t, "p\n├── alter-table (effect, irreversible)\n└── setting (ensure, irreversible)\n", cli.Describe(plan.Spec()))
 
 	// The marker is a setting, not part of the plan's shape: marking a step
 	// in a fixed build doesn't strand a journal.

@@ -216,54 +216,6 @@ func TestPlan_Fingerprint(t *testing.T) {
 	})
 }
 
-func TestDescribe(t *testing.T) {
-	t.Parallel()
-
-	plan, err := pipeline.NewPlan("upgrade",
-		pipeline.Group("prechecks",
-			pipeline.Observe("ring", noop()),
-			pipeline.Observe("disk", noop()),
-		).Parallel(8).ContinueOnError(),
-		pipeline.Effect("backup", reversible{}).Description("Snapshot the data directory"),
-		pipeline.Group("node1",
-			pipeline.Ensure("maintenance", checked{}),
-			pipeline.Effect("packages", noop()).Tries(3, time.Second),
-		).Parallel(0).CancelOnError(),
-	)
-	require.NoError(t, err)
-
-	assert.Equal(t, `upgrade
-├── prechecks (parallel, limit 8, continue on error)
-│   ├── ring (observe)
-│   └── disk (observe)
-├── backup (effect, check, undo) — Snapshot the data directory
-└── node1 (parallel, cancel on error)
-    ├── maintenance (ensure, check, until node1 passes)
-    └── packages (effect, 3 tries, 1s apart)
-`, pipeline.Describe(plan))
-}
-
-// Describe shows a step's timeout, and the wait between its tries when there
-// is one.
-func TestDescribe_TimeoutAndBackoff(t *testing.T) {
-	t.Parallel()
-
-	plan, err := pipeline.NewPlan("p",
-		pipeline.Effect("restart", noop()).Timeout(2*time.Minute),
-		pipeline.Effect("packages", noop()).Tries(3, 0),
-		pipeline.Effect("fetch", noop()).Tries(5, 1500*time.Millisecond).Timeout(30*time.Second),
-		pipeline.Effect("once", noop()).Tries(1, time.Second),
-	)
-	require.NoError(t, err)
-
-	assert.Equal(t, `p
-├── restart (effect, timeout 2m0s)
-├── packages (effect, 3 tries)
-├── fetch (effect, 5 tries, 1.5s apart, timeout 30s)
-└── once (effect)
-`, pipeline.Describe(plan))
-}
-
 func TestBuilders_ReturnCopies(t *testing.T) {
 	t.Parallel()
 

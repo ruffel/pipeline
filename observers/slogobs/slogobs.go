@@ -1,19 +1,26 @@
-package pipeline
+// Package slogobs writes a run to a [log/slog.Logger], one record an event.
+//
+// A step that uses a library which logs to a [log/slog.Logger] gives it
+// [pipeline.StepContext.Logger], which goes the other way: from a logger
+// into the run.
+package slogobs
 
 import (
 	"context"
 	"log/slog"
 	"unicode/utf8"
+
+	"github.com/ruffel/pipeline"
 )
 
-// DefaultSlogValueLimit is how many bytes of a recorded value, of a custom
-// event's data, or of an error's details a [SlogObserver] logs before it
+// DefaultValueLimit is how many bytes of a recorded value, of a custom
+// event's data, or of an error's details an [Observer] logs before it
 // cuts the rest.
-const DefaultSlogValueLimit = 300
+const DefaultValueLimit = 300
 
-// SlogOptions chooses what a [SlogObserver] logs beyond the run's lifecycle.
+// Options chooses what an [Observer] logs beyond the run's lifecycle.
 // The zero value logs no output, no progress and no recorded values.
-type SlogOptions struct {
+type Options struct {
 	// Output logs each line a step writes, at [slog.LevelDebug]. A step that
 	// runs a command can write a great deal.
 	Output bool
@@ -22,20 +29,20 @@ type SlogOptions struct {
 	Progress bool
 	// Values logs what a step recorded with Record, in a value event's
 	// "value" attribute. It is off by default because recorded values are
-	// not redacted: they are the step's own data, which [WithRedactor] does
+	// not redacted: they are the step's own data, which [pipeline.WithRedactor] does
 	// not see. Turn it on only where every recorded value may be logged.
 	Values bool
 	// ValueLimit is how many bytes of a recorded value, of a custom event's
-	// data, or of an error's details are logged. Zero means [DefaultSlogValueLimit]; less than
+	// data, or of an error's details are logged. Zero means [DefaultValueLimit]; less than
 	// zero means no limit.
 	ValueLimit int
 }
 
-// SlogObserver writes each event as a record to a [*slog.Logger], for a
+// Observer writes each event as a record to a [*slog.Logger], for a
 // program that already ships its logs somewhere.
 //
 // A record's time is the event's, not the time it is logged, so a record
-// from [Follow], or from behind a [NewAsyncObserver], says when the event
+// from [pipeline.Follow], or from behind a [pipeline.NewAsyncObserver], says when the event
 // happened. Its message is the event's kind, such as "step.finished", except
 // for a message, a warning and an output line: their message is the step's
 // own text, and their kind is in a "kind" attribute.
@@ -47,7 +54,7 @@ type SlogOptions struct {
 //   - Warn: a run, group or gate that was stopped, a retry, a warning, a
 //     warned item, a warn message and a change of plan.
 //   - Debug: step.running, custom events, and output and progress where
-//     [SlogOptions] turns them on.
+//     [Options] turns them on.
 //   - Info: everything else.
 //
 // The handler's own level decides what is written: the observer asks it
@@ -66,11 +73,11 @@ type SlogOptions struct {
 //   - group.started: order.
 //   - run.finished, group.finished, step.finished, undo.finished: outcome,
 //     reason, skip, ms (always there), and the error's; and on the
-//     undo.finished of a step marked [StepNode.NoUndo], no_undo, the reason
+//     undo.finished of a step marked [pipeline.StepNode.NoUndo], no_undo, the reason
 //     it was given.
 //   - step.retry: try, and the error's.
 //   - step.running: try.
-//   - value: key, and value as JSON where [SlogOptions.Values] turns it on.
+//   - value: key, and value as JSON where [Options.Values] turns it on.
 //   - item: item, item_status, message.
 //   - targets: item_status, and targets, the ids. A step's targets are
 //     named in one record, at Info, and each that answers has one, at Debug.
@@ -84,42 +91,42 @@ type SlogOptions struct {
 //
 // An error, on whatever event has one, failed items included, is "error",
 // its message; "error_kind", such as "timeout"; "error_stack", a panic's
-// stack; "error_code", from an [ErrorCoder]; "error_permanent", true for a
-// [PermanentError]; and "error_details", the [ErrorDetailer]'s details as
-// JSON, cut to [SlogOptions.ValueLimit] bytes as custom data is. Details
+// stack; "error_code", from an [pipeline.ErrorCoder]; "error_permanent", true for a
+// [pipeline.PermanentError]; and "error_details", the [pipeline.ErrorDetailer]'s details as
+// JSON, cut to [Options.ValueLimit] bytes as custom data is. Details
 // are logged by default because they are recorded redacted, and the limit
-// keeps a record small: they can be up to [MaxErrorDetailsBytes].
+// keeps a record small: they can be up to [pipeline.MaxErrorDetailsBytes].
 //
 // It never logs what redaction passes over: an attempt's plan, inputs and
 // run data, an item's data, or a recorded value unless
-// [SlogOptions.Values] says to. Messages, output, errors and custom data
+// [Options.Values] says to. Messages, output, errors and custom data
 // reach observers already redacted. Nor does it log a run.started's
 // fingerprint, inputsDigest or inputsChanged: the first two only identify
 // the plan and the inputs, for comparing attempts, and the JSON pointers of
 // inputsChanged can hold the inputs' own data, such as a map's keys.
 //
 // Records are written on the goroutine that calls OnEvent: on the run's, as
-// for every observer. Put the observer behind a [NewAsyncObserver] if its
-// handler can block, such as one that writes to a socket. A SlogObserver
+// for every observer. Put the observer behind a [pipeline.NewAsyncObserver] if its
+// handler can block, such as one that writes to a socket. An Observer
 // keeps nothing between events, so one can serve several runs at once. An
 // error from the handler is ignored: observers don't fail runs.
-type SlogObserver struct {
+type Observer struct {
 	logger *slog.Logger
-	opts   SlogOptions
+	opts   Options
 }
 
-// NewSlogObserver returns a SlogObserver writing to logger, as opts say. A
+// New returns an Observer writing to logger, as opts say. A
 // nil logger writes to [slog.Default], as it is at each event.
-func NewSlogObserver(logger *slog.Logger, opts SlogOptions) *SlogObserver {
+func New(logger *slog.Logger, opts Options) *Observer {
 	if opts.ValueLimit == 0 {
-		opts.ValueLimit = DefaultSlogValueLimit
+		opts.ValueLimit = DefaultValueLimit
 	}
 
-	return &SlogObserver{logger: logger, opts: opts}
+	return &Observer{logger: logger, opts: opts}
 }
 
-// OnEvent implements [Observer].
-func (o *SlogObserver) OnEvent(ctx context.Context, e Event) {
+// OnEvent implements [pipeline.Observer].
+func (o *Observer) OnEvent(ctx context.Context, e pipeline.Event) {
 	if !o.wanted(e.Kind) {
 		return
 	}
@@ -143,11 +150,11 @@ func (o *SlogObserver) OnEvent(ctx context.Context, e Event) {
 }
 
 // wanted reports whether events of kind k are logged at all.
-func (o *SlogObserver) wanted(k EventKind) bool {
+func (o *Observer) wanted(k pipeline.EventKind) bool {
 	switch k { //nolint:exhaustive // Only these are left out.
-	case EventOutput:
+	case pipeline.EventOutput:
 		return o.opts.Output
-	case EventProgress:
+	case pipeline.EventProgress:
 		return o.opts.Progress
 	default:
 		return true
@@ -155,26 +162,26 @@ func (o *SlogObserver) wanted(k EventKind) bool {
 }
 
 // slogLevel is the level of e's record.
-func slogLevel(e Event) slog.Level {
+func slogLevel(e pipeline.Event) slog.Level {
 	switch e.Kind {
-	case EventRunFinished, EventGroupFinished, EventStepFinished, EventUndoFinished:
+	case pipeline.EventRunFinished, pipeline.EventGroupFinished, pipeline.EventStepFinished, pipeline.EventUndoFinished:
 		return slogOutcomeLevel(e.Outcome)
-	case EventItem:
+	case pipeline.EventItem:
 		return slogItemLevel(e.ItemStatus)
-	case EventTargets:
+	case pipeline.EventTargets:
 		return slog.LevelInfo
-	case EventMessage:
-		if e.Level == LevelWarn {
+	case pipeline.EventMessage:
+		if e.Level == pipeline.LevelWarn {
 			return slog.LevelWarn
 		}
 
 		return slog.LevelInfo
-	case EventStepRetry, EventWarning, EventPlanChanged:
+	case pipeline.EventStepRetry, pipeline.EventWarning, pipeline.EventPlanChanged:
 		return slog.LevelWarn
-	case EventStepRunning, EventOutput, EventProgress, EventCustom:
+	case pipeline.EventStepRunning, pipeline.EventOutput, pipeline.EventProgress, pipeline.EventCustom:
 		return slog.LevelDebug
-	case EventRunStarted, EventGroupStarted, EventGroupReset, EventStepStarted, EventGateWaiting,
-		EventGateReleased, EventValue, EventStopRequested, EventUndoStarted:
+	case pipeline.EventRunStarted, pipeline.EventGroupStarted, pipeline.EventGroupReset, pipeline.EventStepStarted, pipeline.EventGateWaiting,
+		pipeline.EventGateReleased, pipeline.EventValue, pipeline.EventStopRequested, pipeline.EventUndoStarted:
 		return slog.LevelInfo
 	default:
 		return slog.LevelInfo
@@ -182,13 +189,13 @@ func slogLevel(e Event) slog.Level {
 }
 
 // slogOutcomeLevel is the level of an element finishing with o.
-func slogOutcomeLevel(o Outcome) slog.Level {
+func slogOutcomeLevel(o pipeline.Outcome) slog.Level {
 	switch o {
-	case OutcomeFailed, OutcomeCancelled:
+	case pipeline.OutcomeFailed, pipeline.OutcomeCancelled:
 		return slog.LevelError
-	case OutcomeStopped:
+	case pipeline.OutcomeStopped:
 		return slog.LevelWarn
-	case OutcomePassed, OutcomeSkipped, OutcomeUndone:
+	case pipeline.OutcomePassed, pipeline.OutcomeSkipped, pipeline.OutcomeUndone:
 		return slog.LevelInfo
 	default:
 		return slog.LevelInfo
@@ -196,13 +203,13 @@ func slogOutcomeLevel(o Outcome) slog.Level {
 }
 
 // slogItemLevel is the level of an item with status s.
-func slogItemLevel(s ItemStatus) slog.Level {
+func slogItemLevel(s pipeline.ItemStatus) slog.Level {
 	switch s {
-	case ItemFailed:
+	case pipeline.ItemFailed:
 		return slog.LevelError
-	case ItemWarned:
+	case pipeline.ItemWarned:
 		return slog.LevelWarn
-	case ItemPassed, ItemSkipped, ItemPending:
+	case pipeline.ItemPassed, pipeline.ItemSkipped, pipeline.ItemPending:
 		return slog.LevelInfo
 	default:
 		return slog.LevelInfo
@@ -211,11 +218,11 @@ func slogItemLevel(s ItemStatus) slog.Level {
 
 // slogMessage is the message of e's record: the step's own text for a
 // message, a warning and an output line, and otherwise the event's kind.
-func slogMessage(e Event) string {
+func slogMessage(e pipeline.Event) string {
 	switch e.Kind { //nolint:exhaustive // The rest are named by their kind.
-	case EventMessage, EventWarning:
+	case pipeline.EventMessage, pipeline.EventWarning:
 		return e.Message
-	case EventOutput:
+	case pipeline.EventOutput:
 		return e.Line
 	default:
 		return string(e.Kind)
@@ -223,46 +230,46 @@ func slogMessage(e Event) string {
 }
 
 // attrs returns the attributes of e's record.
-func (o *SlogObserver) attrs(e Event) []slog.Attr {
+func (o *Observer) attrs(e pipeline.Event) []slog.Attr {
 	a := slogAttrs{slog.String("run", e.Run)}
 	a.str("path", e.Path)
 
 	switch e.Kind {
-	case EventRunStarted:
+	case pipeline.EventRunStarted:
 		a = append(a, slog.Int("attempt", e.Attempt), slog.Int("pid", e.PID))
 		a.str("host", e.Host)
 		a.flag("forced", e.Forced)
 		a.flag("rollback", e.Rollback)
 		a.resumes(e.Resumes)
-	case EventPlanChanged:
+	case pipeline.EventPlanChanged:
 		a.list("added", e.Added)
 		a.list("removed", e.Removed)
-	case EventGroupStarted:
+	case pipeline.EventGroupStarted:
 		a.list("order", e.Order)
-	case EventRunFinished, EventGroupFinished, EventStepFinished, EventUndoFinished:
+	case pipeline.EventRunFinished, pipeline.EventGroupFinished, pipeline.EventStepFinished, pipeline.EventUndoFinished:
 		a.str("outcome", string(e.Outcome))
 		a.str("reason", string(e.Reason))
 		a.str("skip", string(e.Skip))
 		a.str("no_undo", e.NoUndo)
 		a = append(a, slog.Int64("ms", e.DurationMs))
-	case EventStepRetry, EventStepRunning:
+	case pipeline.EventStepRetry, pipeline.EventStepRunning:
 		// A retry always has one. A step.running written before v0.11.0
 		// has none.
 		a.num("try", e.Try)
-	case EventValue:
+	case pipeline.EventValue:
 		a.str("key", e.Key)
 
 		if o.opts.Values {
 			a.str("value", slogCut(string(e.Value), o.opts.ValueLimit))
 		}
-	case EventItem:
+	case pipeline.EventItem:
 		a.str("item", e.Item)
 		a.str("item_status", string(e.ItemStatus))
 		a.str("message", e.Message)
-	case EventTargets:
+	case pipeline.EventTargets:
 		a.str("item_status", string(e.ItemStatus))
 		a.list("targets", e.Targets)
-	case EventProgress:
+	case pipeline.EventProgress:
 		a.str("key", e.Key)
 		a.str("message", e.Message)
 		a = append(a, slog.Int("current", e.Current), slog.Int("total", e.Total))
@@ -270,15 +277,15 @@ func (o *SlogObserver) attrs(e Event) []slog.Attr {
 		if !e.Started.IsZero() {
 			a = append(a, slog.Time("started", e.Started))
 		}
-	case EventOutput, EventMessage, EventWarning:
+	case pipeline.EventOutput, pipeline.EventMessage, pipeline.EventWarning:
 		a.text(e)
 		a.num("try", e.Try) // Only a warning has one.
-	case EventCustom:
+	case pipeline.EventCustom:
 		a.str("type", e.Type)
 		a.str("data", slogCut(string(e.Data), o.opts.ValueLimit))
-	case EventGateWaiting, EventGateReleased, EventStopRequested:
+	case pipeline.EventGateWaiting, pipeline.EventGateReleased, pipeline.EventStopRequested:
 		a.gate(e)
-	case EventGroupReset, EventStepStarted, EventUndoStarted:
+	case pipeline.EventGroupReset, pipeline.EventStepStarted, pipeline.EventUndoStarted:
 	}
 
 	a.err(e.Error, o.opts.ValueLimit)
@@ -316,7 +323,7 @@ func (a *slogAttrs) list(key string, v []string) {
 
 // text adds the kind of an event whose message is its text, and an output
 // line's stream.
-func (a *slogAttrs) text(e Event) {
+func (a *slogAttrs) text(e pipeline.Event) {
 	*a = append(*a, slog.String("kind", string(e.Kind)))
 	a.str("stream", e.Stream)
 	a.flag("continued", e.Continued)
@@ -324,7 +331,7 @@ func (a *slogAttrs) text(e Event) {
 
 // resumes adds the attempt that a run.started's attempt carries on from, if
 // any.
-func (a *slogAttrs) resumes(r *ResumeInfo) {
+func (a *slogAttrs) resumes(r *pipeline.ResumeInfo) {
 	if r == nil {
 		return
 	}
@@ -338,7 +345,7 @@ func (a *slogAttrs) resumes(r *ResumeInfo) {
 
 // gate adds what a gate waits for and what released it, and who asked a
 // run to stop.
-func (a *slogAttrs) gate(e Event) {
+func (a *slogAttrs) gate(e pipeline.Event) {
 	a.str("prompt", e.Prompt)
 
 	if !e.Deadline.IsZero() {
@@ -357,7 +364,7 @@ func (a *slogAttrs) gate(e Event) {
 }
 
 // err adds an error's attributes, with its details cut to limit bytes.
-func (a *slogAttrs) err(e *ErrorInfo, limit int) {
+func (a *slogAttrs) err(e *pipeline.ErrorInfo, limit int) {
 	if e == nil {
 		return
 	}

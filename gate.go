@@ -86,8 +86,8 @@ type GateOptions struct {
 // Wait after that is left to return on its own, and the run goes on with a
 // warning that names it.
 //
-// [StdinApprover] asks at a terminal, and [LineApprover] on any reader and
-// writer.
+// The cli package has two: its StdinApprover asks at a terminal, and its
+// LineApprover on any reader and writer.
 type Approver interface {
 	// Name identifies the approver, such as "stdin". It is recorded as what
 	// released the gate. Don't use "control" or "timeout", which the journal
@@ -301,7 +301,7 @@ const approverGrace = time.Second
 //
 // Once the wait has ended, the approvers still waiting are told to stop, and
 // await waits up to [approverGrace] in all for their Waits to return, so none
-// is still at work, as a [LineApprover] reading its input would be, once the
+// is still at work, as a cli.LineApprover reading its input would be, once the
 // run goes on. One that hasn't returned by then is named in a warning.
 func (r *runner) await(
 	ctx context.Context, n *node, info GateInfo, approvals <-chan controlRequest, timeout <-chan time.Time,

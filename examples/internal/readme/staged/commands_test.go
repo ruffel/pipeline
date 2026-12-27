@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 )
 
 // These tests run the commands on site.jsonl in a directory of their own, as
@@ -23,7 +24,7 @@ func exv08Start(t *testing.T, plan *pipeline.Plan) <-chan error {
 	done := make(chan error, 1)
 
 	go func() {
-		done <- run(t.Context(), plan, pipeline.NewPlainObserver(io.Discard), "")
+		done <- run(t.Context(), plan, plain.New(io.Discard), "")
 	}()
 
 	return done
@@ -76,7 +77,7 @@ func TestRun_StopsAfterAStep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := run(t.Context(), plan, pipeline.NewPlainObserver(io.Discard), "style.css"); err != nil {
+	if err := run(t.Context(), plan, plain.New(io.Discard), "style.css"); err != nil {
 		t.Fatalf("a run stopped after style.css returned %v", err)
 	}
 
@@ -122,7 +123,7 @@ func TestRun_RefusesABadStopAfter(t *testing.T) {
 	}
 
 	for _, path := range []string{"nope", "go-live", "publish"} {
-		err := run(t.Context(), plan, pipeline.NewPlainObserver(io.Discard), path)
+		err := run(t.Context(), plan, plain.New(io.Discard), path)
 		if !errors.Is(err, pipeline.ErrBadStopAfter) {
 			t.Errorf("--stop-after %s: %v, want ErrBadStopAfter", path, err)
 		}
@@ -172,7 +173,7 @@ func TestApprove_SaysWhenNoGateIsWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := run(t.Context(), plan, pipeline.NewPlainObserver(io.Discard), "style.css"); err != nil {
+	if err := run(t.Context(), plan, plain.New(io.Discard), "style.css"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -247,7 +248,7 @@ func stop11Run(t *testing.T, plan *pipeline.Plan, stopAfter string, during func(
 		t.Error("the gate did not come to be waiting")
 	}()
 
-	err := run(t.Context(), plan, pipeline.NewPlainObserver(io.Discard), stopAfter)
+	err := run(t.Context(), plan, plain.New(io.Discard), stopAfter)
 
 	<-asked
 
@@ -317,7 +318,7 @@ func TestRun_StopAfterAndAGateTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = run(t.Context(), plan, pipeline.NewPlainObserver(io.Discard), "index.html")
+	err = run(t.Context(), plan, plain.New(io.Discard), "index.html")
 
 	stop11Unfinished(t, err, "timeout")
 }

@@ -1,6 +1,6 @@
 //go:build linux || darwin || freebsd || netbsd || openbsd || dragonfly
 
-package pipeline_test
+package cli_test
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,7 +33,7 @@ func TestHandleSignals_StopThenCancel(t *testing.T) { //nolint:paralleltest // S
 	stopper := pipeline.NewStopper()
 	seen := make(chan os.Signal, 2)
 
-	release := pipeline.HandleSignals(stopper, pipeline.SignalOptions{
+	release := cli.HandleSignals(stopper, cli.SignalOptions{
 		Stop: []os.Signal{syscall.SIGUSR1}, Detach: []os.Signal{},
 		OnSignal: func(sig os.Signal) { seen <- sig },
 	})
@@ -60,7 +61,7 @@ func TestHandleSignals_StopThenCancel(t *testing.T) { //nolint:paralleltest // S
 	require.ErrorIs(t, out.err, pipeline.ErrStopped, "a cancelled run is unfinished, as a stopped one is")
 	assert.Equal(t, syscall.SIGUSR1, <-seen)
 
-	state, err := pipeline.Inspect(lr.path)
+	state, err := lr.j.State()
 	require.NoError(t, err)
 	assert.Equal(t, &pipeline.StopRequest{
 		Mode: pipeline.StopCancel, By: "stopper", Who: "SIGUSR1",
@@ -74,7 +75,7 @@ func TestHandleSignals_StopsBeforeTellingOnSignal(t *testing.T) { //nolint:paral
 	stopper := pipeline.NewStopper()
 	unblock := make(chan struct{})
 
-	release := pipeline.HandleSignals(stopper, pipeline.SignalOptions{
+	release := cli.HandleSignals(stopper, cli.SignalOptions{
 		Stop: []os.Signal{syscall.SIGWINCH}, Detach: []os.Signal{},
 		OnSignal: func(os.Signal) { <-unblock },
 	})
@@ -93,7 +94,7 @@ func TestHandleSignals_DetachAndRelease(t *testing.T) { //nolint:paralleltest //
 	stopper := pipeline.NewStopper()
 	seen := make(chan os.Signal, 2)
 
-	release := pipeline.HandleSignals(stopper, pipeline.SignalOptions{
+	release := cli.HandleSignals(stopper, cli.SignalOptions{
 		Stop: []os.Signal{}, Detach: []os.Signal{syscall.SIGUSR2},
 		OnSignal: func(sig os.Signal) { seen <- sig },
 	})
@@ -206,14 +207,14 @@ func TestHandleSignals_HelperProcess(t *testing.T) {
 		stopper := pipeline.NewStopper()
 		seen := make(chan os.Signal, 3)
 
-		opts := pipeline.SignalOptions{
+		opts := cli.SignalOptions{
 			Stop: []os.Signal{syscall.SIGTERM}, OnSignal: func(sig os.Signal) { seen <- sig },
 		}
 		if mode == "third-also-detach" {
 			opts.Detach = []os.Signal{syscall.SIGTERM, syscall.SIGHUP}
 		}
 
-		pipeline.HandleSignals(stopper, opts)
+		cli.HandleSignals(stopper, opts)
 
 		raise(t, syscall.SIGTERM)
 		<-seen
@@ -228,7 +229,7 @@ func TestHandleSignals_HelperProcess(t *testing.T) {
 
 		t.Fatal("the third signal didn't end the process")
 	case "pipe":
-		pipeline.HandleSignals(pipeline.NewStopper(), pipeline.SignalOptions{})
+		cli.HandleSignals(pipeline.NewStopper(), cli.SignalOptions{IgnorePipe: true})
 
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -601,7 +602,7 @@ func TestResume_AnEnsureStepInASettledGroupIsNotAppliedAgain(t *testing.T) {
 ├── prelude
 │   └── in-group (ensure, until prelude passes)
 └── node1 (effect)
-`, pipeline.Describe(plan))
+`, cli.Describe(plan.Spec()))
 }
 
 // Force runs the whole plan again, and Check decides each step: an Effect

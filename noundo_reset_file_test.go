@@ -136,3 +136,47 @@ func journalFileOf(t *testing.T, events []pipeline.Event) *pipeline.Journal {
 
 	return j
 }
+
+// Up to v0.11 a rollback could pass a step that had no Undo and gave no
+// reason. The journal has it as done still, which it may be: the next run
+// skips it, and another rollback is refused until a build says why the step
+// has no Undo.
+func TestRollback_AStepAnOlderReleasePassedStaysDone(t *testing.T) {
+	t.Parallel()
+
+	var c calls
+
+	marked := archivePlan(t, &c, pipeline.Effect("notify", counted(&c, "notify", nil)).NoUndo("a message stays sent"))
+	unmarked := archivePlan(t, &c, pipeline.Effect("notify", counted(&c, "notify", nil)))
+
+	mem := pipeline.MemoryJournal()
+	require.NoError(t, resumeOn(t, mem, marked).err)
+	require.NoError(t, resumeRollback(t, mem, marked).err)
+
+	events, err := mem.Events()
+	require.NoError(t, err)
+
+	for i := range events {
+		if events[i].Path == "p/notify" {
+			events[i].NoUndo = ""
+		}
+	}
+
+	j := journalFileOf(t, events)
+
+	st := stateOf(t, j)
+	assert.Equal(t, pipeline.StatusPassed, st.Element("p/notify").Status)
+	assert.True(t, st.Element("p/notify").RunCalled)
+	assert.Equal(t, pipeline.StatusNotReached, st.Element("p/edit").Status)
+	assert.Equal(t, pipeline.StatusStarted, st.Element("p").Status, "notify's work still stands")
+
+	require.NoError(t, resumeOn(t, j, unmarked).err)
+	assert.Equal(t, 1, c.get("notify"))
+	assert.Equal(t, 2, c.get("edit"))
+
+	var refused *pipeline.NoUndoError
+
+	require.ErrorAs(t, resumeRollback(t, j, unmarked).err, &refused)
+	assert.Equal(t, []string{"p/notify"}, refused.Paths)
+	require.NoError(t, resumeRollback(t, j, marked).err)
+}

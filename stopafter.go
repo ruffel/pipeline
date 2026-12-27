@@ -33,7 +33,7 @@ var ErrBadStopAfter = errors.New("pipeline: the run can't stop after that elemen
 // observer seeing the element finish in time and asking a Stopper. The
 // element's finished event is followed by an [EventStopRequested] whose By
 // is "stop-after" and whose Who is the element's full path, so [State] and
-// [DescribeState] say why the attempt stopped. From there it is a graceful
+// cli.DescribeState say why the attempt stopped. From there it is a graceful
 // stop like any other: nothing new starts, a sibling in a parallel group
 // included; siblings already running finish; a [GroupNode.DrainOnStop]
 // group that has started runs to its end first; and the run's outcome is
@@ -196,7 +196,7 @@ func (r *Result) StoppedCleanly() bool {
 // that ended the run is the one WithStopAfter made, as Stop says. A tool that
 // stops after an element on request uses it to tell that stop, which went as
 // asked, from every other stop, which left the run short of the element: one
-// made by a [Stopper] (Ctrl-C under [HandleSignals]), by another process with
+// made by a [Stopper] (Ctrl-C under cli.HandleSignals), by another process with
 // [RequestStop], or by a gate's [TimeoutStop].
 //
 // A graceful stop asked for before the run reached the element is the stop

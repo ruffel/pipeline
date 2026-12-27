@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -478,7 +479,7 @@ func ExampleWrapWith() {
 		return
 	}
 
-	fmt.Print(pipeline.Describe(plan))
+	fmt.Print(cli.Describe(plan.Spec()))
 
 	_, err = pipeline.Run(context.Background(), plan, pipeline.MemoryJournal())
 	fmt.Println("error:", err)

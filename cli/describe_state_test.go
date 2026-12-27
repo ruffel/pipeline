@@ -1,4 +1,4 @@
-package pipeline_test
+package cli_test
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -72,8 +73,8 @@ func namedPlan(t *testing.T, name string, elems ...pipeline.Element) *pipeline.P
 func TestDescribeState_Empty(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "nothing has run yet\n", pipeline.DescribeState(replay(t)))
-	assert.Equal(t, "nothing has run yet\n", pipeline.DescribeState(nil))
+	assert.Equal(t, "nothing has run yet\n", cli.DescribeState(replay(t)))
+	assert.Equal(t, "nothing has run yet\n", cli.DescribeState(nil))
 }
 
 func TestDescribeState_PassedAfterAFailure(t *testing.T) {
@@ -102,7 +103,7 @@ skipped      ├── style.css  (earlier-attempt, done)
 passed       └── index.html
 
 next: nothing to do; rollback undoes it
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 }
 
 func TestDescribeState_FailedWithANestedGroupAndItsHandler(t *testing.T) {
@@ -138,7 +139,7 @@ failed       │   └── cleanup  (cleans up on failure; cleanup failed)
 not-reached  └── announce
 
 next: run resumes it, or rollback undoes it
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 }
 
 func TestDescribeState_RollbackWithAnUndoError(t *testing.T) {
@@ -161,23 +162,24 @@ passed       ├── config
 passed       └── binary  (undo failed: binary is in use)
 
 next: rollback again; run is refused until it passes
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 }
 
 func TestDescribeState_Warnings(t *testing.T) {
 	t.Parallel()
 
-	items := func(_ context.Context, sc *pipeline.StepContext) error {
-		return errors.Join(
-			putItem(sc, "db1", pipeline.ItemPassed, "", nil),
-			putItem(sc, "db2", pipeline.ItemWarned, "replica lag 40s", nil),
-		)
+	replicas := func(_ context.Context, sc *pipeline.StepContext) error {
+		items := sc.NewItems()
+		items.Add("db1", nil, "")
+		items.Warn("db2", "replica lag 40s")
+
+		return items.Err()
 	}
 
 	plan := func(int) *pipeline.Plan {
 		return namedPlan(t, "check",
 			pipeline.Effect("disk", shownStep{warn: "disk 91% full"}),
-			pipeline.Observe("replicas", pipeline.StepFunc(items)),
+			pipeline.Observe("replicas", pipeline.StepFunc(replicas)),
 		)
 	}
 
@@ -195,7 +197,7 @@ warnings:
   check/replicas [db2]: replica lag 40s
 
 next: nothing to do; rollback undoes it
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 }
 
 func TestDescribeState_PointOfNoReturn(t *testing.T) {
@@ -220,7 +222,7 @@ passed       ├── drop-columns  (point of no return)
 failed       └── reindex  (timed out)
 
 next: run resumes it; rollback is refused: migrate/drop-columns can't be undone
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 }
 
 // A graceful stop waits for the DrainOnStop group that had started, and the
@@ -258,7 +260,7 @@ started      │   └── b
 not-reached  └── after
 
 next: wait, it is stopping
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 
 	// Once the process has gone, nothing is finishing the group.
 	st.Live = false
@@ -272,7 +274,7 @@ started      │   └── b
 not-reached  └── after
 
 next: run resumes it, or rollback undoes it
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 }
 
 func TestDescribeState_WaitingAtAGate(t *testing.T) {
@@ -303,7 +305,7 @@ started      ├── approve  (waiting for approval)
 not-reached  └── switch
 
 next: wait, it is running now
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 }
 
 // A gate that a crashed attempt left waiting is not waiting in the attempt
@@ -346,7 +348,7 @@ started      ├── approve
 not-reached  └── switch
 
 next: wait, it is running now
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 
 	st.Live = false
 
@@ -359,7 +361,7 @@ started      ├── approve
 not-reached  └── switch
 
 next: run resumes it; there is nothing to roll back
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 }
 
 // DescribeSpec draws from a plan's spec the tree that Describe draws from
@@ -376,7 +378,7 @@ func TestDescribeSpec_AgreesWithDescribe(t *testing.T) {
 		pipeline.Group("nodes",
 			pipeline.Effect("node1", pipeline.StepFunc(nothing)),
 			pipeline.Effect("node2", pipeline.StepFunc(nothing)),
-		).OrderFrom(orderAt("upgrade/order", "nodes")),
+		).OrderFrom(pipeline.Record[[]string]{Step: "upgrade/order", Key: "nodes"}),
 		pipeline.Effect("backup", reversible{}).Description("Snapshot the data directory").Tries(3, time.Second),
 		pipeline.Group("batch",
 			pipeline.Ensure("maintenance", pipeline.StepFunc(nothing)).Timeout(time.Minute),
@@ -395,20 +397,20 @@ func TestDescribeSpec_AgreesWithDescribe(t *testing.T) {
 		pipeline.Ensure("monitoring", pipeline.StepFunc(nothing)),
 	)
 
-	want := pipeline.Describe(plan)
-	assert.Equal(t, want, pipeline.DescribeSpec(plan.Spec()))
+	want := cli.Describe(plan.Spec())
+	assert.Equal(t, want, cli.Describe(plan.Spec()))
 
 	encoded, err := json.Marshal(plan.Spec())
 	require.NoError(t, err)
 
 	var decoded pipeline.NodeSpec
 	require.NoError(t, json.Unmarshal(encoded, &decoded))
-	assert.Equal(t, want, pipeline.DescribeSpec(decoded))
+	assert.Equal(t, want, cli.Describe(decoded))
 
 	assert.Contains(t, want, "until batch passes", "the tree has every kind of note")
 	assert.True(t, strings.HasPrefix(want, "upgrade\n"))
 
-	assert.Empty(t, pipeline.DescribeSpec(pipeline.NodeSpec{}))
+	assert.Empty(t, cli.Describe(pipeline.NodeSpec{}))
 }
 
 // An attempt made with Force says so, and an element skipped without its
@@ -435,7 +437,7 @@ passed       ├── look
 skipped      └── sweep  (run-skipped)
 
 next: nothing to do; rollback is refused: tidy/look has no Undo, and gives no reason
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 }
 
 // DescribeState is a status command's output, from the journal alone.
@@ -471,7 +473,7 @@ func ExampleDescribeState() {
 		return
 	}
 
-	fmt.Print(pipeline.DescribeState(st))
+	fmt.Print(cli.DescribeState(st))
 
 	// Output:
 	// attempt 1  run       failed
@@ -487,7 +489,7 @@ func ExampleDescribeState() {
 
 // A tool that has the journal but not the steps can still print the plan:
 // the journal keeps its spec.
-func ExampleDescribeSpec() {
+func ExampleDescribe_fromAJournal() {
 	plan, err := pipeline.NewPlan("upgrade",
 		pipeline.Observe("ring", pipeline.StepFunc(nothing)),
 		pipeline.Group("node1",
@@ -511,7 +513,7 @@ func ExampleDescribeSpec() {
 		return
 	}
 
-	fmt.Print(pipeline.DescribeSpec(*st.Plan))
+	fmt.Print(cli.Describe(*st.Plan))
 
 	// Output:
 	// upgrade
@@ -537,7 +539,7 @@ func TestDescribeState_RemovedStepsAndASettledOrder(t *testing.T) {
 			pipeline.Group("nodes",
 				pipeline.Effect("node1", shownStep{}),
 				pipeline.Effect("node2", shownStep{}),
-			).OrderFrom(orderAt("site/order", "nodes")),
+			).OrderFrom(pipeline.Record[[]string]{Step: "site/order", Key: "nodes"}),
 		}
 
 		if attempt == 1 {
@@ -563,7 +565,7 @@ removed by a change of plan:
   failed       site/old
 
 next: nothing to do; rollback is refused: site/old ran and was removed from the plan, with its Undo
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 }
 
 // A step that ran and had an Undo, and that a change of plan removed, keeps
@@ -630,7 +632,7 @@ removed by a change of plan:
   not-reached  site/e
 
 next: nothing to do; `+tc.next+`
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 		})
 	}
 
@@ -653,7 +655,7 @@ next: nothing to do; `+tc.next+`
 
 	st, err := j.State()
 	require.NoError(t, err)
-	assert.Contains(t, pipeline.DescribeState(st), "next: nothing to do; rollback undoes it\n")
+	assert.Contains(t, cli.DescribeState(st), "next: nothing to do; rollback undoes it\n")
 
 	_, err = pipeline.Rollback(context.Background(), after, j, pipeline.WithPlanChange())
 	require.NoError(t, err)
@@ -675,7 +677,7 @@ func TestDescribeState_AGroupWithNoOrderToRunIn(t *testing.T) {
 			pipeline.Group("nodes",
 				pipeline.Effect("node1", shownStep{}),
 				pipeline.Effect("node2", shownStep{}),
-			).OrderFrom(orderAt("site/order", "nodes")),
+			).OrderFrom(pipeline.Record[[]string]{Step: "site/order", Key: "nodes"}),
 		)
 	}
 
@@ -691,7 +693,7 @@ not-reached      ├── node1
 not-reached      └── node2
 
 next: run resumes it, or rollback undoes it
-`, pipeline.DescribeState(st))
+`, cli.DescribeState(st))
 }
 
 // doneStep is a step whose Check finds its work already done, or fails with
@@ -730,7 +732,7 @@ func TestDescribeState_OffersNoRollbackWhenNothingRan(t *testing.T) {
 
 			st, err := j.State()
 			require.NoError(t, err)
-			assert.True(t, strings.HasSuffix(pipeline.DescribeState(st), tc.next), pipeline.DescribeState(st))
+			assert.True(t, strings.HasSuffix(cli.DescribeState(st), tc.next), cli.DescribeState(st))
 
 			_, err = pipeline.Rollback(context.Background(), plan, j)
 			require.ErrorIs(t, err, pipeline.ErrNothingToRollBack)

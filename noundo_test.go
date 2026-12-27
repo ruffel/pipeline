@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -208,7 +209,7 @@ func TestRollback_NoUndoOnAFailureHandler(t *testing.T) {
 		"undo.finished p/archive undone",
 	}, trace(back.events))
 	assert.Equal(t, "p\n├── archive (effect, undo)\n├── apply (effect, undo)\n"+
-		"└── alert (effect, no undo: an alert can't be taken back, cleans up on failure)\n", pipeline.Describe(plan))
+		"└── alert (effect, no undo: an alert can't be taken back, cleans up on failure)\n", cli.Describe(plan.Spec()))
 }
 
 // Describe shows the reason, and so does DescribeSpec of the plan read back
@@ -223,7 +224,7 @@ func TestNoUndo_DescribedAndJournaled(t *testing.T) {
 		"├── archive (effect, undo)\n" +
 		"├── edit (effect, no undo: " + restoredWithArchive + ")\n" +
 		"└── setting (ensure, no undo: " + restoredWithArchive + ")\n"
-	assert.Equal(t, want, pipeline.Describe(plan))
+	assert.Equal(t, want, cli.Describe(plan.Spec()))
 
 	path := t.TempDir() + "/app.jsonl"
 
@@ -240,7 +241,7 @@ func TestNoUndo_DescribedAndJournaled(t *testing.T) {
 	assert.Equal(t, plan.Spec(), *state.Plan)
 	assert.Equal(t, restoredWithArchive, state.Plan.Children[1].NoUndo)
 	assert.Empty(t, state.Plan.Children[0].NoUndo)
-	assert.Equal(t, want, pipeline.DescribeSpec(*state.Plan))
+	assert.Equal(t, want, cli.Describe(*state.Plan))
 }
 
 // The marker and its reason are settings, not part of the plan's shape:
@@ -312,7 +313,7 @@ func ExampleStepNode_NoUndo() {
 		return
 	}
 
-	fmt.Print(pipeline.Describe(plan))
+	fmt.Print(cli.Describe(plan.Spec()))
 
 	journal := pipeline.MemoryJournal()
 

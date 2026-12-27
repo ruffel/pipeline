@@ -27,6 +27,8 @@ import (
 	"path/filepath"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
+	"github.com/ruffel/pipeline/observers/plain"
 	"github.com/ruffel/pipeline/observers/terminal"
 )
 
@@ -80,7 +82,7 @@ func run(yes bool, format, journal, state, fail string) error {
 	// stops it without approving; a second Ctrl-C cancels the running steps.
 	stopper := pipeline.NewStopper()
 
-	release := pipeline.HandleSignals(stopper, pipeline.SignalOptions{})
+	release := cli.HandleSignals(stopper, cli.SignalOptions{})
 	defer release()
 
 	res, err := pipeline.Run(context.Background(), plan, j,
@@ -111,7 +113,7 @@ func observer(format string, w io.Writer) (pipeline.Observer, error) {
 	case "terminal":
 		return terminal.New(w), nil
 	case "plain":
-		return pipeline.NewPlainObserver(w), nil
+		return plain.New(w), nil
 	case "json":
 		return pipeline.NewJSONObserver(w), nil
 	default:

@@ -10,6 +10,7 @@ import (
 	"os"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/observers/plain"
 )
 
 func main() {
@@ -34,7 +35,7 @@ func main() {
 	}
 
 	_, err = do(context.Background(), plan, j,
-		pipeline.WithObservers(pipeline.NewPlainObserver(os.Stdout)))
+		pipeline.WithObservers(plain.New(os.Stdout)))
 	j.Close()
 
 	if err != nil {

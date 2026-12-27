@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -451,32 +452,10 @@ func TestGate_SpecAndDescribe(t *testing.T) {
 		Prompt: "Go on?", Timeout: time.Hour, OnTimeout: pipeline.TimeoutDecline,
 	}, spec)
 
-	assert.Contains(t, pipeline.Describe(plan), "go (gate, decline after 1h0m0s) — before DC2")
+	assert.Contains(t, cli.Describe(plan.Spec()), "go (gate, decline after 1h0m0s) — before DC2")
 
 	other := mustPlan(t, pipeline.Effect("go", ok()))
 	assert.NotEqual(t, plan.Fingerprint(), other.Fingerprint(), "a gate is not a step of another kind")
-}
-
-func TestPlainObserver_AGate(t *testing.T) {
-	t.Parallel()
-
-	var buf strings.Builder
-
-	obs := pipeline.NewPlainObserver(&buf)
-	deadline := time.Date(2026, 11, 12, 15, 0, 0, 0, time.UTC)
-
-	for _, e := range []pipeline.Event{
-		{Kind: pipeline.EventGateWaiting, Path: "upgrade/go", Prompt: "Go on?", Deadline: deadline},
-		{Kind: pipeline.EventGateReleased, Path: "upgrade/go", By: "control", Who: "alice"},
-		{Kind: pipeline.EventGateReleased, Path: "upgrade/go", By: "timeout", Policy: pipeline.TimeoutContinue},
-	} {
-		obs.OnEvent(t.Context(), e)
-	}
-
-	assert.Equal(t, `  ⏸ go — Go on? (waiting until 2026-11-12T15:00:00Z)
-  ▶ go approved by alice (control)
-  ▶ go timed out: continue
-`, buf.String())
 }
 
 // A stop or cancel already pending when an approval arrives wins: the gate

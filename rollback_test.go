@@ -494,28 +494,3 @@ func TestRollback_AnUndoThatReturnsAfterACancelFails(t *testing.T) {
 	_, err = pipeline.Run(t.Context(), plan, j)
 	require.ErrorIs(t, err, pipeline.ErrRollbackUnfinished)
 }
-
-func TestPlainObserver_ARollback(t *testing.T) {
-	t.Parallel()
-
-	var (
-		c calls
-		b strings.Builder
-	)
-
-	plan := mustPlan(t,
-		pipeline.Effect("backup", undoable{c: &c, name: "backup"}),
-		pipeline.Effect("apply", ok()).NoUndo("the backup has it"),
-	)
-	j := pipeline.MemoryJournal()
-
-	require.NoError(t, resumeOn(t, j, plan).err)
-	require.NoError(t, resumeRollback(t, j, plan, pipeline.WithObservers(pipeline.NewPlainObserver(&b))).err)
-
-	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
-	assert.Equal(t, "▶ p (rollback)", lines[0])
-	assert.Equal(t, "    │ apply: [INFO] no undo: the backup has it", lines[1])
-	assert.Equal(t, "  ⊘ apply not undone — no-undo", lines[2])
-	assert.True(t, strings.HasPrefix(lines[3], "  ↶ backup undone"), lines[3])
-	assert.True(t, strings.HasPrefix(lines[4], "✓ p rolled back"), lines[4])
-}

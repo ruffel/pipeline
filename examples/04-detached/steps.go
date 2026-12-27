@@ -10,6 +10,7 @@ import (
 
 	"github.com/charmbracelet/x/term"
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 )
 
 // The plan is a mock rolling upgrade. Its steps only sleep, print and leave
@@ -63,7 +64,7 @@ func node(state, name string, fail bool) pipeline.GroupNode {
 // there is one. `detached approve` releases it from any other.
 func approvers() []pipeline.Approver {
 	if interactive() {
-		return []pipeline.Approver{pipeline.StdinApprover()}
+		return []pipeline.Approver{cli.StdinApprover()}
 	}
 
 	return nil

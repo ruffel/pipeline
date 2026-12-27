@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/pipelinetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -311,11 +312,11 @@ func TestFailureHandlers_SpecDescribeAndFingerprint(t *testing.T) {
 └── node
     ├── apply (effect)
     └── cleanup (effect, cleans up on failure) — Turn alerts back on
-`, pipeline.Describe(handled))
+`, cli.Describe(handled.Spec()))
 
 	// A plan recorded before v0.12 can say that the handler reset its group.
 	spec.Recovers = true
-	assert.Contains(t, pipeline.DescribeSpec(spec), "└── cleanup (effect, recovers the group on failure)")
+	assert.Contains(t, cli.Describe(spec), "└── cleanup (effect, recovers the group on failure)")
 }
 
 // A plan's root can have a failure handler, for when the run fails.
@@ -381,7 +382,7 @@ func TestNewPlanFromGroup_RootSettings(t *testing.T) {
 	assert.Equal(t, `upgrade (parallel, limit 2, continue on error) — Upgrade the cluster
 ├── a (effect)
 └── b (effect)
-`, pipeline.Describe(plan))
+`, cli.Describe(plan.Spec()))
 
 	require.NoError(t, runPlan(t, t.Context(), plan).err)
 	assert.Equal(t, pipeline.Labels{"cluster": "c1"}, <-labels)

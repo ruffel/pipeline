@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/ruffel/pipeline/observers/terminal"
 )
 
@@ -125,7 +126,7 @@ func run(args []string) error {
 		}
 	}()
 
-	release := pipeline.HandleSignals(stopper, pipeline.SignalOptions{OnSignal: func(s os.Signal) {
+	release := cli.HandleSignals(stopper, cli.SignalOptions{IgnorePipe: true, OnSignal: func(s os.Signal) {
 		if s == syscall.SIGHUP {
 			return
 		}
@@ -313,7 +314,7 @@ func status(args []string) error {
 		return err
 	}
 
-	fmt.Print(pipeline.DescribeState(st))
+	fmt.Print(cli.DescribeState(st))
 
 	return nil
 }

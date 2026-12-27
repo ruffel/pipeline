@@ -1,4 +1,4 @@
-package pipeline_test
+package cli_test
 
 import (
 	"bufio"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +21,7 @@ import (
 func TestStdinApprover_IsNamedStdin(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "stdin", pipeline.StdinApprover().Name())
+	assert.Equal(t, "stdin", cli.StdinApprover().Name())
 }
 
 // Only yes approves, and anything else asks again. Who approved isn't
@@ -30,7 +31,7 @@ func TestLineApprover_AsksUntilYes(t *testing.T) {
 
 	var out strings.Builder
 
-	a := pipeline.LineApprover(strings.NewReader("no\n\nyess\r\n  Y \r\nleft\n"), &out)
+	a := cli.LineApprover(strings.NewReader("no\n\nyess\r\n  Y \r\nleft\n"), &out)
 
 	who, err := a.Wait(t.Context(), pipeline.GateInfo{Path: "p/go", Prompt: "Upgrade?"})
 	require.NoError(t, err)
@@ -56,7 +57,7 @@ func TestLineApprover_Withdraws(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			a := pipeline.LineApprover(tc.r, io.Discard)
+			a := cli.LineApprover(tc.r, io.Discard)
 
 			_, err := a.Wait(t.Context(), pipeline.GateInfo{Path: "p/go"})
 			require.ErrorIs(t, err, tc.want)
@@ -93,7 +94,7 @@ func TestLineApprover_LeavesTheRestOfTheInput(t *testing.T) {
 	}()
 
 	out := runPlan(t, t.Context(), mustPlan(t,
-		pipeline.Gate("go", pipeline.GateOptions{Approvers: []pipeline.Approver{pipeline.LineApprover(r, io.Discard)}}),
+		pipeline.Gate("go", pipeline.GateOptions{Approvers: []pipeline.Approver{cli.LineApprover(r, io.Discard)}}),
 		pipeline.Effect("after", ok()),
 	))
 	require.NoError(t, out.err)
@@ -136,7 +137,7 @@ func TestLineApprover_LetsGoOfAPipeWhenTheGateIsReleased(t *testing.T) {
 	})
 
 	returned := make(chan struct{})
-	line := pipeline.LineApprover(r, io.Discard)
+	line := cli.LineApprover(r, io.Discard)
 	watched := approver{name: "line", wait: func(ctx context.Context, g pipeline.GateInfo) (string, error) {
 		defer close(returned)
 

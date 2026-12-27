@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ruffel/pipeline"
+	"github.com/ruffel/pipeline/cli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -30,7 +31,7 @@ func TestStepFuncShorthands_AreTheLongForm(t *testing.T) {
 
 	assert.Equal(t, long.Spec(), short.Spec())
 	assert.Equal(t, long.Fingerprint(), short.Fingerprint())
-	assert.Equal(t, pipeline.Describe(long), pipeline.Describe(short))
+	assert.Equal(t, cli.Describe(long.Spec()), cli.Describe(short.Spec()))
 }
 
 func TestStepFuncShorthands_RunTheFunction(t *testing.T) {

@@ -1,4 +1,4 @@
-package pipeline
+package cli
 
 import (
 	"os"
@@ -26,11 +26,15 @@ func TestSignalSets(t *testing.T) {
 	stop, detach, pipe := signalSets(SignalOptions{})
 	assert.Equal(t, []os.Signal{os.Interrupt, syscall.SIGTERM}, stop)
 	assert.Equal(t, []os.Signal{syscall.SIGHUP}, detach)
+	assert.Empty(t, pipe, "a closed pipe ends the process, as in any program, unless it is asked not to")
+
+	_, _, pipe = signalSets(SignalOptions{IgnorePipe: true})
 	assert.Equal(t, []os.Signal{syscall.SIGPIPE}, pipe)
 
 	opts := SignalOptions{
-		Stop:   []os.Signal{syscall.SIGHUP, syscall.SIGPIPE},
-		Detach: []os.Signal{syscall.SIGHUP, syscall.SIGTERM},
+		IgnorePipe: true,
+		Stop:       []os.Signal{syscall.SIGHUP, syscall.SIGPIPE},
+		Detach:     []os.Signal{syscall.SIGHUP, syscall.SIGTERM},
 	}
 	stop, detach, pipe = signalSets(opts)
 	assert.Equal(t, []os.Signal{syscall.SIGHUP, syscall.SIGPIPE}, stop)
@@ -38,7 +42,7 @@ func TestSignalSets(t *testing.T) {
 	assert.Empty(t, pipe)
 	assert.Equal(t, []os.Signal{syscall.SIGHUP, syscall.SIGTERM}, opts.Detach, "the caller's slice is left alone")
 
-	stop, detach, pipe = signalSets(SignalOptions{Stop: []os.Signal{}, Detach: []os.Signal{syscall.SIGPIPE}})
+	stop, detach, pipe = signalSets(SignalOptions{IgnorePipe: true, Stop: []os.Signal{}, Detach: []os.Signal{syscall.SIGPIPE}})
 	assert.Empty(t, stop)
 	assert.Equal(t, []os.Signal{syscall.SIGPIPE}, detach)
 	assert.Empty(t, pipe)
