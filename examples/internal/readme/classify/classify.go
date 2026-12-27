@@ -167,7 +167,7 @@ func restartAll(cs Classifiers, hosts []string, restart func(context.Context, st
 func newPlan(f *fleet) (*pipeline.Plan, error) {
 	return pipeline.NewPlan("deploy",
 		classifiers.Effect("migrate", f.migrate()),
-		classifiers.Effect("restart", restartAll(classifiers, f.hosts, f.restart)),
+		classifiers.Effect("restart", restartAll(classifiers, f.hosts, f.restart)).NoUndo("a restart changes nothing"),
 	)
 }
 

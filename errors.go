@@ -34,9 +34,7 @@ var (
 	// ErrNothingToRollBack is returned by [Rollback] when it would reach no
 	// step: the journal has no attempts, or none of them called the Run of
 	// an Effect or Ensure step that no rollback has undone since. A journal
-	// whose rollback has passed and undid everything is one; a step that ran
-	// with no Undo is still reached, and is not undone, so a journal with one
-	// is not. Nothing was written to the journal.
+	// whose rollback has passed is one. Nothing was written to the journal.
 	// A rollback that has not finished is never refused this way: Rollback
 	// carries on with it, so that it can pass.
 	ErrNothingToRollBack = errors.New("pipeline: there is nothing to roll back")
@@ -57,12 +55,12 @@ var (
 	// nothing was written to the journal, so [Run] still resumes it.
 	ErrIrreversible = errors.New("pipeline: an irreversible step has run")
 
-	// ErrNoUndo is matched by the error [Rollback] returns under
-	// [WithStrictUndo] when a step it would have to undo has no Undo, and is
-	// not marked [StepNode.NoUndo]. The error is a [*NoUndoError], which
+	// ErrNoUndo is matched by the error [Rollback] returns when a step it
+	// would have to undo has no Undo, and is not marked [StepNode.NoUndo].
+	// The error is a [*NoUndoError], which
 	// names every such step. Nothing was undone, and nothing was written to
 	// the journal.
-	ErrNoUndo = errors.New("pipeline: a step that ran has no Undo")
+	ErrNoUndo = errors.New("pipeline: a step that ran has no Undo, and is not marked NoUndo")
 
 	// ErrStopped is matched by the error [Run] and [Rollback] return when
 	// the attempt was stopped or cancelled before its work was done: by a
@@ -301,8 +299,8 @@ func (e *IrreversibleError) Unwrap() error {
 	return ErrIrreversible
 }
 
-// NoUndoError is why a [Rollback] under [WithStrictUndo] refused a journal.
-// It matches [ErrNoUndo].
+// NoUndoError is why a [Rollback] refused a journal in which a step ran that
+// has no Undo and doesn't say why. It matches [ErrNoUndo].
 type NoUndoError struct {
 	// Paths are the steps whose Run was called and that have no Undo, and
 	// are not marked [StepNode.NoUndo], in the order a rollback would have

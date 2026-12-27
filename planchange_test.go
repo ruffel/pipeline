@@ -167,7 +167,7 @@ func TestPlanChange_RemovedSteps(t *testing.T) {
 	before := mustPlan(t,
 		effect(&c, "a", nil),
 		effect(&c, "old", nil),
-		pipeline.Effect("plain", ok()),
+		pipeline.Effect("plain", ok()).NoUndo("nothing to undo"),
 		effect(&c, "b", &fails),
 		effect(&c, "never", nil),
 	)
@@ -226,7 +226,12 @@ func TestPlanChange_RollbackWithAChangedPlan(t *testing.T) {
 	require.NoError(t, resumeOn(t, j, before).err)
 
 	require.ErrorIs(t, resumeRollback(t, j, gone, pipeline.WithPlanChange()).err, pipeline.ErrPlanChanged)
-	require.ErrorIs(t, resumeRollback(t, j, after, pipeline.WithPlanChange(), pipeline.WithStrictUndo()).err, pipeline.ErrNoUndo)
+	require.ErrorIs(t, resumeRollback(t, j, after, pipeline.WithPlanChange()).err, pipeline.ErrNoUndo)
+
+	// The plan that had the step has to say why it has no Undo.
+	before = mustPlan(t, effect(&c, "a", nil), pipeline.Effect("plain", ok()).NoUndo("nothing to undo"))
+	j = pipeline.MemoryJournal()
+	require.NoError(t, resumeOn(t, j, before).err)
 
 	back := resumeRollback(t, j, after, pipeline.WithPlanChange())
 	require.NoError(t, back.err)

@@ -80,7 +80,7 @@ func TestRollback_UndoesWhatRanInReversePlanOrder(t *testing.T) {
 		pipeline.Effect("a", undoable{c: &c, name: "a"}),
 		pipeline.Group("g",
 			pipeline.Ensure("b", undoable{c: &c, name: "b"}),
-			pipeline.Effect("c", ok()),
+			pipeline.Effect("c", ok()).NoUndo("nothing to undo"),
 		),
 		pipeline.Observe("d", ok()),
 		pipeline.Effect("e", undoable{c: &c, name: "e", runFails: &fails}),
@@ -112,7 +112,7 @@ func TestRollback_UndoesWhatRanInReversePlanOrder(t *testing.T) {
 	assert.True(t, s.Attempts[1].Rollback)
 	assert.Equal(t, pipeline.SituationRolledBack, s.Next().Situation)
 
-	for _, path := range []string{"p/a", "p/g/b", "p/e"} {
+	for _, path := range []string{"p/a", "p/g/b", "p/g/c", "p/e"} {
 		el := s.Element(path)
 		assert.Equal(t, pipeline.StatusNotReached, el.Status, path)
 		assert.False(t, el.RunCalled, path)
@@ -121,9 +121,8 @@ func TestRollback_UndoesWhatRanInReversePlanOrder(t *testing.T) {
 		assert.False(t, recorded, "%s's values are forgotten", path)
 	}
 
-	assert.Equal(t, pipeline.StatusPassed, s.Element("p/g/c").Status, "a step without Undo keeps its outcome")
 	assert.False(t, s.Element("p/g").Done, "a group with an undone step is no longer settled")
-	assert.Equal(t, pipeline.StatusPassed, s.Element("p/d").Status)
+	assert.Equal(t, pipeline.StatusNotReached, s.Element("p/d").Status, "nothing done is left around it")
 }
 
 // eventsOf returns the events the attempt run wrote.
@@ -506,7 +505,7 @@ func TestPlainObserver_ARollback(t *testing.T) {
 
 	plan := mustPlan(t,
 		pipeline.Effect("backup", undoable{c: &c, name: "backup"}),
-		pipeline.Effect("apply", ok()),
+		pipeline.Effect("apply", ok()).NoUndo("the backup has it"),
 	)
 	j := pipeline.MemoryJournal()
 
@@ -515,7 +514,8 @@ func TestPlainObserver_ARollback(t *testing.T) {
 
 	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
 	assert.Equal(t, "▶ p (rollback)", lines[0])
-	assert.Equal(t, "  ⊘ apply not undone — no-undo", lines[1])
-	assert.True(t, strings.HasPrefix(lines[2], "  ↶ backup undone"), lines[2])
-	assert.True(t, strings.HasPrefix(lines[3], "✓ p rolled back"), lines[3])
+	assert.Equal(t, "    │ apply: [INFO] no undo: the backup has it", lines[1])
+	assert.Equal(t, "  ⊘ apply not undone — no-undo", lines[2])
+	assert.True(t, strings.HasPrefix(lines[3], "  ↶ backup undone"), lines[3])
+	assert.True(t, strings.HasPrefix(lines[4], "✓ p rolled back"), lines[4])
 }

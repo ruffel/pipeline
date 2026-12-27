@@ -109,7 +109,12 @@ func TestStepFuncs_HasOnlyTheFunctionsGiven(t *testing.T) {
 			assert.Equal(t, once(tc.check), c.check.Load())
 
 			_, err = pipeline.Rollback(t.Context(), plan, j)
-			require.NoError(t, err)
+			if tc.undo {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, pipeline.ErrNoUndo)
+			}
+
 			assert.Equal(t, once(tc.undo), c.undo.Load())
 		})
 	}

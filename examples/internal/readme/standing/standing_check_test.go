@@ -144,7 +144,7 @@ func TestStanding_ARollbackLeavesWorkTheStepFound(t *testing.T) {
 
 			plan, err := pipeline.NewPlan("upgrade",
 				pipeline.Ensure("account", tc.wrap(acct.step(true, true), finaliseBegun)),
-				pipeline.Effect("finalise", pipeline.StepFunc(n.finalise)),
+				pipeline.Effect("finalise", pipeline.StepFunc(n.finalise)).NoUndo("only an archive"),
 				pipeline.Observe("verify", pipeline.StepFunc(n.verify)),
 			)
 			if err != nil {
@@ -201,7 +201,7 @@ func TestStanding_AnIrreversibleStepStandsWithoutRunning(t *testing.T) {
 
 			plan, err := pipeline.NewPlan("upgrade",
 				pipeline.Effect("account", tc.wrap(acct.step(true, false), finaliseBegun)).Irreversible(),
-				pipeline.Effect("finalise", pipeline.StepFunc(n.finalise)),
+				pipeline.Effect("finalise", pipeline.StepFunc(n.finalise)).NoUndo("only an archive"),
 				pipeline.Observe("verify", pipeline.StepFunc(n.verify)),
 			)
 			if err != nil {
@@ -243,7 +243,7 @@ func TestStanding_AStepWithoutACheckStandsInItsRun(t *testing.T) {
 
 	plan, err := pipeline.NewPlan("upgrade",
 		pipeline.Ensure("account", standing(acct.step(false, true), finaliseBegun)),
-		pipeline.Effect("finalise", pipeline.StepFunc(n.finalise)),
+		pipeline.Effect("finalise", pipeline.StepFunc(n.finalise)).NoUndo("only an archive"),
 		pipeline.Observe("verify", pipeline.StepFunc(n.verify)),
 	)
 	if err != nil {

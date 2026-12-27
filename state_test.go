@@ -470,7 +470,7 @@ func TestState_APartialRollbackLeavesItsGroupsStarted(t *testing.T) {
 	plan := mustPlan(t,
 		pipeline.Group("pre", pipeline.Observe("look", noop())),
 		pipeline.Group("g",
-			pipeline.Effect("kept", noop()),
+			pipeline.Effect("kept", noop()).NoUndo("nothing to undo"),
 			pipeline.Effect("a", undoable{c: &c, name: "a"}),
 		),
 		pipeline.Group("h", pipeline.Effect("b", undoable{c: &c, name: "b"})),
@@ -480,7 +480,13 @@ func TestState_APartialRollbackLeavesItsGroupsStarted(t *testing.T) {
 	require.NoError(t, resumeOn(t, j, plan).err)
 	require.NoError(t, resumeRollback(t, j, plan).err)
 
-	s := state(t, j)
+	// A rollback that passes leaves a step done only in a journal of v0.11 or
+	// earlier, which recorded one with no Undo and no reason as this does.
+	events, err := j.Events()
+	require.NoError(t, err)
+
+	s, err := pipeline.Replay(noundo10Unmarked(events, 1))
+	require.NoError(t, err)
 
 	assert.Equal(t, pipeline.StatusPassed, s.Element("p/g/kept").Status)
 	assert.Equal(t, pipeline.StatusNotReached, s.Element("p/g/a").Status)

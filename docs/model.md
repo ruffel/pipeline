@@ -106,14 +106,14 @@ failure handlers included, whose `Run` an attempt called and nothing has taken
 back since, in reverse plan order (for an `OrderFrom` group, the reverse of the
 order they ran in), one at a time. `Timeout` bounds an `Undo`; `Tries` do not
 apply. It refuses before it writes anything: with `ErrIrreversible`, with
-`ErrNoUndo` under `WithStrictUndo`, with `ErrPlanChanged` if a step that ran
-was removed with its `Undo`, and with `ErrNothingToRollBack`.
+`ErrNoUndo`, with `ErrPlanChanged` if a step that ran was removed with its
+`Undo`, and with `ErrNothingToRollBack`.
 
 | The step                              | The rollback                                            | Once the rollback has passed                         |
 | ------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------- |
 | Has an `Undo`                         | Calls it: `undone`                                      | Never started; its values, items and warnings forgotten, but for the warnings and warned items its `Undo` recorded |
-| `NoUndo(reason)`                      | Records `skipped`, `no-undo`, with the reason; `WithStrictUndo` allows it | The same: never started                  |
-| Has no `Undo`, and no `NoUndo`        | Records `skipped`, `no-undo`; `WithStrictUndo` refuses  | As it was: done if it had passed, and reached by every later rollback |
+| `NoUndo(reason)`                      | Records `skipped`, `no-undo`, with the reason           | The same: never started                              |
+| Has no `Undo`, and no `NoUndo`        | The whole rollback is refused                           | —                                                    |
 | `Irreversible()`, and its `Run` called | The whole rollback is refused                          | —                                                    |
 | `Run` never called (`Check` found it done) | Left alone                                         | As it was                                            |
 | `Observe`                             | Left alone                                              | As it was, or never started with its group           |

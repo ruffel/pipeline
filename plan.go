@@ -322,60 +322,52 @@ func (n *node) walk(visit func(*node)) {
 	}
 }
 
-// walkIn is walk, with each group's children in the order that order gives
-// them.
-func (n *node) walkIn(order func(*node) []*node, visit func(*node)) {
-	visit(n)
-
-	for _, c := range order(n) {
-		c.walkIn(order, visit)
-	}
-
-	if n.handler != nil {
-		n.handler.walkIn(order, visit)
-	}
+// arranged returns the group's children in the order names gives them, as
+// [arrange] does.
+func (n *node) arranged(names []string) ([]*node, error) {
+	return arrange(n.children, func(c *node) string { return c.name }, names)
 }
 
-// arranged returns the group's children in the order names gives them. It
+// arrange returns a group's children in the order names gives them. It
 // reports what is wrong with an order that does not name each of them
 // exactly once, as the rest of a sentence about the order.
-func (n *node) arranged(names []string) ([]*node, error) {
-	left := make(map[string]*node, len(n.children))
-	for _, c := range n.children {
-		left[c.name] = c
+func arrange[T any](children []T, name func(T) string, names []string) ([]T, error) {
+	at := make(map[string]int, len(children))
+	for i, c := range children {
+		at[name(c)] = i
 	}
 
-	out := make([]*node, 0, len(n.children))
+	out := make([]T, 0, len(children))
+	placed := make([]bool, len(children))
 
-	for _, name := range names {
-		c, ok := left[name]
+	for _, want := range names {
+		i, ok := at[want]
 
 		switch {
-		case ok:
-		case slices.ContainsFunc(n.children, func(c *node) bool { return c.name == name }):
-			return nil, fmt.Errorf("names %q twice", name)
-		default:
-			return nil, fmt.Errorf("names %q, which is not one of the group's children", name)
+		case !ok:
+			return nil, fmt.Errorf("names %q, which is not one of the group's children", want)
+		case placed[i]:
+			return nil, fmt.Errorf("names %q twice", want)
 		}
 
-		delete(left, name)
+		placed[i] = true
 
-		out = append(out, c)
+		out = append(out, children[i])
 	}
 
-	if len(left) == 0 {
-		return out, nil
-	}
+	var missing []string
 
-	missing := make([]string, 0, len(left))
-
-	for _, c := range n.children {
-		if _, ok := left[c.name]; ok {
-			missing = append(missing, c.name)
+	for i, c := range children {
+		if !placed[i] {
+			missing = append(missing, name(c))
 		}
 	}
 
-	return nil, fmt.Errorf("leaves out %s", strings.Join(missing, ", "))
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("leaves out %s", strings.Join(missing, ", "))
+	}
+
+	return out, nil
 }
 
 // version returns the schema version an attempt at the plan is written as:

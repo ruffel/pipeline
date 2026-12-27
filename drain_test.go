@@ -653,7 +653,7 @@ func TestDrain_AnAttemptThatNeedsItIsWrittenAsVersion2(t *testing.T) {
 
 	fails := true
 	plan := func(drain bool) *pipeline.Plan {
-		g := pipeline.Group("node1", bounded(pipeline.Effect("stop", counted(&c, "stop", &fails))))
+		g := pipeline.Group("node1", bounded(pipeline.Effect("stop", undoable{c: &c, name: "stop", runFails: &fails})))
 		if drain {
 			g = g.DrainOnStop()
 		}

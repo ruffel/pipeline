@@ -76,12 +76,12 @@ func archivePlan(t *testing.T, c *calls, extra ...pipeline.Element) *pipeline.Pl
 	return mustPlan(t, elems...)
 }
 
-// Under WithStrictUndo a step marked NoUndo is let through, and recorded as
-// any step without an Undo is: skipped, with the reason it was marked with.
+// A step marked NoUndo is recorded as skipped, with the reason it was marked
+// with.
 // The archive's Undo runs after it, as it always did. Once the rollback has
 // passed, the marked steps are back at never started, as the archive is: its
 // Undo has taken their work back.
-func TestRollback_StrictUndoAcceptsNoUndo(t *testing.T) {
+func TestRollback_SkipsANoUndoStep(t *testing.T) {
 	t.Parallel()
 
 	var c calls
@@ -93,7 +93,7 @@ func TestRollback_StrictUndoAcceptsNoUndo(t *testing.T) {
 
 	var rec recorder
 
-	back := resumeRollback(t, j, plan, pipeline.WithStrictUndo(), pipeline.WithObservers(&rec))
+	back := resumeRollback(t, j, plan, pipeline.WithObservers(&rec))
 	require.NoError(t, back.err)
 	assert.Equal(t, pipeline.OutcomePassed, back.res.Outcome)
 	assert.Equal(t, 1, c.get("undo archive"))
@@ -130,9 +130,9 @@ func TestRollback_StrictUndoAcceptsNoUndo(t *testing.T) {
 	}
 }
 
-// A step with neither an Undo nor the marker is still refused, and it alone
+// A step with neither an Undo nor the marker is refused, and it alone
 // is named.
-func TestRollback_StrictUndoRefusesAnUnmarkedStep(t *testing.T) {
+func TestRollback_NamesOnlyTheUnmarkedStep(t *testing.T) {
 	t.Parallel()
 
 	var c calls
@@ -142,7 +142,7 @@ func TestRollback_StrictUndoRefusesAnUnmarkedStep(t *testing.T) {
 
 	require.NoError(t, resumeOn(t, j, plan).err)
 
-	back := resumeRollback(t, j, plan, pipeline.WithStrictUndo())
+	back := resumeRollback(t, j, plan)
 
 	var refused *pipeline.NoUndoError
 
@@ -152,10 +152,9 @@ func TestRollback_StrictUndoRefusesAnUnmarkedStep(t *testing.T) {
 	assert.Zero(t, c.get("undo archive"))
 }
 
-// A step marked NoUndo that a change of plan removed is let through under
-// WithStrictUndo, as it is while the plan has it. One that was not marked is
-// still refused.
-func TestRollback_StrictUndoAcceptsARemovedNoUndoStep(t *testing.T) {
+// A step marked NoUndo that a change of plan removed is let through, as it
+// is while the plan has it. One that was not marked is refused.
+func TestRollback_AcceptsARemovedNoUndoStep(t *testing.T) {
 	t.Parallel()
 
 	var c calls
@@ -165,14 +164,14 @@ func TestRollback_StrictUndoAcceptsARemovedNoUndoStep(t *testing.T) {
 
 	after := mustPlan(t, pipeline.Effect("archive", undoable{c: &c, name: "archive"}))
 
-	back := resumeRollback(t, j, after, pipeline.WithPlanChange(), pipeline.WithStrictUndo())
+	back := resumeRollback(t, j, after, pipeline.WithPlanChange())
 	require.NoError(t, back.err)
 	assert.Equal(t, 1, c.get("undo archive"))
 
 	j = pipeline.MemoryJournal()
 	require.NoError(t, resumeOn(t, j, archivePlan(t, &c, pipeline.Effect("restart", ok()))).err)
 
-	back = resumeRollback(t, j, after, pipeline.WithPlanChange(), pipeline.WithStrictUndo())
+	back = resumeRollback(t, j, after, pipeline.WithPlanChange())
 
 	var refused *pipeline.NoUndoError
 
@@ -197,7 +196,7 @@ func TestRollback_NoUndoOnAFailureHandler(t *testing.T) {
 	require.Error(t, resumeOn(t, j, plan).err)
 	require.Equal(t, 1, c.get("alert"))
 
-	back := resumeRollback(t, j, plan, pipeline.WithStrictUndo())
+	back := resumeRollback(t, j, plan)
 	require.NoError(t, back.err)
 	assert.Equal(t, pipeline.StatusNotReached, stateOf(t, j).Element("p/alert").Status,
 		"the handler is back at never started, and runs only if its group fails again")
@@ -270,13 +269,13 @@ func TestNoUndo_LeavesTheFingerprintAlone(t *testing.T) {
 	// A journal run with one wording is rolled back with the other.
 	j := pipeline.MemoryJournal()
 	require.NoError(t, resumeOn(t, j, plan).err)
-	require.NoError(t, resumeRollback(t, j, reworded, pipeline.WithStrictUndo()).err)
+	require.NoError(t, resumeRollback(t, j, reworded).err)
 	assert.Equal(t, 1, c.get("undo archive"))
 }
 
 // NoUndo says that a step has nothing of its own to undo, because another
 // step's Undo takes back its work. Here the archive's Undo restores the whole
-// config, edit included, so a strict rollback lets edit through.
+// config, edit included, so a rollback passes edit by.
 func ExampleStepNode_NoUndo() {
 	config := map[string]string{"app.conf": "port=80"}
 
@@ -323,8 +322,7 @@ func ExampleStepNode_NoUndo() {
 		return
 	}
 
-	_, err = pipeline.Rollback(context.Background(), plan, journal,
-		append(shown(), pipeline.WithStrictUndo())...)
+	_, err = pipeline.Rollback(context.Background(), plan, journal, shown()...)
 	fmt.Println("error:", err)
 	fmt.Println("app.conf:", config["app.conf"])
 

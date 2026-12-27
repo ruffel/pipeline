@@ -201,9 +201,9 @@ func TestVerifyNamesEachMigration(t *testing.T) {
 	}
 }
 
-// analyze is marked NoUndo, so even a strict rollback goes past it, and the
+// analyze is marked NoUndo, so a rollback goes past it, and the
 // migrations' own Undo discards its statistics.
-func TestStrictRollbackGoesPastAnalyze(t *testing.T) {
+func TestRollbackGoesPastAnalyze(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -224,7 +224,7 @@ func TestStrictRollbackGoesPastAnalyze(t *testing.T) {
 		t.Fatalf("after the run, statistics are at version %d, want 3", s.Analyzed)
 	}
 
-	if _, err := pipeline.Rollback(ctx, plan, journal, pipeline.WithInputs(in), pipeline.WithStrictUndo()); err != nil {
+	if _, err := pipeline.Rollback(ctx, plan, journal, pipeline.WithInputs(in)); err != nil {
 		t.Fatal(err)
 	}
 

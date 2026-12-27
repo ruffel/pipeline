@@ -219,7 +219,7 @@ passed       ├── backup
 passed       ├── drop-columns  (point of no return)
 failed       └── reindex  (timed out)
 
-next: run resumes it, or rollback is refused: migrate/drop-columns can't be undone
+next: run resumes it; rollback is refused: migrate/drop-columns can't be undone
 `, pipeline.DescribeState(st))
 }
 
@@ -434,7 +434,7 @@ passed       tidy
 passed       ├── look
 skipped      └── sweep  (run-skipped)
 
-next: nothing to do; rollback undoes it
+next: nothing to do; rollback is refused: tidy/look has no Undo, and gives no reason
 `, pipeline.DescribeState(st))
 }
 
@@ -449,9 +449,9 @@ func ExampleDescribeState() {
 	}
 
 	plan, err := pipeline.NewPlan("release",
-		pipeline.Effect("build", pipeline.StepFunc(nothing)),
+		pipeline.Observe("build", pipeline.StepFunc(nothing)),
 		pipeline.Group("publish",
-			pipeline.Effect("upload", pipeline.StepFunc(upload)),
+			pipeline.Effect("upload", pipeline.StepFunc(upload)).NoUndo("releases are never deleted"),
 			pipeline.Effect("announce", pipeline.StepFunc(nothing)),
 		),
 	)
@@ -577,7 +577,7 @@ func TestDescribeState_RemovedStepsKeepARollbackFromStarting(t *testing.T) {
 	}
 
 	before := func(undoable bool) *pipeline.Plan {
-		b := pipeline.Effect("b", pipeline.StepFunc(nothing))
+		b := pipeline.Effect("b", pipeline.StepFunc(nothing)).NoUndo("nothing to undo")
 		if undoable {
 			b = pipeline.Effect("b", shownStep{})
 		}
@@ -634,16 +634,16 @@ next: nothing to do; `+tc.next+`
 		})
 	}
 
-	// With only a step whose Run was never called, or that has no Undo, the
-	// rollback goes ahead.
+	// With only a step whose Run was never called, or that said it has
+	// nothing to undo, the rollback goes ahead.
 	j := pipeline.MemoryJournal()
 	after := plan()
 
 	fail := func(context.Context, *pipeline.StepContext) error { return errors.New("gone") }
 
 	_, err := pipeline.Run(context.Background(), plan(
-		pipeline.Effect("b", pipeline.StepFunc(nothing)),
-		pipeline.Effect("d", pipeline.StepFunc(fail)),
+		pipeline.Effect("b", pipeline.StepFunc(nothing)).NoUndo("nothing to undo"),
+		pipeline.Effect("d", pipeline.StepFunc(fail)).NoUndo("nothing to undo"),
 		pipeline.Effect("e", shownStep{}),
 	), j)
 	require.Error(t, err)
@@ -671,7 +671,7 @@ func TestDescribeState_AGroupWithNoOrderToRunIn(t *testing.T) {
 
 	plan := func(int) *pipeline.Plan {
 		return namedPlan(t, "site",
-			pipeline.Effect("order", pipeline.StepFunc(order)),
+			pipeline.Effect("order", pipeline.StepFunc(order)).NoUndo("nothing to undo"),
 			pipeline.Group("nodes",
 				pipeline.Effect("node1", shownStep{}),
 				pipeline.Effect("node2", shownStep{}),

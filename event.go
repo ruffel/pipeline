@@ -163,8 +163,9 @@ const (
 	// started.
 	ReasonRunSkipped Reason = "run-skipped"
 	// ReasonNoUndo means a rollback did not undo a step because the step
-	// has no Undo. Unless the step is marked [StepNode.NoUndo], which its
-	// undo.finished says in [Event.NoUndo], the step is left as it was.
+	// is marked [StepNode.NoUndo], which its undo.finished says in
+	// [Event.NoUndo]. In a journal of v0.11 or earlier the step may have had
+	// no Undo and no mark: it is then left as it was.
 	ReasonNoUndo Reason = "no-undo"
 	// ReasonCondition means the element's SkipWhen condition skipped it
 	// before it started. See [StepNode.SkipWhen].

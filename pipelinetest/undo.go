@@ -1,6 +1,7 @@
 package pipelinetest
 
 import (
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -15,7 +16,9 @@ import (
 // step undone, or marked [pipeline.StepNode.NoUndo], is never started.
 //
 // [StepRun.Err] is the error Rollback returned: nil if the Undo passed, or
-// the step has none, and otherwise its error in a [pipeline.StepError]. The
+// the step is marked NoUndo, and otherwise its error in a
+// [pipeline.StepError]. A step with neither is refused with
+// [pipeline.ErrNoUndo]. The
 // Run may fail, and is undone all the same; test it with RunStep. The
 // options are RunStep's, and apply to both the run and the rollback.
 //
@@ -85,12 +88,12 @@ func CheckUndoIdempotent[S any](t *testing.T, newSystem func(t *testing.T) S, ne
 	}
 
 	clean := rollbackOn(t, cfg, plan, path, j)
-	if clean.Err != nil {
-		t.Fatalf("pipelinetest: %s's Undo fails without a crash: %v", path, clean.Err)
+	if errors.Is(clean.Err, pipeline.ErrNoUndo) || (len(clean.events) > 0 && clean.events[0].Reason == pipeline.ReasonNoUndo) {
+		t.Fatalf("pipelinetest: %s has no Undo, so there is nothing to crash", path)
 	}
 
-	if el := clean.events; len(el) > 0 && el[0].Reason == pipeline.ReasonNoUndo {
-		t.Fatalf("pipelinetest: %s has no Undo, so there is nothing to crash", path)
+	if clean.Err != nil {
+		t.Fatalf("pipelinetest: %s's Undo fails without a crash: %v", path, clean.Err)
 	}
 
 	t.Run("crash at step.running, then roll back", func(t *testing.T) {

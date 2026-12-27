@@ -215,7 +215,7 @@ func TestRecordWarning_IsForgottenWithTheStepsOtherRecords(t *testing.T) {
 			early := false
 			warnings := []string{"the old packages could not be removed"}
 			plan := mustPlan(t,
-				pipeline.Effect("first", counted(&calls{}, "first", &early)),
+				pipeline.Effect("first", counted(&calls{}, "first", &early)).NoUndo("nothing to undo"),
 				pipeline.Effect("a", warns{warnings: &warnings, item: true}),
 			)
 			j := pipeline.MemoryJournal()

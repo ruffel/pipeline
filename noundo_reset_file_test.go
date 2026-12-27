@@ -47,7 +47,7 @@ func TestRollback_ANoUndoStepIsBackAtNeverStartedInAFileJournal(t *testing.T) {
 	j, err := pipeline.OpenJournal(path)
 	require.NoError(t, err)
 	require.NoError(t, resumeOn(t, j, plan).err)
-	require.NoError(t, resumeRollback(t, j, plan, pipeline.WithStrictUndo()).err)
+	require.NoError(t, resumeRollback(t, j, plan).err)
 	require.NoError(t, j.Close())
 
 	lines := noundo10Lines(t, path, "undo.finished", "p/edit")
@@ -86,14 +86,41 @@ func TestRollback_AJournalWrittenBeforeTheResetIsRolledBackAgainToRedoNoUndoStep
 	mem := pipeline.MemoryJournal()
 
 	require.NoError(t, resumeOn(t, mem, plan).err)
-	require.NoError(t, resumeRollback(t, mem, plan, pipeline.WithStrictUndo()).err)
+	require.NoError(t, resumeRollback(t, mem, plan).err)
 
 	events, err := mem.Events()
 	require.NoError(t, err)
 
+	j := journalFileOf(t, noundo10Unmarked(events, 1))
+
+	st := stateOf(t, j)
+	assert.Equal(t, pipeline.StatusPassed, st.Element("p/edit").Status, "as the release that wrote it read it")
+	assert.Equal(t, pipeline.StatusPassed, st.Element("p/setting").Status)
+
+	again := resumeRollback(t, j, plan)
+	require.NoError(t, again.err)
+	assert.Equal(t, []string{
+		"undo.finished p/setting skipped/no-undo",
+		"undo.finished p/edit skipped/no-undo",
+	}, trace(again.events))
+	assert.Equal(t, 4, noundo10Version(t, again.events))
+	assert.Equal(t, 1, c.get("undo archive"), "the archive was undone already")
+
+	assert.Equal(t, pipeline.StatusNotReached, stateOf(t, j).Element("p/edit").Status)
+
+	require.NoError(t, resumeOn(t, j, plan).err)
+	assert.Equal(t, 2, c.get("archive"))
+	assert.Equal(t, 2, c.get("edit"))
+}
+
+// journalFileOf returns a journal file that holds events, open for an
+// attempt.
+func journalFileOf(t *testing.T, events []pipeline.Event) *pipeline.Journal {
+	t.Helper()
+
 	var lines []byte
 
-	for _, e := range noundo10Unmarked(events, 1) {
+	for _, e := range events {
 		line, err := json.Marshal(e)
 		require.NoError(t, err)
 
@@ -108,22 +135,5 @@ func TestRollback_AJournalWrittenBeforeTheResetIsRolledBackAgainToRedoNoUndoStep
 
 	t.Cleanup(func() { _ = j.Close() })
 
-	st := stateOf(t, j)
-	assert.Equal(t, pipeline.StatusPassed, st.Element("p/edit").Status, "as the release that wrote it read it")
-	assert.Equal(t, pipeline.StatusPassed, st.Element("p/setting").Status)
-
-	again := resumeRollback(t, j, plan, pipeline.WithStrictUndo())
-	require.NoError(t, again.err)
-	assert.Equal(t, []string{
-		"undo.finished p/setting skipped/no-undo",
-		"undo.finished p/edit skipped/no-undo",
-	}, trace(again.events))
-	assert.Equal(t, 4, noundo10Version(t, again.events))
-	assert.Equal(t, 1, c.get("undo archive"), "the archive was undone already")
-
-	assert.Equal(t, pipeline.StatusNotReached, stateOf(t, j).Element("p/edit").Status)
-
-	require.NoError(t, resumeOn(t, j, plan).err)
-	assert.Equal(t, 2, c.get("archive"))
-	assert.Equal(t, 2, c.get("edit"))
+	return j
 }

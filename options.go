@@ -72,7 +72,6 @@ type config struct {
 	redact       func(string) string
 	inputs       any
 	newInputs    bool
-	strictUndo   bool
 	planChange   bool
 	stopper      *Stopper
 	controlPoll  time.Duration
@@ -246,20 +245,6 @@ func WithNewInputs() Option {
 func WithPlanChange() Option {
 	return func(c *config) {
 		c.planChange = true
-	}
-}
-
-// WithStrictUndo makes [Rollback] refuse a journal, before it undoes
-// anything, if a step it would reach has no Undo. Without it, such a step is
-// recorded as skipped with [ReasonNoUndo] and the rollback can still pass,
-// leaving that step's work in place. The error matches [ErrNoUndo] and names
-// every such step. A step marked [StepNode.NoUndo], whose work another
-// step's Undo takes back, is not refused: it is recorded as skipped, and
-// goes back to never started once the rollback passes, as without the
-// option. [Run] ignores the option.
-func WithStrictUndo() Option {
-	return func(c *config) {
-		c.strictUndo = true
 	}
 }
 

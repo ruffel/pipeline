@@ -118,7 +118,7 @@ func TestRun_IgnoresNilOptions(t *testing.T) {
 
 	var c calls
 
-	plan := mustPlan(t, pipeline.Effect("a", counted(&c, "a", nil)))
+	plan := mustPlan(t, pipeline.Effect("a", counted(&c, "a", nil)).NoUndo("nothing to undo"))
 
 	for name, attempt := range attempts() {
 		t.Run(name, func(t *testing.T) {

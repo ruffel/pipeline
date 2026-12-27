@@ -374,7 +374,7 @@ func TestContracts_AnOlderBuildIsRefusedAJournalThatHasThem(t *testing.T) {
 
 // The tool's approval is about its contracts. It does not outrank what the
 // journal itself refuses: a rollback past an irreversible step, a step with
-// no Undo under WithStrictUndo, or a path whose kind has changed.
+// no Undo, or a path whose kind has changed.
 func TestContracts_ApprovalDoesNotOverrideTheJournalsOwnRefusals(t *testing.T) {
 	t.Parallel()
 
@@ -390,7 +390,7 @@ func TestContracts_ApprovalDoesNotOverrideTheJournalsOwnRefusals(t *testing.T) {
 			want: pipeline.ErrIrreversible,
 		},
 		"a step with no Undo": {
-			attempt: resumeRollback, next: pipeline.Effect, opts: []pipeline.Option{pipeline.WithStrictUndo()},
+			attempt: resumeRollback, next: pipeline.Effect,
 			want: pipeline.ErrNoUndo,
 		},
 		"a changed kind": {

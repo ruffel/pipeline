@@ -171,9 +171,7 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   attempts, or whose attempts called the `Run` of no step that a rollback
   hasn't undone since, because `Check` found everything done, or a rollback
   has passed and undone it all. A rollback that undid nothing would let `Run`
-  start over a journal whose latest attempt passed. A step that ran with no
-  `Undo`, and is not marked `NoUndo`, is still reached, so a journal with one
-  is rolled back, and the step reported, each time. A rollback that hasn't
+  start over a journal whose latest attempt passed. A rollback that hasn't
   finished is never refused this way: calling `Rollback` again finishes it.
 - **Open the journal for a rollback with `OpenExistingJournal`.** It opens
   the journal as `OpenJournal` does, with the same lock and the same checks,
@@ -182,16 +180,19 @@ interrupted, and calls each one's `Undo`, one at a time, in reverse plan order.
   create an empty journal at a mistyped path, and the rollback would then
   report nothing to roll back. Any command that has nothing to do without a
   journal opens it the same way; `run`, which starts one, uses `OpenJournal`.
-- With `WithStrictUndo()`, `Rollback` refuses instead, before it undoes
-  anything, if a step it would reach has no `Undo`. The error matches
-  `ErrNoUndo` and names every such step.
+- **A step it would reach that has no `Undo`, and no `NoUndo` mark, stops it
+  before it undoes anything.** The error matches `ErrNoUndo` and names every
+  such step, and `State.Next()` says so beforehand. To roll back a journal
+  whose plan forgot, add the `Undo` or the mark and roll back with that
+  build: neither is part of the plan's shape, so the journal takes it. For a
+  step that a change of plan has removed, use the build that still had it.
 - **Mark a step with nothing of its own to undo** with `NoUndo(reason)`, such
   as an edit to files that an earlier step archived, whose `Undo` restores
-  them whole. `WithStrictUndo()` lets it through, and it is skipped and
-  reported like any step with no `Undo`, after a message that gives the
-  reason. `Describe` shows the reason. Don't give such a step an `Undo` that
-  does nothing instead: the journal would record the step as undone, and
-  forget it, before the `Undo` that really takes its work back has run.
+  them whole, or one that leaves nothing behind. The rollback skips it, after
+  a message that gives the reason, and `Describe` shows it. Don't give such a
+  step an `Undo` that does nothing instead: the journal would record the step
+  as undone, and forget it, before the `Undo` that really takes its work back
+  has run.
   `NewPlan` refuses an empty reason, and the marker on an `Observe` step, a
   step with an `Undo` and an `Irreversible()` one. A step that a change of
   plan removed is let through if the last plan that had it marked it. The
@@ -829,8 +830,8 @@ type contracts struct {
   round all of this, so a tool that relies on it gives that option only to a
   change it has looked at.
 - **The approval does not outrank the journal.** A rollback past an
-  irreversible step, a step with no `Undo` and no `NoUndo` under
-  `WithStrictUndo` and a changed kind are refused whatever the tool gives.
+  irreversible step, a step with no `Undo` and no `NoUndo` and a
+  changed kind are refused whatever the tool gives.
 
 The tool can check anything else the same way, on every attempt. One worth
 making under `WithPlanChange`: a step added to a group that had finished
@@ -935,9 +936,11 @@ A status or approve command that wants more than the text reads the same
   failed. `Rollback` says whether a rollback would start: `undoes` if it
   would, and if not, why: `busy` while an attempt is live, `nothing-to-undo`
   (`ErrNothingToRollBack`), `irreversible`, with the step in
-  `PointOfNoReturn` (`ErrIrreversible`), or `removed-with-undo`, with the
-  steps in `Removed` (`ErrPlanChanged`). Neither can say what depends on the
-  call: a plan of another shape, other inputs, or `WithStrictUndo`. More
+  `PointOfNoReturn` (`ErrIrreversible`), `removed-with-undo`, with the
+  steps in `Removed` (`ErrPlanChanged`), or `undeclared`, with the steps that
+  have no `Undo` and no `NoUndo` mark in `Undeclared` (`ErrNoUndo`). Neither
+  can say what depends on the call: a plan of another shape, or other inputs.
+  More
   situations and verdicts may come in a minor release, so a `switch` over
   either needs a `default`.
 - **`NodeSpec.Element(path)`** finds the element at a path anywhere in a

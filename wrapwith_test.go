@@ -154,7 +154,11 @@ func TestWrapWith_KeepsTheInnerStepsMethodsWhateverTheHooks(t *testing.T) {
 					require.NoError(t, err)
 
 					_, err = pipeline.Rollback(t.Context(), plan, j)
-					require.NoError(t, err)
+					if undo {
+						require.NoError(t, err)
+					} else {
+						require.ErrorIs(t, err, pipeline.ErrNoUndo)
+					}
 
 					var want []string
 
@@ -277,21 +281,21 @@ func TestWrapWith_AHookForAMissingMethodAddsNothing(t *testing.T) {
 	_, err := pipeline.NewPlan("p", pipeline.Observe("a", pipeline.WrapWith(noop(), hooks)))
 	require.NoError(t, err)
 
-	// A strict rollback finds no Undo on a step whose inner step has none.
+	// A rollback finds no Undo on a step whose inner step has none.
 	plan := mustPlan(t, pipeline.Effect("a", pipeline.WrapWith(loggedFuncs(log, false, false), hooks)))
 	j := pipeline.MemoryJournal()
 
 	_, err = pipeline.Run(t.Context(), plan, j)
 	require.NoError(t, err)
 
-	_, err = pipeline.Rollback(t.Context(), plan, j, pipeline.WithStrictUndo())
+	_, err = pipeline.Rollback(t.Context(), plan, j)
 	require.ErrorIs(t, err, pipeline.ErrNoUndo)
 	assert.Equal(t, []string{"hook run before", "run", "hook run after: <nil>"}, log.all())
 }
 
-// A strict rollback undoes a wrapped step whose inner step has an Undo, through
+// A rollback undoes a wrapped step whose inner step has an Undo, through
 // the hook.
-func TestWrapWith_StrictRollbackUndoesThroughTheHook(t *testing.T) {
+func TestWrapWith_RollbackUndoesThroughTheHook(t *testing.T) {
 	t.Parallel()
 
 	log := &callLog{}
@@ -302,7 +306,7 @@ func TestWrapWith_StrictRollbackUndoesThroughTheHook(t *testing.T) {
 	_, err := pipeline.Run(t.Context(), plan, j)
 	require.NoError(t, err)
 
-	_, err = pipeline.Rollback(t.Context(), plan, j, pipeline.WithStrictUndo())
+	_, err = pipeline.Rollback(t.Context(), plan, j)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"run", "hook undo before", "undo", "hook undo after: <nil>"}, log.all())
 }

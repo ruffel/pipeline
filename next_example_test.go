@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ruffel/pipeline"
 )
@@ -38,6 +39,8 @@ func next10Advice(next pipeline.Next) string {
 		advice += "\nor undo it with: migrate rollback"
 	case pipeline.RollbackIrreversible:
 		advice += "\nthere is no going back: " + next.PointOfNoReturn + " can't be undone"
+	case pipeline.RollbackUndeclared:
+		advice += "\nit can't be undone until the plan says how: " + strings.Join(next.Undeclared, ", ")
 	case pipeline.RollbackBusy, pipeline.RollbackNothingToUndo, pipeline.RollbackRemoved:
 	default:
 	}

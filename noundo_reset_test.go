@@ -42,40 +42,29 @@ func noundo10Unmarked(events []pipeline.Event, version int) []pipeline.Event {
 
 // The case the marker is for: run, roll back, run. The archive's Undo
 // restored the files the edit changed, so the second run does the edit
-// again, as it does the archive. With or without WithStrictUndo, which only
-// decides whether the rollback is let through.
+// again, as it does the archive.
 func TestRollback_ANoUndoStepIsDoneAgainOnceItsRollbackPasses(t *testing.T) {
 	t.Parallel()
 
-	for name, opts := range map[string][]pipeline.Option{
-		"strict":     {pipeline.WithStrictUndo()},
-		"not strict": nil,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	var c calls
 
-			var c calls
+	plan := archivePlan(t, &c)
+	j := pipeline.MemoryJournal()
 
-			plan := archivePlan(t, &c)
-			j := pipeline.MemoryJournal()
+	require.NoError(t, resumeOn(t, j, plan).err)
+	require.NoError(t, resumeRollback(t, j, plan).err)
 
-			require.NoError(t, resumeOn(t, j, plan).err)
-			require.NoError(t, resumeRollback(t, j, plan, opts...).err)
+	again := resumeOn(t, j, plan)
+	require.NoError(t, again.err)
+	assert.Equal(t, 2, c.get("archive"))
+	assert.Equal(t, 2, c.get("edit"), "the archive's Undo took the edit back, so it is done again")
+	assert.Contains(t, trace(again.events), "step.running p/edit")
+	assert.NotContains(t, trace(again.events), "step.finished p/edit skipped/earlier-attempt")
 
-			again := resumeOn(t, j, plan)
-			require.NoError(t, again.err)
-			assert.Equal(t, 2, c.get("archive"))
-			assert.Equal(t, 2, c.get("edit"), "the archive's Undo took the edit back, so it is done again")
-			assert.Contains(t, trace(again.events), "step.running p/edit")
-			assert.NotContains(t, trace(again.events), "step.finished p/edit skipped/earlier-attempt")
-
-			// The journal now has what the second run did, and a rollback
-			// takes all of it back again.
-			back := resumeRollback(t, j, plan, opts...)
-			require.NoError(t, back.err)
-			assert.Equal(t, 2, c.get("undo archive"))
-		})
-	}
+	// The journal now has what the second run did, and a rollback takes all
+	// of it back again.
+	require.NoError(t, resumeRollback(t, j, plan).err)
+	assert.Equal(t, 2, c.get("undo archive"))
 }
 
 // After the rollback has passed, nothing it reached is left to roll back:
@@ -90,34 +79,39 @@ func TestRollback_NothingIsLeftOnceANoUndoStepIsBackAtNeverStarted(t *testing.T)
 	j := pipeline.MemoryJournal()
 
 	require.NoError(t, resumeOn(t, j, plan).err)
-	require.NoError(t, resumeRollback(t, j, plan, pipeline.WithStrictUndo()).err)
+	require.NoError(t, resumeRollback(t, j, plan).err)
 
-	again := resumeRollback(t, j, plan, pipeline.WithStrictUndo())
+	again := resumeRollback(t, j, plan)
 	require.ErrorIs(t, again.err, pipeline.ErrNothingToRollBack)
 	assert.Empty(t, again.events)
 }
 
-// A step with no Undo and no marker is as it was: the rollback leaves it
-// done, the next run skips it, and every later rollback reaches it again.
-func TestRollback_AnUnmarkedStepWithNoUndoStaysDone(t *testing.T) {
+// Up to v0.11 a rollback could pass a step that had no Undo and gave no
+// reason. The journal has it as done still, which it may be: the next run
+// skips it, and another rollback is refused until a build says why the step
+// has no Undo.
+func TestRollback_AStepAnOlderReleasePassedStaysDone(t *testing.T) {
 	t.Parallel()
 
 	var c calls
 
-	plan := archivePlan(t, &c, pipeline.Effect("notify", counted(&c, "notify", nil)))
-	j := pipeline.MemoryJournal()
+	marked := archivePlan(t, &c, pipeline.Effect("notify", counted(&c, "notify", nil)).NoUndo("a message stays sent"))
+	unmarked := archivePlan(t, &c, pipeline.Effect("notify", counted(&c, "notify", nil)))
 
-	require.NoError(t, resumeOn(t, j, plan).err)
+	mem := pipeline.MemoryJournal()
+	require.NoError(t, resumeOn(t, mem, marked).err)
+	require.NoError(t, resumeRollback(t, mem, marked).err)
 
-	back := resumeRollback(t, j, plan)
-	require.NoError(t, back.err)
+	events, err := mem.Events()
+	require.NoError(t, err)
 
-	for _, e := range back.events {
-		if e.Kind == pipeline.EventUndoFinished && e.Path == "p/notify" {
-			assert.Empty(t, e.NoUndo)
-			assert.Equal(t, pipeline.ReasonNoUndo, e.Reason)
+	for i := range events {
+		if events[i].Path == "p/notify" {
+			events[i].NoUndo = ""
 		}
 	}
+
+	j := journalFileOf(t, events)
 
 	st := stateOf(t, j)
 	assert.Equal(t, pipeline.StatusPassed, st.Element("p/notify").Status)
@@ -125,17 +119,15 @@ func TestRollback_AnUnmarkedStepWithNoUndoStaysDone(t *testing.T) {
 	assert.Equal(t, pipeline.StatusNotReached, st.Element("p/edit").Status)
 	assert.Equal(t, pipeline.StatusStarted, st.Element("p").Status, "notify's work still stands")
 
-	require.NoError(t, resumeOn(t, j, plan).err)
+	require.NoError(t, resumeOn(t, j, unmarked).err)
 	assert.Equal(t, 1, c.get("notify"))
 	assert.Equal(t, 2, c.get("edit"))
 
-	assert.Equal(t, []string{
-		"undo.finished p/notify skipped/no-undo",
-		"undo.finished p/setting skipped/no-undo",
-		"undo.finished p/edit skipped/no-undo",
-		"undo.started p/archive",
-		"undo.finished p/archive undone",
-	}, trace(resumeRollback(t, j, plan).events))
+	var refused *pipeline.NoUndoError
+
+	require.ErrorAs(t, resumeRollback(t, j, unmarked).err, &refused)
+	assert.Equal(t, []string{"p/notify"}, refused.Paths)
+	require.NoError(t, resumeRollback(t, j, marked).err)
 }
 
 // A rollback that fails part-way leaves a marked step as it was, since the
@@ -156,7 +148,7 @@ func TestRollback_ANoUndoStepIsLeftAsItWasUntilTheRollbackPasses(t *testing.T) {
 
 	require.NoError(t, resumeOn(t, j, plan).err)
 
-	back := resumeRollback(t, j, plan, pipeline.WithStrictUndo())
+	back := resumeRollback(t, j, plan)
 	require.Error(t, back.err)
 	assert.Equal(t, 4, noundo10Version(t, back.events))
 
@@ -170,7 +162,7 @@ func TestRollback_ANoUndoStepIsLeftAsItWasUntilTheRollbackPasses(t *testing.T) {
 
 	fails = false
 
-	finish := resumeRollback(t, j, plan, pipeline.WithStrictUndo())
+	finish := resumeRollback(t, j, plan)
 	require.NoError(t, finish.err)
 	assert.Equal(t, []string{
 		"undo.finished p/edit skipped/no-undo",
@@ -217,8 +209,7 @@ func TestReplay_AnUnfinishedRollbackLeavesANoUndoStepAsItWas(t *testing.T) {
 
 // In a group, the marked step going back to never started takes the group
 // with it, once nothing else in it stands: the next run enters the group
-// and does all of it again. A step with no Undo and no marker keeps its
-// group part-way through.
+// and does all of it again.
 func TestRollback_AGroupGoesBackToNeverStartedWithItsNoUndoSteps(t *testing.T) {
 	t.Parallel()
 
@@ -229,10 +220,6 @@ func TestRollback_AGroupGoesBackToNeverStartedWithItsNoUndoSteps(t *testing.T) {
 			pipeline.Effect("archive", undoable{c: &c, name: "archive"}),
 			pipeline.Effect("edit", counted(&c, "edit", nil)).NoUndo(restoredWithArchive),
 		),
-		pipeline.Group("notify",
-			pipeline.Effect("prepare", undoable{c: &c, name: "prepare"}),
-			pipeline.Effect("send", counted(&c, "send", nil)),
-		),
 	)
 	j := pipeline.MemoryJournal()
 
@@ -242,15 +229,12 @@ func TestRollback_AGroupGoesBackToNeverStartedWithItsNoUndoSteps(t *testing.T) {
 	st := stateOf(t, j)
 	assert.Equal(t, pipeline.ElementState{Status: pipeline.StatusNotReached}, st.Element("p/config"))
 	assert.Equal(t, pipeline.ElementState{Status: pipeline.StatusNotReached}, st.Element("p/config/edit"))
-	assert.Equal(t, pipeline.StatusStarted, st.Element("p/notify").Status, "send still stands")
-	assert.Equal(t, pipeline.StatusPassed, st.Element("p/notify/send").Status)
 
 	again := resumeOn(t, j, plan)
 	require.NoError(t, again.err)
 	assert.Contains(t, trace(again.events), "group.started p/config")
 	assert.Equal(t, 2, c.get("archive"))
 	assert.Equal(t, 2, c.get("edit"))
-	assert.Equal(t, 1, c.get("send"))
 }
 
 // A marked step that a change of plan removed is not reached, so it keeps
@@ -266,7 +250,7 @@ func TestRollback_ARemovedNoUndoStepKeepsItsRecord(t *testing.T) {
 
 	after := mustPlan(t, pipeline.Effect("archive", undoable{c: &c, name: "archive"}))
 
-	back := resumeRollback(t, j, after, pipeline.WithPlanChange(), pipeline.WithStrictUndo())
+	back := resumeRollback(t, j, after, pipeline.WithPlanChange())
 	require.NoError(t, back.err)
 	assert.Equal(t, 1, noundo10Version(t, back.events))
 
@@ -295,7 +279,7 @@ func TestRollback_OnlyARollbackThatReachesANoUndoStepIsWrittenAsVersion4(t *test
 	// A rollback of a plan with no marked step.
 	plain := mustPlan(t,
 		pipeline.Effect("archive", undoable{c: &c, name: "archive"}),
-		pipeline.Effect("notify", counted(&c, "notify", nil)),
+		pipeline.Observe("notify", counted(&c, "notify", nil)),
 	)
 	j = pipeline.MemoryJournal()
 	require.NoError(t, resumeOn(t, j, plain).err)
@@ -412,7 +396,7 @@ func TestDescribeState_AfterARollbackThatPassedOverNoUndoSteps(t *testing.T) {
 	j := pipeline.MemoryJournal()
 
 	require.NoError(t, resumeOn(t, j, plan).err)
-	require.NoError(t, resumeRollback(t, j, plan, pipeline.WithStrictUndo()).err)
+	require.NoError(t, resumeRollback(t, j, plan).err)
 
 	assert.Equal(t, `attempt 1  run       passed
 attempt 2  rollback  passed

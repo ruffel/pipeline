@@ -327,11 +327,14 @@ func describeNext(next Next) string {
 	case SituationResume:
 	}
 
-	if undo == "" {
+	switch {
+	case undo == "":
 		return "next: run resumes it; there is nothing to roll back"
+	case next.Rollback == RollbackUndoes:
+		return "next: run resumes it, or " + undo
+	default:
+		return "next: run resumes it; " + undo
 	}
-
-	return "next: run resumes it, or " + undo
 }
 
 // rollbackNote says what a rollback would do, as [Next.Rollback] says it:
@@ -347,6 +350,12 @@ func rollbackNote(next Next) string {
 		}
 
 		return "rollback is refused: " + strings.Join(next.Removed, ", ") + " ran and were removed from the plan, with their Undo"
+	case RollbackUndeclared:
+		if len(next.Undeclared) == 1 {
+			return "rollback is refused: " + next.Undeclared[0] + " has no Undo, and gives no reason"
+		}
+
+		return "rollback is refused: " + few(next.Undeclared) + " have no Undo, and give no reason"
 	case RollbackUndoes:
 		return "rollback undoes it"
 	case RollbackBusy, RollbackNothingToUndo:
@@ -355,44 +364,14 @@ func rollbackNote(next Next) string {
 	return ""
 }
 
-// ranSince reports whether an Effect or Ensure step of the latest plan had
-// its Run called, and no rollback has undone it since: if none has, [Rollback]
-// has no step to reach, and refuses with [ErrNothingToRollBack].
-func ranSince(st *State) bool {
-	if st.Plan == nil {
-		return false
+// few joins the first of paths, and says how many more there are: a line for
+// an operator, where [Next] has them all.
+func few(paths []string) string {
+	const most = 3
+
+	if len(paths) <= most {
+		return strings.Join(paths, ", ")
 	}
 
-	var ran func(n *NodeSpec) bool
-
-	ran = func(n *NodeSpec) bool {
-		if (n.Kind == KindEffect || n.Kind == KindEnsure) && st.Element(n.Path).RunCalled {
-			return true
-		}
-
-		for i := range n.Children {
-			if ran(&n.Children[i]) {
-				return true
-			}
-		}
-
-		return n.OnFailure != nil && ran(n.OnFailure)
-	}
-
-	return ran(st.Plan)
-}
-
-// removedWithUndo returns the Effect and Ensure steps that a change of plan
-// removed after their Run was called, and that had an Undo: [Rollback]
-// refuses while there are any, as it has no Undo to call for them.
-func removedWithUndo(st *State) []string {
-	var gone []string
-
-	for _, n := range st.Removed {
-		if (n.Kind == KindEffect || n.Kind == KindEnsure) && n.Undo && st.Element(n.Path).RunCalled {
-			gone = append(gone, n.Path)
-		}
-	}
-
-	return gone
+	return fmt.Sprintf("%s and %d more", strings.Join(paths[:most], ", "), len(paths)-most)
 }

@@ -241,7 +241,7 @@ passed       ├── a
 started      ├── b
 not-reached  └── c
 
-next: run resumes it, or rollback undoes it
+next: run resumes it; rollback is refused: p/b, p/a have no Undo, and give no reason
 `, pipeline.DescribeState(st))
 
 	// The resume finishes everything, and the attempt that crashed still

@@ -43,6 +43,11 @@ func next10Rollback(t *testing.T, plan *pipeline.Plan, j *pipeline.Journal, verd
 		require.ErrorIs(t, err, pipeline.ErrIrreversible)
 	case pipeline.RollbackRemoved:
 		require.ErrorIs(t, err, pipeline.ErrPlanChanged)
+	case pipeline.RollbackUndeclared:
+		var refused *pipeline.NoUndoError
+
+		require.ErrorAs(t, err, &refused)
+		assert.Equal(t, next10State(t, j).Next().Undeclared, refused.Paths, "the two name the same steps, in the same order")
 	default:
 		t.Fatalf("no rollback to try for %q", verdict)
 	}
@@ -190,7 +195,36 @@ func TestNext_Resume(t *testing.T) {
 				return plan, j
 			},
 			pipeline.Next{Situation: pipeline.SituationResume, Rollback: pipeline.RollbackIrreversible, PointOfNoReturn: "p/drop"},
-			"next: run resumes it, or rollback is refused: p/drop can't be undone",
+			"next: run resumes it; rollback is refused: p/drop can't be undone",
+		},
+		{
+			// Rollback has to name the steps in the order it would reach
+			// them, which for an OrderFrom group is not the plan's.
+			"failed after steps with no Undo", func(t *testing.T) (*pipeline.Plan, *pipeline.Journal) {
+				t.Helper()
+
+				order := pipeline.StepFunc(func(_ context.Context, sc *pipeline.StepContext) error {
+					return putValue(sc, "nodes", []string{"n2", "n1"})
+				})
+				plan := mustPlan(t,
+					pipeline.Effect("decide", order).NoUndo("only a record"),
+					pipeline.Group("nodes",
+						pipeline.Effect("n1", pipeline.StepFunc(nothing)),
+						pipeline.Ensure("n2", pipeline.StepFunc(nothing)),
+					).OrderFrom(orderAt("p/decide", "nodes")),
+					pipeline.Observe("look", pipeline.StepFunc(nothing)),
+					pipeline.Effect("b", next10Undoable(errors.New("broken"))),
+				)
+				j := pipeline.MemoryJournal()
+				_, _ = pipeline.Run(context.Background(), plan, j)
+
+				return plan, j
+			},
+			pipeline.Next{
+				Situation: pipeline.SituationResume, Rollback: pipeline.RollbackUndeclared,
+				Undeclared: []string{"p/nodes/n1", "p/nodes/n2"},
+			},
+			"next: run resumes it; rollback is refused: p/nodes/n1, p/nodes/n2 have no Undo, and give no reason",
 		},
 		{"stopped", next10Stopped, undoes, "next: run resumes it, or rollback undoes it"},
 		{"cancelled", next10Cancelled, undoes, "next: run resumes it, or rollback undoes it"},
@@ -250,7 +284,7 @@ func next10Cancelled(t *testing.T) (*pipeline.Plan, *pipeline.Journal) {
 			<-ctx.Done()
 
 			return ctx.Err()
-		})),
+		})).NoUndo("nothing to undo"),
 	)
 	j := pipeline.MemoryJournal()
 
@@ -291,7 +325,7 @@ func next10CrashedDraining(t *testing.T) (*pipeline.Plan, *pipeline.Journal) {
 				stopper.Stop("ops")
 
 				return nil
-			})).Timeout(time.Minute),
+			})).Timeout(time.Minute).NoUndo("nothing to undo"),
 			pipeline.Effect("b", next10Undoable(nil)).Timeout(time.Minute),
 		).DrainOnStop(),
 		pipeline.Effect("after", next10Undoable(nil)),
@@ -351,17 +385,6 @@ func TestNext_AfterARollback(t *testing.T) {
 				return next10RolledBack(t, pipeline.Effect("a", next10Undoable(nil)))
 			},
 			pipeline.Next{Situation: pipeline.SituationRolledBack, Rollback: pipeline.RollbackNothingToUndo},
-			"next: run does again what the rollback undid",
-		},
-		{
-			// A step with no Undo stays done, and every later rollback
-			// reaches it again.
-			"passed, leaving a step with no Undo done", func(t *testing.T) (*pipeline.Plan, *pipeline.Journal) {
-				t.Helper()
-
-				return next10RolledBack(t, pipeline.Effect("a", pipeline.StepFunc(nothing)))
-			},
-			pipeline.Next{Situation: pipeline.SituationRolledBack, Rollback: pipeline.RollbackUndoes},
 			"next: run does again what the rollback undid",
 		},
 		{

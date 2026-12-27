@@ -97,13 +97,11 @@ func TestRunUndo_AStepWithoutUndo(t *testing.T) {
 	r := pipelinetest.RunUndo(t, pipeline.Effect("notify", pipeline.StepFunc(
 		func(context.Context, *pipeline.StepContext) error { return nil })))
 
-	require.NoError(t, r.Err)
-	assert.Equal(t, []string{"undo.finished test/notify skipped/no-undo"},
-		pipelinetest.Trace(r.Events(), pipeline.EventUndoFinished))
+	require.ErrorIs(t, r.Err, pipeline.ErrNoUndo)
 	assert.Equal(t, pipeline.StatusPassed, r.Element().Status)
 }
 
-// A step marked NoUndo is skipped too, and once the rollback has passed it
+// A step marked NoUndo is skipped, and once the rollback has passed it
 // is back at never started: another step's Undo took its work back.
 func TestRunUndo_AStepMarkedNoUndo(t *testing.T) {
 	t.Parallel()

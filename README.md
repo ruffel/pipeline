@@ -381,11 +381,12 @@ Nobody wrote a reverse plan. `Rollback` reads the journal, and:
   is why this one started from nothing. Rolling back the operation before it,
   which wrote no files, is refused with `ErrNothingToRollBack`: there is
   nothing to roll back, and nothing is written to the journal.
-- **A step with no `Undo` is reported and keeps its outcome.** The rollback
-  carries on, and still passes. Mark a step `Irreversible()` if a rollback
-  must not go back past it, and `NoUndo(reason)` if another step's `Undo`
-  takes its work back. `WithStrictUndo()` refuses a rollback that would pass
-  a step with neither.
+- **Every step it reaches has an `Undo`, or says why not.** Mark a step
+  `NoUndo(reason)` if it leaves nothing behind, or another step's `Undo`
+  takes its work back, and `Irreversible()` if a rollback must not go back
+  past it. A step with none of these is refused with `ErrNoUndo`, before
+  anything is undone: otherwise its work would be left in place by a rollback
+  that says it passed.
 - **It is an attempt like any other.** If an `Undo` fails, call `Rollback`
   again and it carries on from that step. Like `Run`, an `Undo` must be safe
   to call again.

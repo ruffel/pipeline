@@ -30,8 +30,7 @@ const (
 	// the above.
 	SituationRunning Situation = "running"
 	// SituationRolledBack means the latest attempt is a rollback that
-	// passed: [Run] does again the work it undid. A step with no Undo that
-	// is not marked [StepNode.NoUndo] was not undone, and keeps its outcome.
+	// passed: [Run] does again the work it undid.
 	SituationRolledBack Situation = "rolled-back"
 	// SituationFinishRollback means the latest attempt is a rollback that
 	// did not pass: it failed, was stopped or cancelled, or its runner died.
@@ -76,6 +75,10 @@ const (
 	// with their Undo, those in [Next.Removed], and a Rollback refuses with
 	// [ErrPlanChanged].
 	RollbackRemoved RollbackVerdict = "removed-with-undo"
+	// RollbackUndeclared means steps that ran have no Undo and are not
+	// marked [StepNode.NoUndo], those in [Next.Undeclared], and a Rollback
+	// refuses with [ErrNoUndo].
+	RollbackUndeclared RollbackVerdict = "undeclared"
 )
 
 // Next is what comes next for a journal, as [State.Next] says.
@@ -95,6 +98,10 @@ type Next struct {
 	// Removed are the steps that ran and that a change of plan removed with
 	// their Undo, by path, when Rollback is [RollbackRemoved].
 	Removed []string
+	// Undeclared are the steps that ran and that have no Undo and no
+	// [StepNode.NoUndo] mark to say why, by path, in the order a Rollback
+	// would reach them, when Rollback is [RollbackUndeclared].
+	Undeclared []string
 	// Gates are the gates waiting for approval, when Situation is
 	// [SituationWaiting], in plan order, each without its children. A tool
 	// that approves gates can pick the gate when only one is waiting, and
@@ -120,9 +127,11 @@ type Next struct {
 // stop is [SituationDraining] or [SituationStopping], whatever else it is
 // doing.
 //
-// It can't say what depends on the caller: [Run] and [Rollback] also refuse
-// a plan of another shape or other inputs, and Rollback under
-// [WithStrictUndo] a step with no Undo. A nil State has nothing run.
+// It goes by the plan that the latest attempt recorded, and can't say what
+// depends on the caller: [Run] and [Rollback] also refuse a plan of another
+// shape or other inputs, and a build that has since given a step its Undo or
+// its [StepNode.NoUndo] mark can roll back a journal that Next calls
+// [RollbackUndeclared]. A nil State has nothing run.
 func (s *State) Next() Next {
 	if s == nil || len(s.Attempts) == 0 {
 		return Next{Situation: SituationNothingRun, Rollback: RollbackNothingToUndo}
@@ -134,8 +143,8 @@ func (s *State) Next() Next {
 		return s.liveNext(last)
 	}
 
-	next := Next{Situation: SituationResume}
-	next.PointOfNoReturn, _, _ = s.pointOfNoReturn(s.Plan)
+	next := s.judgeRollback(s.Plan)
+	next.Situation = SituationResume
 
 	switch {
 	case last.Rollback && last.Outcome == OutcomePassed:
@@ -146,8 +155,6 @@ func (s *State) Next() Next {
 		next.Situation = SituationFinished
 	}
 
-	s.judgeRollback(&next, last)
-
 	return next
 }
 
@@ -155,7 +162,7 @@ func (s *State) Next() Next {
 // the journal.
 func (s *State) liveNext(last AttemptState) Next {
 	next := Next{Situation: SituationRunning, Rollback: RollbackBusy}
-	next.PointOfNoReturn, _, _ = s.pointOfNoReturn(s.Plan)
+	next.PointOfNoReturn, _ = s.pointOfNoReturn(s.Plan)
 
 	switch {
 	case last.Stop != nil:
@@ -173,22 +180,4 @@ func (s *State) liveNext(last AttemptState) Next {
 	}
 
 	return next
-}
-
-// judgeRollback says whether a Rollback would start on the journal, whose
-// latest attempt has ended, deciding as [canUndo] does with the latest
-// attempt's plan.
-func (s *State) judgeRollback(next *Next, last AttemptState) {
-	switch gone := removedWithUndo(s); {
-	case next.PointOfNoReturn != "":
-		next.Rollback = RollbackIrreversible
-	case len(gone) > 0:
-		next.Rollback, next.Removed = RollbackRemoved, gone
-	case last.Rollback && last.Outcome != OutcomePassed, ranSince(s):
-		// A rollback that has not finished is carried on with, even with
-		// nothing left to undo.
-		next.Rollback = RollbackUndoes
-	default:
-		next.Rollback = RollbackNothingToUndo
-	}
 }

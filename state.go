@@ -457,15 +457,15 @@ func (s *State) waitingGates() []NodeSpec {
 }
 
 // pointOfNoReturn returns the first step that keeps a rollback of plan from
-// starting, and the attempt that made it one: the first in plan order, then
+// starting, or "", and the attempt that made it one: the first in plan order, then
 // among the steps a change of plan removed.
 //
 // A step is one if an attempt called its Run while that attempt's plan
 // marked it [StepNode.Irreversible]. The journal remembers that whatever
 // comes after: a later plan that drops the marker, or the step, does not
-// move the point back. What an irreversible step did is still done. A step that ran before
-// the latest plan marked it counts too.
-func (s *State) pointOfNoReturn(plan *NodeSpec) (string, noReturn, bool) {
+// move the point back. What an irreversible step did is still done. A step
+// that ran before the latest plan marked it counts too.
+func (s *State) pointOfNoReturn(plan *NodeSpec) (string, noReturn) {
 	var specs []NodeSpec
 
 	if plan != nil {
@@ -481,22 +481,22 @@ func (s *State) pointOfNoReturn(plan *NodeSpec) (string, noReturn, bool) {
 		case held && !at.unplanned:
 			// What the journal says outright comes first, so the attempt
 			// named is the same whatever plan is asking.
-			return n.Path, at, true
+			return n.Path, at
 		case ran && n.Irreversible:
 			// A step the plan marks now, that ran before it did: nothing
 			// says its Run was any easier to undo then.
-			return n.Path, noReturn{attempt: attempt}, true
+			return n.Path, noReturn{attempt: attempt}
 		case held:
-			return n.Path, at, true
+			return n.Path, at
 		}
 	}
 
 	// Only a journal without its plans has a step that neither names.
 	if rest := slices.Sorted(maps.Keys(s.noReturn)); len(rest) > 0 {
-		return rest[0], s.noReturn[rest[0]], true
+		return rest[0], s.noReturn[rest[0]]
 	}
 
-	return "", noReturn{}, false
+	return "", noReturn{}
 }
 
 // waitingNow reports whether the gate at path is waiting for approval in the

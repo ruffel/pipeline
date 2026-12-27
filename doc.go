@@ -92,9 +92,8 @@
 // Options change an attempt: [WithInputs] records what the plan was built
 // from, so a resume can build the same plan again (a [Secret] among them is
 // never stored); [WithRunData] records something about this attempt alone;
-// [WithStopAfter] stops after an element; [WithResume] says how a resume
-// treats finished Effect steps; [WithStrictUndo] makes Rollback refuse a step
-// with no Undo; [Force] starts the plan over; [WithObservers] adds observers.
+// [WithStopAfter] stops after an element; [Force] starts the plan over;
+// [WithObservers] adds observers.
 //
 // Run returns a [Result]: how the attempt ended, and in its Stop field what
 // asked it to stop. Its StoppedCleanly and StoppedAfter methods tell a stop

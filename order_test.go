@@ -694,7 +694,7 @@ func TestOrderFrom_ARollbackAfterAForcedAttemptStillGoesBackTheWayItRan(t *testi
 			}
 
 			return nil
-		})),
+		})).NoUndo("nothing to undo"),
 		d.decide(),
 		d.dc("p/decide", "n1", "n2", "n3"),
 	)

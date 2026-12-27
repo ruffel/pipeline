@@ -327,8 +327,8 @@ func TestObserver_CatchupConditionalSkipGivesItsReason(t *testing.T) {
 }
 
 // A rollback says why a step marked NoUndo has nothing to undo on the step's
-// own line, where a step with no Undo says only that, and the rollback's
-// message giving the reason isn't written a second time.
+// own line, and the rollback's message giving the reason isn't written a second
+// time.
 func TestObserver_CatchupNoUndoGivesItsReasonOnRollback(t *testing.T) {
 	t.Parallel()
 
@@ -337,7 +337,6 @@ func TestObserver_CatchupNoUndoGivesItsReasonOnRollback(t *testing.T) {
 	plan, err := pipeline.NewPlan("upgrade",
 		pipeline.Effect("archive", pipeline.StepFuncs{Run: ok, Undo: ok}.Step()),
 		pipeline.Effect("edit", pipeline.StepFunc(ok)).NoUndo("archive's Undo restores /etc/app whole"),
-		pipeline.Effect("notify", pipeline.StepFunc(ok)),
 	)
 	require.NoError(t, err)
 
@@ -353,8 +352,7 @@ func TestObserver_CatchupNoUndoGivesItsReasonOnRollback(t *testing.T) {
 	_, err = pipeline.Rollback(t.Context(), plan, j, catchupOpts(&buf)...)
 	require.NoError(t, err)
 
-	assert.Equal(t, `⊘ notify not undone — no-undo
-⊘ edit not undone — no undo: archive's Undo restores /etc/app whole
+	assert.Equal(t, `⊘ edit not undone — no undo: archive's Undo restores /etc/app whole
 ↶ archive undone
 `, between(t, buf.String()))
 

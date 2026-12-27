@@ -101,7 +101,7 @@ func admitted(prev *State, plan *Plan, cfg config, rollback bool) (*State, error
 	case rollback:
 		// A rollback undoes what the journal says ran, however the latest
 		// attempt ended.
-		return prev, canUndo(prev, plan, cfg.strictUndo)
+		return prev, canUndo(prev, plan)
 	case last.Rollback && last.Outcome != OutcomePassed:
 		return nil, ErrRollbackUnfinished
 	case cfg.force:
