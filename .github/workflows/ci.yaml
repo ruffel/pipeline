@@ -36,7 +36,7 @@ jobs:
       - uses: extractions/setup-just@v4
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         env:
           GOWORK: "off"
         with:
@@ -45,7 +45,7 @@ jobs:
 
       # Workspace stays on so the submodule typechecks against HEAD core.
       - name: golangci-lint (observers/terminal)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: "v2.15.0"
           args: --timeout=5m
@@ -53,7 +53,7 @@ jobs:
 
       # The examples are what people copy, so they are held to the same rules.
       - name: golangci-lint (examples)
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: "v2.15.0"
           args: --timeout=5m
